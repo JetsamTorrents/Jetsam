@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /search
+Disallow: /browse/
+Disallow: /watch/*/play
+Disallow: /*?*
+
+Sitemap: https://jetsam.of.to/sitemap.xml

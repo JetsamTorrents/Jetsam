@@ -1,0 +1,24 @@
+# Jetsam
+
+> Jetsam is an index of torrent metadata for movies, TV shows and anime, gathered automatically from public BitTorrent networks. Jetsam does not permanently host media files: playback is assembled on demand from peers in the swarm and discarded when the session ends. Pages are a client-rendered Vue app; item pages set per-title metadata (title, description, Open Graph, Twitter card and JSON-LD) in the browser.
+
+Canonical base: https://jetsam.of.to/
+
+## Key pages
+
+- Home: https://jetsam.of.to/
+- Browse movies: https://jetsam.of.to/browse/movie
+- Browse TV shows: https://jetsam.of.to/browse/tv
+- Browse anime: https://jetsam.of.to/browse/anime
+- Movie/anime detail: https://jetsam.of.to/watch/<publicId>
+- TV show episode guide: https://jetsam.of.to/show/<publicId>
+
+Public IDs are opaque random strings. They intentionally do not encode kind, upstream source, or upstream numeric IDs.
+
+## Copyright
+
+Jetsam respects intellectual-property rights. Rights holders can request removal of a specific listing by following the process at https://jetsam.of.to/dmca (notices to dmca@jetsam.of.to). Valid notices must identify the exact item URL; search-result or category-wide demands are not sufficient. Accepted suppressions remove the listing from search results and playback.
+
+## Terms
+
+See https://jetsam.of.to/terms and https://jetsam.of.to/privacy.

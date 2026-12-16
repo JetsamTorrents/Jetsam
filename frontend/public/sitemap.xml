@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://jetsam.of.to/</loc>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://jetsam.of.to/browse/movie</loc>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://jetsam.of.to/browse/tv</loc>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://jetsam.of.to/browse/anime</loc>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://jetsam.of.to/terms</loc>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://jetsam.of.to/privacy</loc>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://jetsam.of.to/dmca</loc>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://jetsam.of.to/legal</loc>
+    <priority>0.3</priority>
+  </url>
+</urlset>

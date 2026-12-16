@@ -1,0 +1,19 @@
+{
+  "name": "jetsam-server",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "bittorrent-tracker": "^11.2.3",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "express": "^4.22.3",
+    "jsonwebtoken": "^9.0.3",
+    "tsx": "^4.23.15",
+    "torrent-piece": "^2.0.1",
+    "webtorrent": "^1.9.1",
+    "ws": "^8.23.2"
+  }
+}

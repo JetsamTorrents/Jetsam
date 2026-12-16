@@ -1,0 +1,5 @@
+Contact: mailto:security@jetsam.of.to
+Expires: 2027-12-09T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://jetsam.of.to/.well-known/security.txt
+Policy: https://jetsam.of.to/privacy
