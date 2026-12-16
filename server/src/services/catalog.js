@@ -1,5 +1,6 @@
 const crypto = require("crypto");
-const UA = "Jetsam/1.0 (+https://jetsam.of.to)";
+const config = require("../config");
+const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
 const TRACKERS = [
   "udp://tracker.opentrackr.org:1337/announce",
   "udp://open.stealth.si:80/announce",
@@ -38,7 +39,7 @@ async function fetchJson(url, opts = {}) {
 // sticky: once a host answers, it is remembered and tried first next time; if
 // it fails, we fall through to the rest.
 const YTS_FALLBACKS = [
-  ...(process.env.YTS_BASE_HOST ? [process.env.YTS_BASE_HOST] : []),
+  ...(config.integrations.ytsBaseHost ? [config.integrations.ytsBaseHost] : []),
   "movies-api.accel.li",
   "yts.pw",
   "yts.am", "yts.ag", "yts.gg", "yts.lt",
@@ -506,7 +507,7 @@ async function enrichAnimeAgeRating(item) {
   } catch (_) {}
 }
 async function omdbAgeRating(imdbId) {
-  const key = process.env.OMDB_API_KEY;
+  const key = config.integrations.omdbApiKey;
   if (!key || !imdbId) return null;
   try {
     const j = await fetchJson(`https://www.omdbapi.com/?i=${encodeURIComponent(imdbId)}&apikey=${encodeURIComponent(key)}`, { timeout: 6000 });

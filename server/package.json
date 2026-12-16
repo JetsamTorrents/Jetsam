@@ -3,7 +3,9 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "check": "node --check src/index.js && node --check src/config/index.js && node --check src/database/index.js && node --check src/routes/admin-system.js && node --check src/services/catalog.js && node --check src/services/streamManager.js && node --check src/services/subtitles.js",
+    "test": "node --test"
   },
   "dependencies": {
     "bittorrent-tracker": "^11.2.3",
@@ -11,9 +13,11 @@
     "cors": "^2.8.6",
     "express": "^4.22.3",
     "jsonwebtoken": "^9.0.3",
-    "tsx": "^4.23.15",
     "torrent-piece": "^2.0.1",
     "webtorrent": "^1.9.1",
     "ws": "^8.23.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

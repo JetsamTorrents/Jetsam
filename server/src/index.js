@@ -2,19 +2,19 @@ const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const os = require("os");
 const { WebSocketServer } = require("ws");
-const { db } = require("./db");
-const catalog = require("./catalog");
-const streams = require("./streamManager");
-const subtitles = require("./subtitles");
+const config = require("./config");
+const { db } = require("./database");
+const catalog = require("./services/catalog");
+const streams = require("./services/streamManager");
+const subtitles = require("./services/subtitles");
+const registerAdminSystemRoutes = require("./routes/admin-system");
 
 const app = express();
 app.set("trust proxy", 1);
 app.set("etag", false);
 app.disable("x-powered-by");
-const PORT = Number(process.env.PORT || 8787);
-const HOST = process.env.HOST || "127.0.0.1";
+const { port: PORT, host: HOST } = config.server;
 const SESSION_DAYS = 30;
 
 function sha256(s) { return crypto.createHash("sha256").update(String(s)).digest("hex"); }
@@ -317,7 +317,7 @@ function streamRateKey(req) { return req.user ? "stream:u" + req.user.id : "stre
 
 app.use((req, res, next) => {
   const origin = req.headers.origin || "";
-  const allowed = ["https://jetsam.of.to", "https://api.jetsam.of.to", "http://localhost:5173", "http://127.0.0.1:5173"];
+  const allowed = config.corsOrigins;
   if (allowed.includes(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
@@ -370,7 +370,7 @@ function requireHttpsForAuth(req, res, next) {
 function httpBanner(req) {
   if (isRequestHttps(req)) return "";
   return `<div style="background:#b91c1c;color:#fff;padding:12px 16px;border-radius:8px;margin-bottom:18px;font-size:14px;line-height:1.5">
-<strong>Unsecure connection.</strong> You are using HTTP, so anyone on your network may be able to see what you watch and your session can be tracked. Login and signup are disabled over HTTP. If your device supports it, use the secure version: <a href="https://jetsam.of.to" style="color:#fff;text-decoration:underline">https://jetsam.of.to</a></div>`;
+<strong>Unsecure connection.</strong> You are using HTTP, so anyone on your network may be able to see what you watch and your session can be tracked. Login and signup are disabled over HTTP. If your device supports it, use the secure version: <a href="${config.publicUrl}" style="color:#fff;text-decoration:underline">${config.publicUrl}</a></div>`;
 }
 
 app.get("/api/health", (req, res) => res.json({ ok: true, time: Date.now() }));
@@ -689,10 +689,10 @@ app.get("/api/item/:publicId", async (req, res) => {
 });
 
 // Image proxy with a persistent compressed disk cache: upstream artwork is
-// fetched once, resized + WebP-compressed with ffmpeg into /opt/jetsam/imgcache
+// fetched once, resized + WebP-compressed with ffmpeg into the configured image cache directory
 // (one .bin file per image), and served from there forever after. The old
 // in-memory cache lost everything on restart and served full-size originals.
-const IMG_DIR = process.env.JETSAM_IMG_DIR || "/opt/jetsam/imgcache";
+const IMG_DIR = config.paths.images;
 const IMAGE_MAX_AGE = 86400;
 const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 const imageInFlight = new Map();
@@ -703,7 +703,7 @@ function compressImage(buf, isBackdrop) {
     try {
       const { spawn } = require("child_process");
       const width = isBackdrop ? 960 : 320;
-      const child = spawn("/usr/bin/ffmpeg", [
+      const child = spawn(config.paths.ffmpeg, [
         "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
         "-vf", `scale=min(${width}\\,iw):-2`,
         "-c:v", "libwebp", "-quality", "72", "-f", "webp", "pipe:1",
@@ -733,7 +733,7 @@ function jpegVariant(key, webpBuf) {
       const cached = path.join(IMG_DIR, key + ".jpg");
       try { return resolve(fs.readFileSync(cached)); } catch (_) {}
       const { spawn } = require("child_process");
-      const child = spawn("/usr/bin/ffmpeg", [
+      const child = spawn(config.paths.ffmpeg, [
         "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
         "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2", "pipe:1",
       ], { stdio: ["pipe", "pipe", "ignore"] });
@@ -1691,7 +1691,7 @@ app.delete("/api/custom/:id", (req, res) => {
 // downloads that one video (720p max) into a scratch dir and serves it back
 // for playback in our own player. Files expire on a sweep; nothing is kept
 // long-term. This replaces the fragile YouTube iframe embed (Error 153).
-const TRAILER_DIR = process.env.JETSAM_TRAILER_DIR || "/opt/jetsam/tmp/trailers";
+const TRAILER_DIR = config.paths.trailers;
 const trailerJobs = new Map();
 try { fs.mkdirSync(TRAILER_DIR, { recursive: true }); } catch (_) {}
 function trailerFilePath(id) {
@@ -1730,13 +1730,13 @@ function startTrailerJob(id) {
   trailerJobs.set(id, job);
   try {
     const { spawn } = require("child_process");
-    const child = spawn("/opt/jetsam/venv-yt/bin/yt-dlp", [
+    const child = spawn(config.paths.ytDlp, [
       "--no-playlist", "--no-warnings", "-q",
       "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4][height<=720]/b[height<=720]",
       "--merge-output-format", "mp4",
       "-o", path.join(TRAILER_DIR, "%(id)s.%(ext)s"),
       `https://www.youtube.com/watch?v=${id}`,
-    ], { env: { ...process.env, PATH: `/usr/bin:${process.env.PATH || ""}` }, stdio: ["ignore", "ignore", "pipe"] });
+    ], { stdio: ["ignore", "ignore", "pipe"] });
     let errBuf = "";
     const killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch (_) {} }, 180000);
     if (child.stderr) child.stderr.on("data", (c) => { errBuf = (errBuf + c.toString()).slice(-500); });
@@ -2718,109 +2718,14 @@ app.delete("/api/admin/catalog/:id", ...adminGuards, (req, res) => {
   logActivity(req.user.id, "admin.deleteCatalogItem", { id }, req);
   res.json({ ok: true });
 });
-app.post("/api/admin/purge-images", ...adminGuards, (req, res) => {
-  let removed = 0;
-  let bytes = 0;
-  try {
-    for (const name of fs.readdirSync(IMG_DIR)) {
-      if (!/\.(bin|ct|jpg)$/.test(name) && !name.includes(".tmp-")) continue;
-      const p = path.join(IMG_DIR, name);
-      try {
-        const st = fs.statSync(p);
-        if (st.isFile()) { fs.unlinkSync(p); removed++; bytes += st.size; }
-      } catch (_) {}
-    }
-  } catch (_) {}
-  logActivity(req.user.id, "admin.purgeImages", { removed }, req);
-  res.json({ ok: true, removed, bytes });
-});
-app.get("/api/admin/system", ...adminGuards, (req, res) => {
-  let diskFree = null;
-  let diskTotal = null;
-  try {
-    const st = fs.statfsSync("/opt/jetsam");
-    diskTotal = Number(st.blocks) * Number(st.bsize);
-    diskFree = Number(st.bfree) * Number(st.bsize);
-  } catch (_) {}
-  let imgFiles = 0;
-  let imgBytes = 0;
-  try {
-    for (const n of fs.readdirSync(IMG_DIR)) {
-      try {
-        const s = fs.statSync(path.join(IMG_DIR, n));
-        if (s.isFile()) { imgFiles++; imgBytes += s.size; }
-      } catch (_) {}
-    }
-  } catch (_) {}
-  let integrity = "unknown";
-  try {
-    const r = db.prepare("PRAGMA quick_check").get();
-    integrity = String(Object.values(r || {})[0] || "unknown");
-  } catch (e) { integrity = String(e.message || "error"); }
-  res.json({
-    loadAvg: os.loadavg().map((x) => Math.round(x * 100) / 100),
-    memTotalMb: Math.round(os.totalmem() / 1048576),
-    memFreeMb: Math.round(os.freemem() / 1048576),
-    diskFreeBytes: diskFree,
-    diskTotalBytes: diskTotal,
-    imgcacheFiles: imgFiles,
-    imgcacheBytes: imgBytes,
-    integrity,
-    uptimeSec: Math.floor(process.uptime()),
-    nodeVersion: process.version,
-  });
-});
-app.post("/api/admin/system/vacuum", ...adminGuards, (req, res) => {
-  try { db.exec("VACUUM"); } catch (e) { return res.status(500).json({ error: "Vacuum failed" }); }
-  logActivity(req.user.id, "admin.vacuum", {}, req);
-  res.json({ ok: true });
-});
-app.get("/api/admin/backup", ...adminGuards, (req, res) => {
-  const { execFile } = require("child_process");
-  const dbPath = process.env.JETSAM_DB || "/opt/jetsam/data/jetsam.db";
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const out = `/tmp/jetsam-backup-${stamp}.db`;
-  logActivity(req.user.id, "admin.backup", {}, req);
-  execFile("sqlite3", [dbPath, `.backup ${out}`], (err) => {
-    if (err) return res.status(500).json({ error: "Backup failed" });
-    res.download(out, `jetsam-backup-${stamp}.db`, () => { try { fs.unlinkSync(out); } catch (_) {} });
-  });
-});
-app.get("/api/admin/subtitles-status", ...adminGuards, (req, res) => {
-  res.json({
-    opensubtitlesKey: !!process.env.OPENSUBTITLES_API_KEY,
-    opensubtitlesUser: !!(process.env.OPENSUBTITLES_USERNAME && process.env.OPENSUBTITLES_PASSWORD),
-    subdlKey: !!process.env.SUBDL_API_KEY,
-    userAgent: process.env.OPENSUBTITLES_USER_AGENT || "Jetsam v1.0",
-  });
-});
-app.post("/api/admin/subtitles-test", ...adminGuards, async (req, res) => {
-  const title = String((req.body || {}).title || "Avengers Infinity War").trim().slice(0, 120);
-  try {
-    const results = await subtitles.searchSubtitles({ title, language: "en", pref: "en" });
-    const bySource = {};
-    for (const r of results || []) bySource[r.source] = (bySource[r.source] || 0) + 1;
-    res.json({
-      title,
-      total: (results || []).length,
-      bySource,
-      sample: (results || []).slice(0, 5).map((r) => ({ id: r.id, source: r.source, language: r.language })),
-    });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message || "failed") });
-  }
-});
-app.get("/api/admin/stream-errors", ...adminGuards, (req, res) => {
-  const rows = db.prepare("SELECT id,title,user_id,created_at,last_seen FROM stream_sessions WHERE status='error' ORDER BY created_at DESC LIMIT 50").all();
-  res.json({
-    errors: rows.map((r) => ({ id: r.id, title: r.title || "", userId: r.user_id, createdAt: r.created_at, lastSeen: r.last_seen })),
-  });
-});
-app.post("/api/admin/streams/kill-all", ...adminGuards, (req, res) => {
-  const ids = [...streams.runtime.keys()];
-  for (const id of ids) { try { streams.destroyStream(db, id); } catch (_) {} }
-  logActivity(req.user.id, "admin.killAllStreams", { count: ids.length }, req);
-  res.json({ ok: true, killed: ids.length });
+registerAdminSystemRoutes(app, {
+  adminGuards,
+  config,
+  db,
+  imageDir: IMG_DIR,
+  logActivity,
+  subtitles,
+  streams,
 });
 
 app.use((req, res) => res.status(404).json({ error: "not found" }));

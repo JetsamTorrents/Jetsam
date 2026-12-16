@@ -2,10 +2,11 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { DatabaseSync } = require("node:sqlite");
+const config = require("../config");
 
-const DB_PATH = process.env.JETSAM_DB || "/opt/jetsam/data/jetsam.db";
+const DB_PATH = config.paths.database;
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-fs.mkdirSync("/opt/jetsam/tmp/sessions", { recursive: true });
+fs.mkdirSync(config.paths.sessions, { recursive: true });
 
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode=WAL;");
