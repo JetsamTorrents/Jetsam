@@ -1,20 +1,21 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const os = require("os");
 const { WebSocketServer } = require("ws");
-const { db } = require("./db");
-const catalog = require("./catalog");
-const streams = require("./streamManager");
-const subtitles = require("./subtitles");
+const config = require("./config");
+const { db } = require("./database");
+const { parseCookies } = require("./utils/cookies");
+const catalog = require("./services/catalog");
+const streams = require("./services/streamManager");
+const subtitles = require("./services/subtitles");
 
 const app = express();
 app.set("trust proxy", 1);
 app.set("etag", false);
 app.disable("x-powered-by");
-const PORT = Number(process.env.PORT || 8787);
-const HOST = process.env.HOST || "127.0.0.1";
+const { port: PORT, host: HOST } = config.server;
 const SESSION_DAYS = 30;
 
 function sha256(s) { return crypto.createHash("sha256").update(String(s)).digest("hex"); }
@@ -100,15 +101,6 @@ function consumeRecoveryCode(userId, code) {
 }
 // Pending second-factor challenges after correct password, before session.
 const loginChallenges = new Map();
-function parseCookies(req) {
-  const out = {};
-  const h = req.headers.cookie || "";
-  for (const part of h.split(";")) {
-    const i = part.indexOf("=");
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
-  }
-  return out;
-}
 function publicUser(u) { return u ? { id: u.id, username: u.username, email: u.email, createdAt: u.created_at, isAdmin: !!u.is_admin || String(u.username || "").toLowerCase() === "thempguy" } : null; }
 
 // The browser never receives internal catalog keys, upstream source names,
@@ -317,7 +309,7 @@ function streamRateKey(req) { return req.user ? "stream:u" + req.user.id : "stre
 
 app.use((req, res, next) => {
   const origin = req.headers.origin || "";
-  const allowed = ["https://jetsam.of.to", "https://api.jetsam.of.to", "http://localhost:5173", "http://127.0.0.1:5173"];
+  const allowed = config.corsOrigins;
   if (allowed.includes(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
@@ -370,241 +362,41 @@ function requireHttpsForAuth(req, res, next) {
 function httpBanner(req) {
   if (isRequestHttps(req)) return "";
   return `<div style="background:#b91c1c;color:#fff;padding:12px 16px;border-radius:8px;margin-bottom:18px;font-size:14px;line-height:1.5">
-<strong>Unsecure connection.</strong> You are using HTTP, so anyone on your network may be able to see what you watch and your session can be tracked. Login and signup are disabled over HTTP. If your device supports it, use the secure version: <a href="https://jetsam.of.to" style="color:#fff;text-decoration:underline">https://jetsam.of.to</a></div>`;
+<strong>Unsecure connection.</strong> You are using HTTP, so anyone on your network may be able to see what you watch and your session can be tracked. Login and signup are disabled over HTTP. If your device supports it, use the secure version: <a href="${config.publicUrl}" style="color:#fff;text-decoration:underline">${config.publicUrl}</a></div>`;
 }
 
-app.get("/api/health", (req, res) => res.json({ ok: true, time: Date.now() }));
+
 
 // Public site settings for the frontend (announcement banner, maintenance
 // notice, registration state). Values are admin-controlled toggles/text.
-app.get("/api/site-settings", (req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-  res.json({
-    maintenance: getSetting("maintenance", "0") === "1",
-    registrationsOpen: getSetting("registrations_open", "1") === "1",
-    customTorrentsOpen: getSetting("custom_torrents_open", "1") === "1",
-    trailersOpen: getSetting("trailers_open", "1") === "1",
-    announcement: getSetting("announcement", ""),
-  });
-});
 
-app.post("/api/auth/register", requireHttpsForAuth, (req, res) => {
-  if (getSetting("registrations_open", "1") !== "1") return res.status(403).json({ error: "Registrations are closed" });
-  if (!rateLimit("reg:" + req.ip, 10, 60000)) return res.status(429).json({ error: "Too many attempts" });
-  const username = String(req.body.username || "").trim();
-  const email = String(req.body.email || "").trim().toLowerCase();
-  const password = String(req.body.password || "");
-  if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) return res.status(400).json({ error: "Username must be 3-32 chars: letters, numbers, _ . -" });
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Valid email required" });
-  if (password.length < 8 || password.length > 200) return res.status(400).json({ error: "Password must be 8+ characters" });
-  const exists = db.prepare("SELECT id FROM users WHERE username=? COLLATE NOCASE OR email=? COLLATE NOCASE").get(username, email);
-  if (exists) return res.status(409).json({ error: "Username or email already taken" });
-  const info = db.prepare("INSERT INTO users(username,email,pass_hash,created_at) VALUES(?,?,?,?)").run(username, email, hashPassword(password), Date.now());
-  const user = db.prepare("SELECT * FROM users WHERE id=?").get(info.lastInsertRowid);
-  setSessionCookie(req, res, makeSession(req, user.id));
-  logActivity(user.id, "auth.register", {}, req);
-  res.status(201).json({ user: publicUser(user) });
-});
-app.post("/api/auth/login", requireHttpsForAuth, (req, res) => {
-  if (!rateLimit("login:" + req.ip, 30, 60000)) return res.status(429).json({ error: "Too many attempts" });
-  const idf = String(req.body.identifier || req.body.email || req.body.username || "").trim().toLowerCase();
-  const password = String(req.body.password || "");
-  if (!idf || !password) return res.status(400).json({ error: "Email/username and password required" });
-  const user = db.prepare("SELECT * FROM users WHERE email=? COLLATE NOCASE OR username=? COLLATE NOCASE").get(idf, idf);
-  if (!user || !verifyPassword(password, user.pass_hash)) return res.status(401).json({ error: "Invalid credentials" });
-  if (isBannedUser(user)) return res.status(403).json({ error: "This account is suspended", bannedUntil: user.banned_until, banReason: user.ban_reason || "" });
-  if (user.totp_enabled && user.totp_secret) {
-    const challenge = crypto.randomBytes(32).toString("base64url");
-    loginChallenges.set(challenge, { userId: user.id, expiresAt: Date.now() + 10 * 60000, attempts: 0 });
-    return res.json({ requires2fa: true, challenge });
-  }
-  setSessionCookie(req, res, makeSession(req, user.id));
-  logActivity(user.id, "auth.login", {}, req);
-  res.json({ user: publicUser(user) });
-});
-app.post("/api/auth/logout", requireHttpsForAuth, (req, res) => {
-  const cur = currentUser(req);
-  if (cur) logActivity(cur.id, "auth.logout", {}, req);
-  const token = parseCookies(req).jetsam_session;
-  if (token) db.prepare("DELETE FROM auth_sessions WHERE token_hash=?").run(sha256(token));
-  clearSessionCookie(req, res);
-  res.json({ ok: true });
-});
-app.get("/api/auth/me", requireHttpsForAuth, (req, res) => res.json({ user: publicUser(currentUser(req)) }));
+
+
+
+
+
 
 // Account settings: sessions, credentials, deletion. All HTTPS-auth-gated.
 function currentTokenHash(req) {
   const token = parseCookies(req).jetsam_session;
   return token ? sha256(token) : "";
 }
-app.get("/api/auth/sessions", requireHttpsForAuth, requireAuth, (req, res) => {
-  const mine = currentTokenHash(req);
-  const rows = db.prepare("SELECT token_hash,created_at,expires_at,ip,ua FROM auth_sessions WHERE user_id=? AND expires_at>? ORDER BY created_at DESC")
-    .all(req.user.id, Date.now());
-  res.json({ sessions: rows.map((r) => ({
-    id: r.token_hash, createdAt: r.created_at, expiresAt: r.expires_at,
-    ip: r.ip || "", ua: r.ua || "", current: r.token_hash === mine,
-  })) });
-});
-app.post("/api/auth/sessions/revoke", requireHttpsForAuth, requireAuth, (req, res) => {
-  const id = String((req.body || {}).id || "");
-  if (!id || id === currentTokenHash(req)) return res.status(400).json({ error: "Cannot revoke the current session here" });
-  const info = db.prepare("DELETE FROM auth_sessions WHERE token_hash=? AND user_id=?").run(id, req.user.id);
-  if (!info.changes) return res.status(404).json({ error: "Session not found" });
-  logActivity(req.user.id, "auth.sessionRevoke", {}, req);
-  res.json({ ok: true });
-});
-app.post("/api/auth/sessions/revoke-all", requireHttpsForAuth, requireAuth, (req, res) => {
-  db.prepare("DELETE FROM auth_sessions WHERE user_id=? AND token_hash<>?").run(req.user.id, currentTokenHash(req));
-  logActivity(req.user.id, "auth.sessionsRevokeAll", {}, req);
-  res.json({ ok: true });
-});
-app.post("/api/auth/change-password", requireHttpsForAuth, requireAuth, (req, res) => {
-  const b = req.body || {};
-  const user = db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id);
-  if (!user || !verifyPassword(String(b.currentPassword || ""), user.pass_hash)) {
-    return res.status(401).json({ error: "Current password is incorrect" });
-  }
-  const next = String(b.newPassword || "");
-  if (next.length < 8 || next.length > 200) return res.status(400).json({ error: "Password must be 8+ characters" });
-  db.prepare("UPDATE users SET pass_hash=? WHERE id=?").run(hashPassword(next), req.user.id);
-  db.prepare("DELETE FROM auth_sessions WHERE user_id=? AND token_hash<>?").run(req.user.id, currentTokenHash(req));
-  logActivity(req.user.id, "auth.password", {}, req);
-  res.json({ ok: true });
-});
-app.post("/api/auth/change-email", requireHttpsForAuth, requireAuth, (req, res) => {
-  const b = req.body || {};
-  const email = String(b.email || "").trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Valid email required" });
-  const user = db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id);
-  if (!user || !verifyPassword(String(b.password || ""), user.pass_hash)) {
-    return res.status(401).json({ error: "Current password is incorrect" });
-  }
-  const exists = db.prepare("SELECT id FROM users WHERE email=? COLLATE NOCASE AND id<>?").get(email, req.user.id);
-  if (exists) return res.status(409).json({ error: "Email already taken" });
-  db.prepare("UPDATE users SET email=? WHERE id=?").run(email, req.user.id);
-  logActivity(req.user.id, "auth.email", {}, req);
-  res.json({ ok: true, user: publicUser(db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id)) });
-});
-app.delete("/api/auth/account", requireHttpsForAuth, requireAuth, (req, res) => {
-  const user = db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id);
-  if (!user || !verifyPassword(String((req.body || {}).password || ""), user.pass_hash)) {
-    return res.status(401).json({ error: "Current password is incorrect" });
-  }
-  db.prepare("DELETE FROM auth_sessions WHERE user_id=?").run(req.user.id);
-  db.prepare("DELETE FROM users WHERE id=?").run(req.user.id);
-  clearSessionCookie(req, res);
-  res.json({ ok: true });
-});
+
+
+
+
+
+
 
 // --- Two-factor authentication (TOTP + recovery codes) ---
-app.get("/api/auth/2fa/status", requireHttpsForAuth, requireAuth, (req, res) => {
-  const user = db.prepare("SELECT totp_enabled FROM users WHERE id=?").get(req.user.id);
-  res.json({ enabled: !!(user && user.totp_enabled) });
-});
-app.post("/api/auth/2fa/setup", requireHttpsForAuth, requireAuth, (req, res) => {
-  const user = db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id);
-  if (!user) return res.status(404).json({ error: "User not found" });
-  if (user.totp_enabled) return res.status(409).json({ error: "2FA already enabled" });
-  const secret = base32Encode(crypto.randomBytes(20));
-  db.prepare("UPDATE users SET totp_secret=? WHERE id=?").run(secret, req.user.id);
-  const otpauth = `otpauth://totp/${encodeURIComponent("Jetsam:" + user.username)}?secret=${secret}&issuer=Jetsam&algorithm=SHA1&digits=6&period=30`;
-  res.json({ secret, otpauthUrl: otpauth });
-});
-app.post("/api/auth/2fa/enable", requireHttpsForAuth, requireAuth, (req, res) => {
-  const b = req.body || {};
-  const user = db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id);
-  if (!user || !verifyPassword(String(b.password || ""), user.pass_hash)) {
-    return res.status(401).json({ error: "Current password is incorrect" });
-  }
-  if (!user.totp_secret) return res.status(400).json({ error: "Run setup first" });
-  if (!verifyTotp(user.totp_secret, b.code)) return res.status(401).json({ error: "Invalid code" });
-  db.prepare("UPDATE users SET totp_enabled=1 WHERE id=?").run(req.user.id);
-  const codes = makeRecoveryCodes();
-  storeRecoveryCodes(req.user.id, codes);
-  logActivity(req.user.id, "auth.2faEnable", {}, req);
-  res.json({ ok: true, recoveryCodes: codes });
-});
-app.post("/api/auth/2fa/disable", requireHttpsForAuth, requireAuth, (req, res) => {
-  const b = req.body || {};
-  const user = db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id);
-  if (!user || !verifyPassword(String(b.password || ""), user.pass_hash)) {
-    return res.status(401).json({ error: "Current password is incorrect" });
-  }
-  if (user.totp_enabled && user.totp_secret && !verifyTotp(user.totp_secret, b.code) && !consumeRecoveryCode(req.user.id, b.code)) {
-    return res.status(401).json({ error: "Invalid code" });
-  }
-  db.prepare("UPDATE users SET totp_enabled=0, totp_secret=NULL WHERE id=?").run(req.user.id);
-  db.prepare("DELETE FROM totp_recovery WHERE user_id=?").run(req.user.id);
-  logActivity(req.user.id, "auth.2faDisable", {}, req);
-  res.json({ ok: true });
-});
-app.post("/api/auth/2fa/recovery/regenerate", requireHttpsForAuth, requireAuth, (req, res) => {
-  const b = req.body || {};
-  const user = db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id);
-  if (!user || !user.totp_enabled) return res.status(400).json({ error: "2FA is not enabled" });
-  if (!verifyPassword(String(b.password || ""), user.pass_hash)) {
-    return res.status(401).json({ error: "Current password is incorrect" });
-  }
-  const codes = makeRecoveryCodes();
-  storeRecoveryCodes(req.user.id, codes);
-  res.json({ ok: true, recoveryCodes: codes });
-});
-app.post("/api/auth/2fa/verify", requireHttpsForAuth, (req, res) => {
-  if (!rateLimit("2falogin:" + req.ip, 10, 60000)) return res.status(429).json({ error: "Too many attempts" });
-  const b = req.body || {};
-  const challenge = String(b.challenge || "");
-  const entry = loginChallenges.get(challenge);
-  if (!entry || entry.expiresAt < Date.now() || entry.attempts >= 5) {
-    loginChallenges.delete(challenge);
-    return res.status(401).json({ error: "Code expired, sign in again" });
-  }
-  const user = db.prepare("SELECT * FROM users WHERE id=?").get(entry.userId);
-  if (!user || !user.totp_enabled || !user.totp_secret) {
-    loginChallenges.delete(challenge);
-    return res.status(401).json({ error: "Code expired, sign in again" });
-  }
-  entry.attempts++;
-  const ok = verifyTotp(user.totp_secret, b.code) || consumeRecoveryCode(user.id, b.code || "");
-  if (!ok) return res.status(401).json({ error: "Invalid code" });
-  loginChallenges.delete(challenge);
-  setSessionCookie(req, res, makeSession(req, user.id));
-  logActivity(user.id, "auth.login", { via2fa: true }, req);
-  res.json({ user: publicUser(user) });
-});
-app.post("/api/auth/change-username", requireHttpsForAuth, requireAuth, (req, res) => {
-  const b = req.body || {};
-  const username = String(b.username || "").trim();
-  if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) return res.status(400).json({ error: "Username must be 3-32 chars: letters, numbers, _ . -" });
-  const user = db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id);
-  if (!user || !verifyPassword(String(b.password || ""), user.pass_hash)) {
-    return res.status(401).json({ error: "Current password is incorrect" });
-  }
-  const exists = db.prepare("SELECT id FROM users WHERE username=? COLLATE NOCASE AND id<>?").get(username, req.user.id);
-  if (exists) return res.status(409).json({ error: "Username already taken" });
-  db.prepare("UPDATE users SET username=? WHERE id=?").run(username, req.user.id);
-  logActivity(req.user.id, "auth.username", {}, req);
-  res.json({ ok: true, user: publicUser(db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id)) });
-});
-app.get("/api/auth/export", requireHttpsForAuth, requireAuth, (req, res) => {
-  const user = db.prepare("SELECT id,username,email,created_at FROM users WHERE id=?").get(req.user.id);
-  const get = (sql, ...args) => { try { return db.prepare(sql).all(...args); } catch (_) { return []; } };
-  const data = {
-    exportedAt: new Date().toISOString(),
-    profile: user,
-    history: get("SELECT item_key,kind,title,poster,progress,duration,updated_at FROM history WHERE user_id=? ORDER BY updated_at DESC LIMIT 1000", req.user.id),
-    favorites: get("SELECT item_key,kind,title,poster,created_at FROM favorites WHERE user_id=? ORDER BY created_at DESC", req.user.id),
-    watchlist: get("SELECT item_key,kind,title,poster,created_at FROM watchlist WHERE user_id=? ORDER BY created_at DESC", req.user.id),
-    reactions: get("SELECT item_key,kind,value,created_at FROM reactions WHERE user_id=? ORDER BY created_at DESC", req.user.id),
-    friends: get("SELECT u.username,u.id FROM friendships f JOIN users u ON u.id=CASE WHEN f.requester_id=? THEN f.addressee_id ELSE f.requester_id END WHERE (f.requester_id=? OR f.addressee_id=?) AND f.status='accepted'", req.user.id, req.user.id, req.user.id),
-    activity: get("SELECT type,title,meta,ip,created_at FROM activity_log WHERE user_id=? ORDER BY created_at DESC LIMIT 500", req.user.id),
-    watchStats: get("SELECT total_seconds,updated_at FROM watch_stats WHERE user_id=?", req.user.id),
-  };
-  logActivity(req.user.id, "auth.export", {}, req);
-  res.setHeader("Content-Type", "application/json");
-  res.setHeader("Content-Disposition", 'attachment; filename="jetsam-export.json"');
-  res.send(JSON.stringify(data, null, 2));
-});
+
+
+
+
+
+
+
+
 
 app.get("/api/catalog/home", async (req, res) => {
   try {
@@ -689,10 +481,10 @@ app.get("/api/item/:publicId", async (req, res) => {
 });
 
 // Image proxy with a persistent compressed disk cache: upstream artwork is
-// fetched once, resized + WebP-compressed with ffmpeg into /opt/jetsam/imgcache
+// fetched once, resized + WebP-compressed with ffmpeg into the configured image cache directory
 // (one .bin file per image), and served from there forever after. The old
 // in-memory cache lost everything on restart and served full-size originals.
-const IMG_DIR = process.env.JETSAM_IMG_DIR || "/opt/jetsam/imgcache";
+const IMG_DIR = config.paths.images;
 const IMAGE_MAX_AGE = 86400;
 const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 const imageInFlight = new Map();
@@ -703,7 +495,7 @@ function compressImage(buf, isBackdrop) {
     try {
       const { spawn } = require("child_process");
       const width = isBackdrop ? 960 : 320;
-      const child = spawn("/usr/bin/ffmpeg", [
+      const child = spawn(config.paths.ffmpeg, [
         "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
         "-vf", `scale=min(${width}\\,iw):-2`,
         "-c:v", "libwebp", "-quality", "72", "-f", "webp", "pipe:1",
@@ -733,7 +525,7 @@ function jpegVariant(key, webpBuf) {
       const cached = path.join(IMG_DIR, key + ".jpg");
       try { return resolve(fs.readFileSync(cached)); } catch (_) {}
       const { spawn } = require("child_process");
-      const child = spawn("/usr/bin/ffmpeg", [
+      const child = spawn(config.paths.ffmpeg, [
         "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
         "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2", "pipe:1",
       ], { stdio: ["pipe", "pipe", "ignore"] });
@@ -885,118 +677,22 @@ app.get("/api/image", async (req, res) => {
   }
 });
 
-app.get("/api/history", requireAuth, (req, res) => {
-  const rows = db.prepare("SELECT user_id,item_key,kind,title,poster,progress,duration,updated_at FROM history WHERE user_id=? ORDER BY updated_at DESC LIMIT 100").all(req.user.id);
-  // Prefer the catalogue's current clean title/poster over the snapshot taken
-  // when the row was written (older rows can carry raw release names).
-  const lookup = db.prepare("SELECT kind,title,poster FROM catalog_cache WHERE public_id=?");
-  for (const r of rows) {
-    try {
-      const c = lookup.get(r.item_key);
-      if (c) { r.kind = c.kind || r.kind; r.title = c.title || r.title; r.poster = c.poster ? `/api/image?id=${encodeURIComponent(r.item_key)}` : (r.poster || null); }
-    } catch (_) {}
-  }
-  catalog.enrichHistory(db, rows);
-  res.json({ history: rows });
-});
-app.post("/api/history", requireAuth, (req, res) => {
-  const b = req.body || {};
-  const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key);
-  if (!itemKey) return res.status(400).json({ error: "itemKey required" });
-  const progress = Math.max(0, Number(b.progress) || 0);
-  const duration = Math.max(0, Number(b.duration) || 0);
-  // Ignore nonsensical heartbeats rather than overwriting a good position.
-  if (duration > 0 && progress > duration + 5) return res.json({ ok: true, ignored: true });
-  const now = Date.now();
-  let historyExisted = false;
-  try { historyExisted = !!db.prepare("SELECT 1 FROM history WHERE user_id=? AND item_key=?").get(req.user.id, itemKey); } catch (_) {}
-  // The source link is deliberately not stored: playback resolves it from the
-  // item key. Keeping it here meant every /api/history read returned a working
-  // magnet link to the browser (and to anything that could read the reply).
-  db.prepare(`INSERT INTO history(user_id,item_key,kind,title,poster,progress,duration,updated_at) VALUES(?,?,?,?,?,?,?,?)
-    ON CONFLICT(user_id,item_key) DO UPDATE SET kind=excluded.kind,title=excluded.title,poster=excluded.poster,progress=excluded.progress,duration=excluded.duration,updated_at=excluded.updated_at`)
-    .run(req.user.id, itemKey, b.kind || null, b.title || "", b.poster || null, progress, duration, now);
-  // Watch-time accrual for the leaderboard. Only counts when the player
-  // proves it is actually streaming right now: the heartbeat must carry a
-  // valid stream token for a session owned by this user whose server-side
-  // keepalive (last_seen, fed by pings/heartbeats/segment serves) is fresh.
-  // Custom torrents never reach this route (no item key), so they never
-  // count. Delta is clamped to one heartbeat interval's worth.
-  const delta = Math.floor(Number(b.watchedDelta) || 0);
-  if (delta > 0 && !b.custom) {
-    let live = false;
-    try {
-      const srow = streams.validateToken(db, String(b.streamId || ""), String(b.streamToken || ""));
-      live = !!(srow && srow.user_id === req.user.id && now - Number(srow.last_seen || 0) < 25000);
-    } catch (_) { live = false; }
-    if (live) addWatchSeconds(req.user.id, Math.min(delta, 20));
-  }
-  if (!historyExisted) logActivity(req.user.id, "watch.start", { itemKey, title: b.title || "" }, req);
-  res.json({ ok: true });
-});
-app.delete("/api/history/:itemKey", requireAuth, (req, res) => {
-  db.prepare("DELETE FROM history WHERE user_id=? AND item_key=?").run(req.user.id, req.params.itemKey);
-  res.json({ ok: true });
-});
-app.delete("/api/history", requireAuth, (req, res) => {
-  db.prepare("DELETE FROM history WHERE user_id=?").run(req.user.id);
-  res.json({ ok: true });
-});
 
-app.get("/api/favorites", requireAuth, (req, res) => {
-  const rows = db.prepare("SELECT user_id,item_key,kind,title,poster,created_at FROM favorites WHERE user_id=? ORDER BY created_at DESC").all(req.user.id);
-  const lookup = db.prepare("SELECT kind,title,poster FROM catalog_cache WHERE public_id=?");
-  for (const r of rows) {
-    try {
-      const c = lookup.get(r.item_key);
-      if (c) { r.kind = c.kind || r.kind; r.title = c.title || r.title; r.poster = c.poster ? `/api/image?id=${encodeURIComponent(r.item_key)}` : (r.poster && String(r.poster).includes("/api/image?") ? r.poster : null); }
-    } catch (_) {}
-  }
-  res.json({ favorites: rows });
-});
-app.post("/api/favorites", requireAuth, (req, res) => {
-  const b = req.body || {};
-  const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key);
-  if (!itemKey) return res.status(400).json({ error: "itemKey required" });
-  db.prepare(`INSERT INTO favorites(user_id,item_key,kind,title,poster,created_at) VALUES(?,?,?,?,?,?)
-    ON CONFLICT(user_id,item_key) DO UPDATE SET title=excluded.title,poster=excluded.poster`)
-    .run(req.user.id, itemKey, b.kind || null, b.title || "", b.poster || null, Date.now());
-  logActivity(req.user.id, "favorite.add", { itemKey, title: b.title || "" }, req);
-  res.json({ ok: true });
-});
-app.delete("/api/favorites/:itemKey", requireAuth, (req, res) => {
-  db.prepare("DELETE FROM favorites WHERE user_id=? AND item_key=?").run(req.user.id, req.params.itemKey);
-  logActivity(req.user.id, "favorite.remove", { itemKey: req.params.itemKey }, req);
-  res.json({ ok: true });
-});
+
+
+
+
+
+
+
 
 // ---------------------------------------------------------------------------
 // Plan to watch (watchlist). Registered accounts only: the star on an anime
 // card/detail toggles a row here, and Home renders the list above Continue
 // watching. The title must exist in the catalogue so stale ids cannot pile up.
-app.get("/api/watchlist", requireAuth, (req, res) => {
-  const rows = db.prepare("SELECT item_key,kind,title,poster,created_at FROM watchlist WHERE user_id=? ORDER BY created_at DESC").all(req.user.id);
-  res.json({ items: rows });
-});
-app.post("/api/watchlist", requireAuth, (req, res) => {
-  const b = req.body || {};
-  const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key);
-  if (!itemKey) return res.status(400).json({ error: "itemKey required" });
-  const row = db.prepare("SELECT public_id,kind,title,poster FROM catalog_cache WHERE public_id=?").get(itemKey);
-  if (!row) return res.status(404).json({ error: "Title not found" });
-  db.prepare(`INSERT INTO watchlist(user_id,item_key,kind,title,poster,created_at) VALUES(?,?,?,?,?,?)
-    ON CONFLICT(user_id,item_key) DO NOTHING`)
-    .run(req.user.id, itemKey, b.kind || row.kind || null, b.title || row.title || "", b.poster || (row.poster ? `/api/image?id=${encodeURIComponent(itemKey)}` : null) || null, Date.now());
-  logActivity(req.user.id, (b.kind || row.kind) === "anime" ? "plan.add" : "later.add", { itemKey, kind: b.kind || row.kind || "", title: b.title || row.title || "" }, req);
-  res.json({ ok: true, planned: true });
-});
-app.delete("/api/watchlist/:itemKey", requireAuth, (req, res) => {
-  let kind = "";
-  try { kind = (db.prepare("SELECT kind FROM watchlist WHERE user_id=? AND item_key=?").get(req.user.id, req.params.itemKey) || {}).kind || ""; } catch (_) {}
-  db.prepare("DELETE FROM watchlist WHERE user_id=? AND item_key=?").run(req.user.id, req.params.itemKey);
-  logActivity(req.user.id, kind === "anime" ? "plan.remove" : "later.remove", { itemKey: req.params.itemKey, kind }, req);
-  res.json({ ok: true, planned: false });
-});
+
+
+
 
 // ---------------------------------------------------------------------------
 // Reactions (like / dislike) and taste-based recommendations
@@ -1004,31 +700,8 @@ function reactionTotals(itemKey) {
   const row = db.prepare("SELECT SUM(CASE WHEN value>0 THEN 1 ELSE 0 END) AS likes, SUM(CASE WHEN value<0 THEN 1 ELSE 0 END) AS dislikes FROM reactions WHERE item_key=?").get(itemKey) || {};
   return { likes: Number(row.likes) || 0, dislikes: Number(row.dislikes) || 0 };
 }
-app.get("/api/reactions", optionalAuth, (req, res) => {
-  const itemKey = resolvePublicItemKey(req.query.itemKey || req.query.id || "");
-  const mine = {};
-  if (req.user) {
-    try {
-      for (const r of db.prepare("SELECT item_key,value FROM reactions WHERE user_id=?").all(req.user.id)) mine[r.item_key] = r.value;
-    } catch (_) {}
-  }
-  if (!itemKey) return res.json({ mine, totals: {} });
-  res.json({ mine, itemKey, totals: reactionTotals(itemKey), you: mine[itemKey] || 0 });
-});
-app.post("/api/reactions", requireAuth, (req, res) => {
-  const b = req.body || {};
-  const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key);
-  if (!itemKey) return res.status(400).json({ error: "itemKey required" });
-  const value = Math.max(-1, Math.min(1, Math.trunc(Number(b.value) || 0)));
-  try {
-    if (value === 0) db.prepare("DELETE FROM reactions WHERE user_id=? AND item_key=?").run(req.user.id, itemKey);
-    else db.prepare(`INSERT INTO reactions(user_id,item_key,kind,value,created_at) VALUES(?,?,?,?,?)
-      ON CONFLICT(user_id,item_key) DO UPDATE SET value=excluded.value,kind=excluded.kind`)
-      .run(req.user.id, itemKey, b.kind || null, value, Date.now());
-  } catch (e) { return res.status(500).json({ error: "could not save reaction" }); }
-  logActivity(req.user.id, value > 0 ? "reaction.like" : value < 0 ? "reaction.dislike" : "reaction.clear", { itemKey }, req);
-  res.json({ ok: true, value, totals: reactionTotals(itemKey) });
-});
+
+
 
 // Rank cached titles by how much of the user's own genre/kind profile they
 // match. Seeds are explicit likes plus anything actually watched. Pure local
@@ -1065,13 +738,7 @@ function recommendIds(db, userId, limit = 24) {
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, limit).map((x) => x.id);
 }
-app.get("/api/recommendations", optionalAuth, (req, res) => {
-  if (!req.user) return res.json({ items: [], personalised: false });
-  try {
-    const ids = recommendIds(db, req.user.id);
-    res.json({ items: publicItems(catalog.cachedByIds(db, ids)), personalised: ids.length > 0 });
-  } catch (_) { res.json({ items: [], personalised: false }); }
-});
+
 
 // ---------------------------------------------------------------------------
 // Watch time + leaderboard. total_seconds only ever grows via addWatchSeconds
@@ -1101,36 +768,8 @@ function logActivity(userId, type, meta, req) {
       .run(userId, type, title || null, JSON.stringify(meta || {}), req ? String(req.ip || "").slice(0, 64) : null, Date.now());
   } catch (_) {}
 }
-app.get("/api/activity", requireAuth, (req, res) => {
-  const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit) || 50)));
-  const rows = db.prepare("SELECT id,type,title,meta,ip,created_at FROM activity_log WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT ?").all(req.user.id, limit);
-  res.json({ activity: rows.map((r) => {
-    let meta = {};
-    try { meta = JSON.parse(r.meta || "{}"); } catch (_) {}
-    return { id: r.id, type: r.type, title: r.title || "", meta, ip: r.ip || "", createdAt: r.created_at };
-  }) });
-});
-app.get("/api/leaderboard", optionalAuth, (req, res) => {
-  try {
-    const rows = db.prepare(`SELECT u.id, u.username, COALESCE(ws.total_seconds,0) AS seconds
-      FROM users u LEFT JOIN watch_stats ws ON ws.user_id=u.id
-      ORDER BY seconds DESC, u.username COLLATE NOCASE ASC`).all();
-    const ranked = rows.map((r, i) => ({ rank: i + 1, userId: r.id, username: r.username, seconds: Number(r.seconds) || 0 }));
-    const leaders = ranked.filter((r) => r.seconds > 0).slice(0, 25);
-    let you = null;
-    if (req.user) {
-      const mine = ranked.find((r) => r.userId === req.user.id) || { rank: ranked.length + 1, seconds: 0, username: req.user.username };
-      const above = ranked[mine.rank - 2] || null;
-      you = {
-        rank: mine.rank, seconds: mine.seconds,
-        behindUsername: above && above.seconds > mine.seconds ? above.username : null,
-        behindSeconds: above ? Math.max(0, above.seconds - mine.seconds) : 0,
-      };
-      if (!leaders.some((r) => r.userId === req.user.id) && mine.seconds > 0) leaders.push({ rank: mine.rank, userId: req.user.id, username: req.user.username, seconds: mine.seconds });
-    }
-    res.json({ leaders, you });
-  } catch (_) { res.json({ leaders: [], you: null }); }
-});
+
+
 
 // ---------------------------------------------------------------------------
 // Friends, title suggestions, and party invites (all registered-only)
@@ -1162,69 +801,11 @@ function publicFriend(u) {
   return { id: u.id, username: u.username, ...friendPresence(u.id) };
 }
 
-app.get("/api/users", requireAuth, (req, res) => {
-  const q = String(req.query.q || "").trim();
-  if (q.length < 2) return res.json({ users: [] });
-  const rows = db.prepare("SELECT id,username FROM users WHERE id<>? AND username LIKE ? COLLATE NOCASE ORDER BY username COLLATE NOCASE LIMIT 20")
-    .all(req.user.id, `%${q.replace(/[%_]/g, "")}%`);
-  res.json({ users: rows });
-});
-app.get("/api/friends", requireAuth, (req, res) => {
-  const me = req.user.id;
-  const accepted = [], incoming = [], outgoing = [];
-  for (const r of db.prepare("SELECT requester_id,addressee_id,status FROM friendships WHERE requester_id=? OR addressee_id=?").all(me, me)) {
-    const otherId = r.requester_id === me ? r.addressee_id : r.requester_id;
-    const other = db.prepare("SELECT id,username FROM users WHERE id=?").get(otherId);
-    if (!other) continue;
-    if (r.status === "accepted") accepted.push(publicFriend(other));
-    else if (r.addressee_id === me) incoming.push({ id: other.id, username: other.username });
-    else outgoing.push({ id: other.id, username: other.username });
-  }
-  accepted.sort((a, b) => String(a.username).localeCompare(String(b.username)));
-  res.json({ friends: accepted, incoming, outgoing });
-});
-app.post("/api/friends/request", requireAuth, (req, res) => {
-  if (!rateLimit("friendreq:" + req.user.id, 20, 60000)) return res.status(429).json({ error: "Too many requests" });
-  const b = req.body || {};
-  let target = null;
-  if (b.username) target = db.prepare("SELECT id,username FROM users WHERE username=? COLLATE NOCASE").get(String(b.username).trim());
-  else if (b.userId) target = db.prepare("SELECT id,username FROM users WHERE id=?").get(Math.floor(Number(b.userId) || 0));
-  if (!target) return res.status(404).json({ error: "User not found" });
-  if (target.id === req.user.id) return res.status(400).json({ error: "That's you" });
-  const existing = friendPair(req.user.id, target.id);
-  if (existing) {
-    if (existing.status === "accepted") return res.json({ ok: true, status: "accepted" });
-    return res.status(409).json({ error: existing.requester_id === req.user.id ? "Request already sent" : "They already asked you: accept it from your inbox" });
-  }
-  db.prepare("INSERT INTO friendships(requester_id,addressee_id,status,created_at) VALUES(?,?, 'pending', ?)")
-    .run(req.user.id, target.id, Date.now());
-  logActivity(req.user.id, "friend.request", { name: target.username }, req);
-  res.status(201).json({ ok: true, status: "pending", userId: target.id });
-});
-app.post("/api/friends/respond", requireAuth, (req, res) => {
-  const b = req.body || {};
-  const fromId = Math.floor(Number(b.userId) || 0);
-  const row = db.prepare("SELECT * FROM friendships WHERE requester_id=? AND addressee_id=?").get(fromId, req.user.id);
-  if (!row) return res.status(404).json({ error: "No such request" });
-  const fromUser = db.prepare("SELECT username FROM users WHERE id=?").get(fromId);
-  if (b.action === "accept") {
-    db.prepare("UPDATE friendships SET status='accepted', responded_at=? WHERE requester_id=? AND addressee_id=?").run(Date.now(), fromId, req.user.id);
-    logActivity(req.user.id, "friend.accept", { name: fromUser ? fromUser.username : "" }, req);
-    res.json({ ok: true, status: "accepted" });
-  } else if (b.action === "decline") {
-    db.prepare("DELETE FROM friendships WHERE requester_id=? AND addressee_id=?").run(fromId, req.user.id);
-    logActivity(req.user.id, "friend.decline", { name: fromUser ? fromUser.username : "" }, req);
-    res.json({ ok: true, status: "declined" });
-  } else {
-    res.status(400).json({ error: "action accept|decline required" });
-  }
-});
-app.delete("/api/friends/:userId", requireAuth, (req, res) => {
-  const otherId = Math.floor(Number(req.params.userId) || 0);
-  db.prepare("DELETE FROM friendships WHERE (requester_id=? AND addressee_id=?) OR (requester_id=? AND addressee_id=?)")
-    .run(req.user.id, otherId, otherId, req.user.id);
-  res.json({ ok: true });
-});
+
+
+
+
+
 
 // Title suggestions between friends: pick a catalogue title, send it with an
 // optional note, the other person watches it if they want to. Nothing plays
@@ -1239,71 +820,15 @@ function suggestionRow(r, mine) {
     toUsername: mine ? (other && other.username) || null : null,
   };
 }
-app.get("/api/suggestions", requireAuth, (req, res) => {
-  const box = String(req.query.box || "inbox") === "outbox" ? "outbox" : "inbox";
-  const rows = box === "inbox"
-    ? db.prepare("SELECT * FROM suggestions WHERE to_user=? ORDER BY created_at DESC LIMIT 50").all(req.user.id)
-    : db.prepare("SELECT * FROM suggestions WHERE from_user=? ORDER BY created_at DESC LIMIT 50").all(req.user.id);
-  res.json({ suggestions: rows.map((r) => suggestionRow(r, box === "outbox")) });
-});
-app.post("/api/suggestions", requireAuth, (req, res) => {
-  if (!rateLimit("suggest:" + req.user.id, 30, 60000)) return res.status(429).json({ error: "Too many suggestions" });
-  const b = req.body || {};
-  const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key);
-  if (!itemKey) return res.status(400).json({ error: "itemKey required" });
-  const toId = Math.floor(Number(b.toUserId) || 0);
-  const toUser = toId ? db.prepare("SELECT id,username FROM users WHERE id=?").get(toId) : null;
-  if (!toUser) return res.status(404).json({ error: "User not found" });
-  if (toUser.id === req.user.id) return res.status(400).json({ error: "Can't suggest to yourself" });
-  if (!areFriends(req.user.id, toUser.id)) return res.status(403).json({ error: "Only friends can exchange suggestions — add them first" });
-  const item = db.prepare("SELECT public_id,kind,title,poster FROM catalog_cache WHERE public_id=?").get(itemKey);
-  if (!item) return res.status(404).json({ error: "Title not found" });
-  const note = String(b.note || "").replace(/\s+/g, " ").trim().slice(0, 300);
-  const info = db.prepare("INSERT INTO suggestions(from_user,to_user,item_key,kind,title,poster,note,status,created_at) VALUES(?,?,?,?,?,?,?, 'pending', ?)")
-    .run(req.user.id, toUser.id, itemKey, b.kind || item.kind || null, item.title, item.poster ? `/api/image?id=${encodeURIComponent(itemKey)}` : null, note || null, Date.now());
-  logActivity(req.user.id, "suggest.send", { name: toUser.username, title: item.title, itemKey }, req);
-  res.status(201).json({ ok: true, id: Number(info.lastInsertRowid) });
-});
-app.post("/api/suggestions/:id/respond", requireAuth, (req, res) => {
-  const id = Math.floor(Number(req.params.id) || 0);
-  const row = db.prepare("SELECT * FROM suggestions WHERE id=?").get(id);
-  if (!row) return res.status(404).json({ error: "Suggestion not found" });
-  const action = String((req.body || {}).action || "");
-  if (row.to_user === req.user.id) {
-    if (!["accept", "decline", "watched"].includes(action)) return res.status(400).json({ error: "action accept|decline|watched required" });
-    const status = action === "accept" ? "accepted" : action === "watched" ? "watched" : "declined";
-    db.prepare("UPDATE suggestions SET status=?, responded_at=? WHERE id=?").run(status, Date.now(), id);
-    {
-      const other = db.prepare("SELECT username FROM users WHERE id=?").get(row.from_user);
-      logActivity(req.user.id, `suggest.${action === "accept" ? "accept" : action === "watched" ? "watched" : "decline"}`, { name: other ? other.username : "", title: row.title, itemKey: row.item_key }, req);
-    }
-    res.json({ ok: true, status });
-  } else if (row.from_user === req.user.id && action === "withdraw") {
-    db.prepare("DELETE FROM suggestions WHERE id=?").run(id);
-    res.json({ ok: true, status: "withdrawn" });
-  } else {
-    res.status(403).json({ error: "Not your suggestion to answer" });
-  }
-});
+
+
+
 
 // Party invites live BEFORE /api/party/:code so "invites" is not parsed as a
 // party code. Only accepted friends can be invited, and invites expire from
 // the inbox after 30 minutes (the party itself may live longer).
-app.get("/api/party/invites", requireAuth, (req, res) => {
-  const rows = db.prepare(`SELECT pi.id, pi.code, pi.item_key, pi.custom_id, pi.title, pi.created_at, u.username AS from_username
-    FROM party_invites pi JOIN users u ON u.id=pi.from_user JOIN parties p ON p.code=pi.code AND p.status='active'
-    WHERE pi.to_user=? AND pi.status='pending' AND pi.created_at>? ORDER BY pi.created_at DESC LIMIT 10`)
-    .all(req.user.id, Date.now() - 30 * 60000);
-  res.json({ invites: rows.map((r) => ({ id: r.id, code: r.code, itemKey: r.item_key || "", customId: r.custom_id || "", title: r.title || "Watch party", fromUsername: r.from_username, createdAt: r.created_at })) });
-});
-app.post("/api/party/invites/:id/respond", requireAuth, (req, res) => {
-  const id = Math.floor(Number(req.params.id) || 0);
-  const row = db.prepare("SELECT * FROM party_invites WHERE id=?").get(id);
-  if (!row || row.to_user !== req.user.id) return res.status(404).json({ error: "Invite not found" });
-  const accept = String((req.body || {}).action || "") === "accept";
-  db.prepare("UPDATE party_invites SET status=?, responded_at=? WHERE id=?").run(accept ? "accepted" : "declined", Date.now(), id);
-  res.json({ ok: true, status: accept ? "accepted" : "declined", code: row.code });
-});
+
+
 
 // ---------------------------------------------------------------------------
 // Watch party
@@ -1473,151 +998,15 @@ function partySweep() {
   }
 }
 
-app.post("/api/party", requireAuth, async (req, res) => {
-  const b = req.body || {};
-  const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key) || "";
-  const customId = String(b.customId || "").trim();
-  // Catalogue parties store the item key (and the host's source id) and resolve
-  // the source at play time — no magnet is persisted for them. A custom
-  // torrent party points at the ephemeral custom source instead; its magnet
-  // lives server-side only until the party ends.
-  let magnetToStore = null;
-  let resolvedMagnet = "";
-  if (customId) {
-    let c = null;
-    try { c = customSources.get(customId); } catch (_) {}
-    if (!c) return res.status(404).json({ error: "custom source expired" });
-    c.lastUsed = Date.now();
-    magnetToStore = c.magnet || null;
-    resolvedMagnet = c.magnet || "";
-    if (!itemKey && !magnetToStore && !c.torrentBuffer) return res.status(400).json({ error: "itemKey or magnet required" });
-  } else if (itemKey) {
-    try { resolvedMagnet = (await catalog.resolveStreamSource(db, { itemKey, sourceId: b.sourceId })) || ""; } catch (_) { resolvedMagnet = ""; }
-  } else if (String(b.magnet || "").trim()) {
-    return res.status(400).json({ error: "paste torrents via Custom Torrent first" });
-  }
-  if (!itemKey && !customId) return res.status(400).json({ error: "itemKey or magnet required" });
-  const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-  let code = "";
-  for (let attempt = 0; attempt < 20 && !code; attempt++) {
-    const c = Array.from(crypto.randomBytes(6)).map((x) => alphabet[x % alphabet.length]).join("");
-    if (!db.prepare("SELECT code FROM parties WHERE code=?").get(c)) code = c;
-  }
-  if (!code) return res.status(500).json({ error: "could not allocate code" });
-  const now = Date.now();
-  const hostPid = "u:" + req.user.id;
-  const sourceId = /^src\d+$/.test(String(b.sourceId || "")) ? String(b.sourceId) : null;
-  db.prepare("INSERT INTO parties(code,host_id,item_key,kind,title,poster,magnet,custom_id,source_id,position,playing,rate,updated_by,updated_at,created_at,host_pid,host_seen,state_version,status) VALUES(?,?,?,?,?,?,?,?,?,0,0,1,?,?,?,?,?,0,'active')")
-    .run(code, req.user.id, itemKey || null, b.kind || null, b.title || "Watch party", b.poster || null, magnetToStore, customId || null, sourceId, req.user.id, now, now, hostPid, now);
-  db.prepare("INSERT INTO party_participants(code,pid,user_id,name,role,joined_at,last_seen) VALUES(?,?,?,?, 'host', ?, ?)")
-    .run(code, hostPid, req.user.id, req.user.username, now, now);
-  logActivity(req.user.id, "party.create", { title: b.title || "Watch party" }, req);
-  res.status(201).json({ party: partyPayload(code, hostPid), you: hostPid });
-});
-app.get("/api/party/:code", (req, res) => {
-  const code = normalizePartyCode(req.params.code);
-  const viewer = partyViewer(req);
-  const p = partyPayload(code, viewer && viewer.pid);
-  if (!p) return res.status(404).json({ error: "Party not found" });
-  res.json({ party: p });
-});
-app.post("/api/party/:code/join", (req, res) => {
-  const code = normalizePartyCode(req.params.code);
-  if (!partyGet(code)) return res.status(404).json({ error: "Party not found" });
-  const viewer = partyViewer(req);
-  if (!viewer) return res.status(400).json({ error: "guestId required" });
-  partyJoin(code, viewer, req.body && req.body.name);
-  if (viewer.user) logActivity(viewer.user.id, "party.join", { title: partyGet(code).title || "Watch party" }, req);
-  partyBroadcast(code);
-  res.json({ party: partyPayload(code, viewer.pid), you: viewer.pid });
-});
-app.post("/api/party/:code/sync", (req, res) => {
-  const code = normalizePartyCode(req.params.code);
-  const party = partyGet(code);
-  if (!party) return res.status(404).json({ error: "Party not found" });
-  const viewer = partyViewer(req);
-  if (!viewer) return res.status(400).json({ error: "identity required" });
-  const hostPid = party.host_pid || "u:" + party.host_id;
-  if (viewer.pid !== hostPid) return res.status(403).json({ error: "Only the host controls playback" });
-  const b = req.body || {};
-  const now = Date.now();
-  db.prepare("UPDATE parties SET position=?, playing=?, rate=?, updated_by=?, updated_at=?, host_seen=?, state_version=state_version+1 WHERE code=?")
-    .run(Math.max(0, Number(b.position) || 0), b.playing ? 1 : 0, Number(b.rate) || 1, viewer.user ? viewer.user.id : null, now, now, code);
-  partyTouch(code, viewer.pid);
-  partyBroadcast(code);
-  res.json({ ok: true, party: partyPayload(code, viewer.pid) });
-});
-app.post("/api/party/:code/chat", (req, res) => {
-  const code = normalizePartyCode(req.params.code);
-  if (!partyGet(code)) return res.status(404).json({ error: "Party not found" });
-  const viewer = partyViewer(req);
-  if (!viewer) return res.status(400).json({ error: "identity required" });
-  const member = db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, viewer.pid);
-  if (!member) return res.status(403).json({ error: "Join the party first" });
-  const body = String((req.body && req.body.body) || "").trim().slice(0, 500);
-  if (!body) return res.status(400).json({ error: "message required" });
-  db.prepare("INSERT INTO party_chat(code,pid,name,body,created_at) VALUES(?,?,?,?,?)").run(code, viewer.pid, member.name, body, Date.now());
-  partyTouch(code, viewer.pid);
-  partyBroadcast(code);
-  res.json({ ok: true });
-});
-app.post("/api/party/:code/ping", (req, res) => {
-  const code = normalizePartyCode(req.params.code);
-  const party = partyGet(code);
-  if (!party) return res.status(404).json({ error: "Party not found" });
-  const viewer = partyViewer(req);
-  if (!viewer) return res.status(400).json({ error: "identity required" });
-  const member = db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, viewer.pid);
-  if (!member) return res.status(403).json({ error: "Join the party first" });
-  partyTouch(code, viewer.pid);
-  const hostPid = party.host_pid || "u:" + party.host_id;
-  res.json({ ok: true, hostPid, isHost: viewer.pid === hostPid, serverTime: Date.now() });
-});
-app.post("/api/party/:code/claim", requireAuth, (req, res) => {
-  const code = normalizePartyCode(req.params.code);
-  const party = partyGet(code);
-  if (!party) return res.status(404).json({ error: "Party not found" });
-  const pid = "u:" + req.user.id;
-  const member = db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, pid);
-  if (!member) return res.status(403).json({ error: "Join the party first" });
-  const hostPid = party.host_pid || "u:" + party.host_id;
-  const host = db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, hostPid);
-  if (host && Date.now() - host.last_seen < PARTY_HOST_TIMEOUT) {
-    return res.status(409).json({ error: "The host is still here" });
-  }
-  if (!partyPromote(code, req.user.id)) return res.status(409).json({ error: "Nothing to claim" });
-  res.json({ party: partyPayload(code, pid), you: pid });
-});
-app.post("/api/party/:code/invite", requireAuth, (req, res) => {
-  const code = normalizePartyCode(req.params.code);
-  const party = partyGet(code);
-  if (!party) return res.status(404).json({ error: "Party not found" });
-  const pid = "u:" + req.user.id;
-  const member = db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, pid);
-  if (!member) return res.status(403).json({ error: "Join the party first" });
-  const toId = Math.floor(Number((req.body || {}).toUserId) || 0);
-  const toUser = toId ? db.prepare("SELECT id,username FROM users WHERE id=?").get(toId) : null;
-  if (!toUser) return res.status(404).json({ error: "User not found" });
-  if (!areFriends(req.user.id, toUser.id)) return res.status(403).json({ error: "Only friends can be invited — add them first" });
-  db.prepare(`INSERT INTO party_invites(code,from_user,to_user,item_key,custom_id,title,status,created_at)
-    VALUES(?,?,?,?,?,?, 'pending', ?)
-    ON CONFLICT(code,to_user) DO UPDATE SET from_user=excluded.from_user, item_key=excluded.item_key, custom_id=excluded.custom_id, title=excluded.title, status='pending', created_at=excluded.created_at`)
-    .run(code, req.user.id, toUser.id, party.item_key || null, party.custom_id || null, party.title || "Watch party", Date.now());
-  logActivity(req.user.id, "party.invite", { name: toUser.username }, req);
-  partyPostSystem(code, `${req.user.username} invited ${toUser.username}.`);
-  partyTouch(code, pid);
-  partyBroadcast(code);
-  res.json({ ok: true, invited: toUser.username });
-});
-app.delete("/api/party/:code", requireAuth, (req, res) => {
-  const code = normalizePartyCode(req.params.code);
-  const party = partyGet(code);
-  if (!party) return res.status(404).json({ error: "Party not found" });
-  const hostPid = party.host_pid || "u:" + party.host_id;
-  if (hostPid !== "u:" + req.user.id) return res.status(403).json({ error: "Host only" });
-  partyEnd(code);
-  res.json({ ok: true });
-});
+
+
+
+
+
+
+
+
+
 
 // ---------------------------------------------------------------------------
 // Custom torrents. A user can paste a magnet or upload a .torrent; it is held
@@ -1691,7 +1080,7 @@ app.delete("/api/custom/:id", (req, res) => {
 // downloads that one video (720p max) into a scratch dir and serves it back
 // for playback in our own player. Files expire on a sweep; nothing is kept
 // long-term. This replaces the fragile YouTube iframe embed (Error 153).
-const TRAILER_DIR = process.env.JETSAM_TRAILER_DIR || "/opt/jetsam/tmp/trailers";
+const TRAILER_DIR = config.paths.trailers;
 const trailerJobs = new Map();
 try { fs.mkdirSync(TRAILER_DIR, { recursive: true }); } catch (_) {}
 function trailerFilePath(id) {
@@ -1730,13 +1119,13 @@ function startTrailerJob(id) {
   trailerJobs.set(id, job);
   try {
     const { spawn } = require("child_process");
-    const child = spawn("/opt/jetsam/venv-yt/bin/yt-dlp", [
+    const child = spawn(config.paths.ytDlp, [
       "--no-playlist", "--no-warnings", "-q",
       "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4][height<=720]/b[height<=720]",
       "--merge-output-format", "mp4",
       "-o", path.join(TRAILER_DIR, "%(id)s.%(ext)s"),
       `https://www.youtube.com/watch?v=${id}`,
-    ], { env: { ...process.env, PATH: `/usr/bin:${process.env.PATH || ""}` }, stdio: ["ignore", "ignore", "pipe"] });
+    ], { stdio: ["ignore", "ignore", "pipe"] });
     let errBuf = "";
     const killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch (_) {} }, 180000);
     if (child.stderr) child.stderr.on("data", (c) => { errBuf = (errBuf + c.toString()).slice(-500); });
@@ -2401,162 +1790,20 @@ function destroyUserStreams(userId) {
 function adminPublicUser(u) {
   return { ...publicUser(u), bannedUntil: u.banned_until || null, banReason: u.ban_reason || "", banned: isBannedUser(u) };
 }
-app.get("/api/admin/overview", ...adminGuards, (req, res) => {
-  const one = (sql, ...params) => { try { const r = db.prepare(sql).get(...params); return r ? Number(r.c) || 0 : 0; } catch (_) { return 0; } };
-  const now = Date.now();
-  res.json({
-    users: one("SELECT COUNT(*) AS c FROM users"),
-    admins: one("SELECT COUNT(*) AS c FROM users WHERE is_admin=1"),
-    banned: one("SELECT COUNT(*) AS c FROM users WHERE banned_until IS NOT NULL AND banned_until>?", now),
-    sessions: one("SELECT COUNT(*) AS c FROM auth_sessions WHERE expires_at>?", now),
-    activeStreams: streams.runtime.size,
-    ipBlocks: one("SELECT COUNT(*) AS c FROM ip_blocks"),
-    suppressions: one("SELECT COUNT(*) AS c FROM dmca_suppressions"),
-    catalogItems: one("SELECT COUNT(*) AS c FROM catalog_cache"),
-    activity24h: one("SELECT COUNT(*) AS c FROM activity_log WHERE created_at>?", now - 86400000),
-    uptimeSec: Math.floor(process.uptime()),
-    memoryMb: Math.round(process.memoryUsage().rss / 1048576),
-    load1m: Math.round((os.loadavg()[0] || 0) * 100) / 100,
-    memFreeMb: Math.round(os.freemem() / 1048576),
-    memTotalMb: Math.round(os.totalmem() / 1048576),
-  });
-});
-app.get("/api/admin/users", ...adminGuards, (req, res) => {
-  const q = String(req.query.q || "").trim();
-  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || "50", 10) || 50));
-  const offset = Math.max(0, parseInt(req.query.offset || "0", 10) || 0);
-  const sel = "SELECT u.*, (SELECT MAX(created_at) FROM activity_log a WHERE a.user_id=u.id) AS last_active, (SELECT COUNT(*) FROM auth_sessions s WHERE s.user_id=u.id AND s.expires_at>?) AS sess FROM users u";
-  let rows;
-  if (q) {
-    const like = `%${q.replace(/[%_]/g, "")}%`;
-    rows = db.prepare(`${sel} WHERE u.username LIKE ? OR u.email LIKE ? ORDER BY u.created_at DESC LIMIT ? OFFSET ?`).all(Date.now(), like, like, limit, offset);
-  } else {
-    rows = db.prepare(`${sel} ORDER BY u.created_at DESC LIMIT ? OFFSET ?`).all(Date.now(), limit, offset);
-  }
-  res.json({
-    users: rows.map((r) => ({ ...adminPublicUser(r), lastActive: r.last_active || null, sessions: Number(r.sess) || 0 })),
-  });
-});
-app.get("/api/admin/users/:id", ...adminGuards, (req, res) => {
-  const u = adminUserRow(req.params.id);
-  if (!u) return res.status(404).json({ error: "User not found" });
-  const cnt = (sql, ...p) => { try { const r = db.prepare(sql).get(...p); return r ? Number(r.c) || 0 : 0; } catch (_) { return 0; } };
-  const sessions = db.prepare("SELECT created_at,expires_at,ip,ua FROM auth_sessions WHERE user_id=? ORDER BY created_at DESC LIMIT 20").all(u.id);
-  const activity = db.prepare("SELECT id,type,title,ip,created_at FROM activity_log WHERE user_id=? ORDER BY created_at DESC LIMIT 20").all(u.id);
-  res.json({
-    user: adminPublicUser(u),
-    stats: {
-      history: cnt("SELECT COUNT(*) AS c FROM history WHERE user_id=?", u.id),
-      favorites: cnt("SELECT COUNT(*) AS c FROM favorites WHERE user_id=?", u.id),
-      watchlist: cnt("SELECT COUNT(*) AS c FROM watchlist WHERE user_id=?", u.id),
-      reactions: cnt("SELECT COUNT(*) AS c FROM reactions WHERE user_id=?", u.id),
-      watchSeconds: cnt("SELECT total_seconds AS c FROM watch_stats WHERE user_id=?", u.id),
-    },
-    sessions: sessions.map((s) => ({ createdAt: s.created_at, expiresAt: s.expires_at, ip: s.ip || "", ua: s.ua || "" })),
-    activity: activity.map((a) => ({ id: a.id, type: a.type, title: a.title || "", ip: a.ip || "", createdAt: a.created_at })),
-  });
-});
-app.post("/api/admin/users/:id/ban", ...adminGuards, (req, res) => {
-  const u = adminUserRow(req.params.id);
-  if (!u) return res.status(404).json({ error: "User not found" });
-  if (u.id === req.user.id) return res.status(400).json({ error: "You cannot ban yourself" });
-  if (isAdminUser(u)) return res.status(400).json({ error: "Cannot ban an admin" });
-  const b = req.body || {};
-  const days = parseInt(b.days, 10);
-  const until = Number.isFinite(days) && days > 0 ? Date.now() + days * 86400000 : 4102444800000;
-  const reason = String(b.reason || "").trim().slice(0, 300);
-  db.prepare("UPDATE users SET banned_until=?, ban_reason=? WHERE id=?").run(until, reason || null, u.id);
-  db.prepare("DELETE FROM auth_sessions WHERE user_id=?").run(u.id);
-  destroyUserStreams(u.id);
-  logActivity(req.user.id, "admin.banUser", { targetId: u.id, username: u.username, days: Number.isFinite(days) && days > 0 ? days : 0 }, req);
-  res.json({ user: { ...adminPublicUser(u), bannedUntil: until, banReason: reason, banned: true } });
-});
-app.post("/api/admin/users/:id/unban", ...adminGuards, (req, res) => {
-  const u = adminUserRow(req.params.id);
-  if (!u) return res.status(404).json({ error: "User not found" });
-  db.prepare("UPDATE users SET banned_until=NULL, ban_reason=NULL WHERE id=?").run(u.id);
-  logActivity(req.user.id, "admin.unbanUser", { targetId: u.id, username: u.username }, req);
-  res.json({ user: adminPublicUser({ ...u, banned_until: null, ban_reason: null }) });
-});
-app.post("/api/admin/users/:id/admin", ...adminGuards, (req, res) => {
-  const u = adminUserRow(req.params.id);
-  if (!u) return res.status(404).json({ error: "User not found" });
-  const want = !!(req.body || {}).isAdmin;
-  if (u.id === req.user.id && !want) return res.status(400).json({ error: "You cannot remove your own admin access" });
-  db.prepare("UPDATE users SET is_admin=? WHERE id=?").run(want ? 1 : 0, u.id);
-  logActivity(req.user.id, "admin.setAdmin", { targetId: u.id, username: u.username, isAdmin: want }, req);
-  res.json({ user: adminPublicUser({ ...u, is_admin: want ? 1 : 0 }) });
-});
-app.post("/api/admin/users/:id/password", ...adminGuards, (req, res) => {
-  const u = adminUserRow(req.params.id);
-  if (!u) return res.status(404).json({ error: "User not found" });
-  if (u.id === req.user.id) return res.status(400).json({ error: "Use account settings to change your own password" });
-  const password = String((req.body || {}).password || "");
-  if (password.length < 8 || password.length > 200) return res.status(400).json({ error: "Password must be 8+ characters" });
-  db.prepare("UPDATE users SET pass_hash=? WHERE id=?").run(hashPassword(password), u.id);
-  db.prepare("DELETE FROM auth_sessions WHERE user_id=?").run(u.id);
-  logActivity(req.user.id, "admin.resetPassword", { targetId: u.id, username: u.username }, req);
-  res.json({ ok: true });
-});
-app.delete("/api/admin/users/:id", ...adminGuards, (req, res) => {
-  const u = adminUserRow(req.params.id);
-  if (!u) return res.status(404).json({ error: "User not found" });
-  if (u.id === req.user.id) return res.status(400).json({ error: "You cannot delete yourself" });
-  if (isAdminUser(u)) return res.status(400).json({ error: "Cannot delete an admin account" });
-  destroyUserStreams(u.id);
-  // Child rows (sessions, history, favorites, reactions, watchlist,
-  // friendships, suggestions, activity, parties) cascade via FK.
-  db.prepare("DELETE FROM users WHERE id=?").run(u.id);
-  logActivity(req.user.id, "admin.deleteUser", { targetId: u.id, username: u.username }, req);
-  res.json({ ok: true });
-});
-app.get("/api/admin/ip-blocks", ...adminGuards, (req, res) => {
-  const rows = db.prepare("SELECT b.value,b.reason,b.created_by,b.created_at,b.expires_at,u.username AS created_by_name FROM ip_blocks b LEFT JOIN users u ON u.id=b.created_by ORDER BY b.created_at DESC LIMIT 500").all();
-  res.json({
-    blocks: rows.map((r) => ({ value: r.value, reason: r.reason || "", createdBy: r.created_by_name || "", createdAt: r.created_at, expiresAt: r.expires_at || null })),
-  });
-});
-app.post("/api/admin/ip-blocks", ...adminGuards, (req, res) => {
-  const b = req.body || {};
-  const value = String(b.value || "").trim().slice(0, 60);
-  const isV4 = /^\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?$/.test(value);
-  const isV6 = /^[0-9a-fA-F:]+$/.test(value) && value.includes(":");
-  if (!isV4 && !isV6) return res.status(400).json({ error: "Invalid IP address or CIDR" });
-  // Lockout guard: never block the IP this admin request came from.
-  if (ipMatchesBlock(req.ip, value)) return res.status(400).json({ error: "Refusing to block your own current IP" });
-  const days = parseInt(b.days, 10);
-  const expires = Number.isFinite(days) && days > 0 ? Date.now() + days * 86400000 : null;
-  const reason = String(b.reason || "").trim().slice(0, 300);
-  db.prepare("INSERT INTO ip_blocks(value,reason,created_by,created_at,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(value) DO UPDATE SET reason=excluded.reason, created_by=excluded.created_by, created_at=excluded.created_at, expires_at=excluded.expires_at")
-    .run(value, reason || null, req.user.id, Date.now(), expires);
-  logActivity(req.user.id, "admin.ipBlock", { value, days: Number.isFinite(days) && days > 0 ? days : 0 }, req);
-  res.json({ ok: true, value });
-});
-app.delete("/api/admin/ip-blocks/:value", ...adminGuards, (req, res) => {
-  const value = String(req.params.value || "");
-  db.prepare("DELETE FROM ip_blocks WHERE value=?").run(value);
-  logActivity(req.user.id, "admin.ipUnblock", { value }, req);
-  res.json({ ok: true });
-});
-app.get("/api/admin/dmca", ...adminGuards, (req, res) => {
-  const rows = db.prepare("SELECT match_text,note,created_at FROM dmca_suppressions ORDER BY created_at DESC LIMIT 500").all();
-  res.json({ suppressions: rows.map((r) => ({ matchText: r.match_text, note: r.note || "", createdAt: r.created_at })) });
-});
-app.post("/api/admin/dmca", ...adminGuards, (req, res) => {
-  const b = req.body || {};
-  const matchText = String(b.matchText || "").trim().slice(0, 200);
-  if (!matchText) return res.status(400).json({ error: "Title is required" });
-  const note = String(b.note || "").trim().slice(0, 300);
-  db.prepare("INSERT OR IGNORE INTO dmca_suppressions(match_text,note,created_at) VALUES(?,?,?)").run(matchText, note || null, Date.now());
-  logActivity(req.user.id, "admin.suppress", { matchText }, req);
-  res.json({ ok: true });
-});
-app.delete("/api/admin/dmca/:matchText", ...adminGuards, (req, res) => {
-  const matchText = String(req.params.matchText || "");
-  db.prepare("DELETE FROM dmca_suppressions WHERE match_text=?").run(matchText);
-  logActivity(req.user.id, "admin.unsuppress", { matchText }, req);
-  res.json({ ok: true });
-});
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 function adminSettingsPayload() {
   return {
     maintenance: getSetting("maintenance", "0") === "1",
@@ -2569,259 +1816,25 @@ function adminSettingsPayload() {
     sessionDays: sessionDays(),
   };
 }
-app.get("/api/admin/settings", ...adminGuards, (req, res) => {
-  res.json(adminSettingsPayload());
-});
-app.post("/api/admin/settings", ...adminGuards, (req, res) => {
-  const b = req.body || {};
-  if ("maintenance" in b) setSetting("maintenance", b.maintenance ? "1" : "0");
-  if ("registrationsOpen" in b) setSetting("registrations_open", b.registrationsOpen ? "1" : "0");
-  if ("customTorrentsOpen" in b) setSetting("custom_torrents_open", b.customTorrentsOpen ? "1" : "0");
-  if ("trailersOpen" in b) setSetting("trailers_open", b.trailersOpen ? "1" : "0");
-  if ("announcement" in b) setSetting("announcement", String(b.announcement || "").slice(0, 500));
-  if ("maxSessions" in b) { const v = parseInt(b.maxSessions, 10); if (Number.isFinite(v)) setSetting("max_sessions", String(Math.min(16, Math.max(1, v)))); }
-  if ("maxEncodes" in b) { const v = parseInt(b.maxEncodes, 10); if (Number.isFinite(v)) setSetting("max_encodes", String(Math.min(4, Math.max(1, v)))); }
-  if ("sessionDays" in b) { const v = parseInt(b.sessionDays, 10); if (Number.isFinite(v)) setSetting("session_days", String(Math.min(365, Math.max(1, v)))); }
-  applyRuntimeSettings();
-  logActivity(req.user.id, "admin.settings", { keys: Object.keys(b) }, req);
-  res.json(adminSettingsPayload());
-});
-app.get("/api/admin/streams", ...adminGuards, (req, res) => {
-  const list = [...streams.runtime.values()].map((rt) => ({
-    id: rt.id,
-    title: rt.title || "",
-    status: rt.status || "",
-    userId: rt.userId || null,
-    position: Math.round(Number(rt.currentPosition) || 0),
-    duration: Math.round(Number(rt.duration) || 0),
-    createdAt: rt.createdAt || 0,
-    lastSeen: rt.lastSeen || 0,
-  }));
-  res.json({ streams: list });
-});
-app.delete("/api/admin/streams/:id", ...adminGuards, (req, res) => {
-  if (!streams.runtime.has(req.params.id)) return res.status(404).json({ error: "Stream not found" });
-  streams.destroyStream(db, req.params.id);
-  logActivity(req.user.id, "admin.killStream", { streamId: req.params.id }, req);
-  res.json({ ok: true });
-});
-app.get("/api/admin/activity", ...adminGuards, (req, res) => {
-  const limit = Math.min(200, Math.max(1, parseInt(req.query.limit || "100", 10) || 100));
-  const rows = db.prepare("SELECT a.id,a.type,a.title,a.meta,a.ip,a.created_at,u.username FROM activity_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT ?").all(limit);
-  res.json({
-    activity: rows.map((r) => {
-      let meta = {};
-      try { meta = JSON.parse(r.meta || "{}"); } catch (_) {}
-      return { id: r.id, type: r.type, title: r.title || "", meta, username: r.username || "", ip: r.ip || "", createdAt: r.created_at };
-    }),
-  });
-});
+
+
+
+
+
 
 // --- Admin expansion: sessions, parties, catalog, system, user tools ---
-app.get("/api/admin/sessions", ...adminGuards, (req, res) => {
-  const rows = db.prepare("SELECT s.token_hash,s.user_id,u.username,s.created_at,s.expires_at,s.ip,s.ua FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.expires_at>? ORDER BY s.created_at DESC LIMIT 200").all(Date.now());
-  res.json({
-    sessions: rows.map((r) => ({ id: r.token_hash, userId: r.user_id, username: r.username, ip: r.ip || "", ua: r.ua || "", createdAt: r.created_at, expiresAt: r.expires_at })),
-  });
-});
-app.delete("/api/admin/sessions/:id", ...adminGuards, (req, res) => {
-  const id = String(req.params.id || "");
-  const cur = parseCookies(req).jetsam_session || "";
-  if (cur && sha256(cur) === id) return res.status(400).json({ error: "Use sign out to end your own session" });
-  const info = db.prepare("DELETE FROM auth_sessions WHERE token_hash=?").run(id);
-  logActivity(req.user.id, "admin.revokeSession", { session: id.slice(0, 12) }, req);
-  res.json({ ok: true, removed: info.changes || 0 });
-});
-app.post("/api/admin/users", ...adminGuards, (req, res) => {
-  const b = req.body || {};
-  const username = String(b.username || "").trim();
-  const email = String(b.email || "").trim().toLowerCase();
-  const password = String(b.password || "");
-  if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) return res.status(400).json({ error: "Username must be 3-32 chars: letters, numbers, _ . -" });
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Valid email required" });
-  if (password.length < 8 || password.length > 200) return res.status(400).json({ error: "Password must be 8+ characters" });
-  const exists = db.prepare("SELECT id FROM users WHERE username=? COLLATE NOCASE OR email=? COLLATE NOCASE").get(username, email);
-  if (exists) return res.status(409).json({ error: "Username or email already taken" });
-  const info = db.prepare("INSERT INTO users(username,email,pass_hash,created_at) VALUES(?,?,?,?)").run(username, email, hashPassword(password), Date.now());
-  const u = adminUserRow(info.lastInsertRowid);
-  logActivity(req.user.id, "admin.createUser", { targetId: u.id, username }, req);
-  res.status(201).json({ user: adminPublicUser(u) });
-});
-app.post("/api/admin/users/:id/edit", ...adminGuards, (req, res) => {
-  const u = adminUserRow(req.params.id);
-  if (!u) return res.status(404).json({ error: "User not found" });
-  const b = req.body || {};
-  const username = b.username != null ? String(b.username).trim() : u.username;
-  const email = b.email != null ? String(b.email).trim().toLowerCase() : u.email;
-  if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) return res.status(400).json({ error: "Username must be 3-32 chars: letters, numbers, _ . -" });
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Valid email required" });
-  const clash = db.prepare("SELECT id FROM users WHERE (username=? COLLATE NOCASE OR email=? COLLATE NOCASE) AND id<>?").get(username, email, u.id);
-  if (clash) return res.status(409).json({ error: "Username or email already taken" });
-  db.prepare("UPDATE users SET username=?, email=? WHERE id=?").run(username, email, u.id);
-  logActivity(req.user.id, "admin.editUser", { targetId: u.id }, req);
-  res.json({ user: adminPublicUser(adminUserRow(u.id)) });
-});
-app.post("/api/admin/users/:id/logout", ...adminGuards, (req, res) => {
-  const u = adminUserRow(req.params.id);
-  if (!u) return res.status(404).json({ error: "User not found" });
-  if (u.id === req.user.id) return res.status(400).json({ error: "Use sign out to end your own session" });
-  db.prepare("DELETE FROM auth_sessions WHERE user_id=?").run(u.id);
-  logActivity(req.user.id, "admin.forceLogout", { targetId: u.id, username: u.username }, req);
-  res.json({ ok: true });
-});
-app.get("/api/admin/users/:id/history", ...adminGuards, (req, res) => {
-  const u = adminUserRow(req.params.id);
-  if (!u) return res.status(404).json({ error: "User not found" });
-  const rows = db.prepare("SELECT item_key,kind,title,progress,duration,updated_at FROM history WHERE user_id=? ORDER BY updated_at DESC LIMIT 50").all(u.id);
-  res.json({
-    history: rows.map((r) => ({ itemKey: r.item_key, kind: r.kind || "", title: r.title || "", progress: r.progress, duration: r.duration, updatedAt: r.updated_at })),
-  });
-});
-app.get("/api/admin/parties", ...adminGuards, (req, res) => {
-  const rows = db.prepare("SELECT p.code,p.host_id,u.username AS host_name,p.title,p.kind,p.updated_at,p.created_at,(SELECT COUNT(*) FROM party_participants pp WHERE pp.code=p.code) AS members FROM parties p LEFT JOIN users u ON u.id=p.host_id WHERE p.status='active' ORDER BY p.updated_at DESC LIMIT 200").all();
-  res.json({
-    parties: rows.map((r) => ({ code: r.code, hostId: r.host_id, host: r.host_name || "", title: r.title || "", kind: r.kind || "", members: Number(r.members) || 0, updatedAt: r.updated_at, createdAt: r.created_at })),
-  });
-});
-app.delete("/api/admin/parties/:code", ...adminGuards, (req, res) => {
-  const raw = String(req.params.code || "");
-  const code = typeof normalizePartyCode === "function" ? normalizePartyCode(raw) : raw.trim().toUpperCase();
-  if (!partyGet(code)) return res.status(404).json({ error: "Party not found" });
-  partyEnd(code);
-  logActivity(req.user.id, "admin.endParty", { code }, req);
-  res.json({ ok: true });
-});
-app.get("/api/admin/catalog", ...adminGuards, (req, res) => {
-  const q = String(req.query.q || "").trim();
-  const kind = String(req.query.kind || "").trim();
-  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || "50", 10) || 50));
-  const cols = "public_id,key,title,kind,source,year,rating,updated_at";
-  let rows;
-  if (q) {
-    const like = `%${q.replace(/[%_]/g, "")}%`;
-    rows = kind
-      ? db.prepare(`SELECT ${cols} FROM catalog_cache WHERE title LIKE ? AND kind=? ORDER BY updated_at DESC LIMIT ?`).all(like, kind, limit)
-      : db.prepare(`SELECT ${cols} FROM catalog_cache WHERE title LIKE ? ORDER BY updated_at DESC LIMIT ?`).all(like, limit);
-  } else {
-    rows = kind
-      ? db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind=? ORDER BY updated_at DESC LIMIT ?`).all(kind, limit)
-      : db.prepare(`SELECT ${cols} FROM catalog_cache ORDER BY updated_at DESC LIMIT ?`).all(limit);
-  }
-  res.json({
-    items: rows.map((r) => ({ publicId: r.public_id || "", key: r.key, title: r.title, kind: r.kind, source: r.source, year: r.year, rating: r.rating, updatedAt: r.updated_at })),
-  });
-});
-app.delete("/api/admin/catalog/:id", ...adminGuards, (req, res) => {
-  const id = String(req.params.id || "");
-  const info = db.prepare("DELETE FROM catalog_cache WHERE public_id=? OR key=?").run(id, id);
-  if (!info.changes) return res.status(404).json({ error: "Item not found" });
-  logActivity(req.user.id, "admin.deleteCatalogItem", { id }, req);
-  res.json({ ok: true });
-});
-app.post("/api/admin/purge-images", ...adminGuards, (req, res) => {
-  let removed = 0;
-  let bytes = 0;
-  try {
-    for (const name of fs.readdirSync(IMG_DIR)) {
-      if (!/\.(bin|ct|jpg)$/.test(name) && !name.includes(".tmp-")) continue;
-      const p = path.join(IMG_DIR, name);
-      try {
-        const st = fs.statSync(p);
-        if (st.isFile()) { fs.unlinkSync(p); removed++; bytes += st.size; }
-      } catch (_) {}
-    }
-  } catch (_) {}
-  logActivity(req.user.id, "admin.purgeImages", { removed }, req);
-  res.json({ ok: true, removed, bytes });
-});
-app.get("/api/admin/system", ...adminGuards, (req, res) => {
-  let diskFree = null;
-  let diskTotal = null;
-  try {
-    const st = fs.statfsSync("/opt/jetsam");
-    diskTotal = Number(st.blocks) * Number(st.bsize);
-    diskFree = Number(st.bfree) * Number(st.bsize);
-  } catch (_) {}
-  let imgFiles = 0;
-  let imgBytes = 0;
-  try {
-    for (const n of fs.readdirSync(IMG_DIR)) {
-      try {
-        const s = fs.statSync(path.join(IMG_DIR, n));
-        if (s.isFile()) { imgFiles++; imgBytes += s.size; }
-      } catch (_) {}
-    }
-  } catch (_) {}
-  let integrity = "unknown";
-  try {
-    const r = db.prepare("PRAGMA quick_check").get();
-    integrity = String(Object.values(r || {})[0] || "unknown");
-  } catch (e) { integrity = String(e.message || "error"); }
-  res.json({
-    loadAvg: os.loadavg().map((x) => Math.round(x * 100) / 100),
-    memTotalMb: Math.round(os.totalmem() / 1048576),
-    memFreeMb: Math.round(os.freemem() / 1048576),
-    diskFreeBytes: diskFree,
-    diskTotalBytes: diskTotal,
-    imgcacheFiles: imgFiles,
-    imgcacheBytes: imgBytes,
-    integrity,
-    uptimeSec: Math.floor(process.uptime()),
-    nodeVersion: process.version,
-  });
-});
-app.post("/api/admin/system/vacuum", ...adminGuards, (req, res) => {
-  try { db.exec("VACUUM"); } catch (e) { return res.status(500).json({ error: "Vacuum failed" }); }
-  logActivity(req.user.id, "admin.vacuum", {}, req);
-  res.json({ ok: true });
-});
-app.get("/api/admin/backup", ...adminGuards, (req, res) => {
-  const { execFile } = require("child_process");
-  const dbPath = process.env.JETSAM_DB || "/opt/jetsam/data/jetsam.db";
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const out = `/tmp/jetsam-backup-${stamp}.db`;
-  logActivity(req.user.id, "admin.backup", {}, req);
-  execFile("sqlite3", [dbPath, `.backup ${out}`], (err) => {
-    if (err) return res.status(500).json({ error: "Backup failed" });
-    res.download(out, `jetsam-backup-${stamp}.db`, () => { try { fs.unlinkSync(out); } catch (_) {} });
-  });
-});
-app.get("/api/admin/subtitles-status", ...adminGuards, (req, res) => {
-  res.json({
-    opensubtitlesKey: !!process.env.OPENSUBTITLES_API_KEY,
-    opensubtitlesUser: !!(process.env.OPENSUBTITLES_USERNAME && process.env.OPENSUBTITLES_PASSWORD),
-    subdlKey: !!process.env.SUBDL_API_KEY,
-    userAgent: process.env.OPENSUBTITLES_USER_AGENT || "Jetsam v1.0",
-  });
-});
-app.post("/api/admin/subtitles-test", ...adminGuards, async (req, res) => {
-  const title = String((req.body || {}).title || "Avengers Infinity War").trim().slice(0, 120);
-  try {
-    const results = await subtitles.searchSubtitles({ title, language: "en", pref: "en" });
-    const bySource = {};
-    for (const r of results || []) bySource[r.source] = (bySource[r.source] || 0) + 1;
-    res.json({
-      title,
-      total: (results || []).length,
-      bySource,
-      sample: (results || []).slice(0, 5).map((r) => ({ id: r.id, source: r.source, language: r.language })),
-    });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message || "failed") });
-  }
-});
-app.get("/api/admin/stream-errors", ...adminGuards, (req, res) => {
-  const rows = db.prepare("SELECT id,title,user_id,created_at,last_seen FROM stream_sessions WHERE status='error' ORDER BY created_at DESC LIMIT 50").all();
-  res.json({
-    errors: rows.map((r) => ({ id: r.id, title: r.title || "", userId: r.user_id, createdAt: r.created_at, lastSeen: r.last_seen })),
-  });
-});
-app.post("/api/admin/streams/kill-all", ...adminGuards, (req, res) => {
-  const ids = [...streams.runtime.keys()];
-  for (const id of ids) { try { streams.destroyStream(db, id); } catch (_) {} }
-  logActivity(req.user.id, "admin.killAllStreams", { count: ids.length }, req);
-  res.json({ ok: true, killed: ids.length });
-});
+
+
+
+
+
+
+
+
+
+
+const routeContext = { IMG_DIR, config, subtitles, PARTY_HOST_TIMEOUT, addWatchSeconds, adminGuards, adminPublicUser, adminSettingsPayload, adminUserRow, applyRuntimeSettings, areFriends, base32Encode, catalog, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, customSources, db, destroyUserStreams, friendPair, getSetting, hashPassword, ipMatchesBlock, isAdminUser, isBannedUser, logActivity, loginChallenges, makeRecoveryCodes, makeSession, normalizePartyCode, optionalAuth, parseCookies, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, publicItems, publicUser, rateLimit, reactionTotals, recommendIds, requireAuth, requireHttpsForAuth, resolvePublicItemKey, sessionDays, setSessionCookie, setSetting, sha256, storeRecoveryCodes, streamToken, streams, suggestionRow, verifyPassword, verifyTotp };
+require("./routes")(app, routeContext);
 
 app.use((req, res) => res.status(404).json({ error: "not found" }));
 app.use((err, req, res, next) => { console.error(err); res.status(500).json({ error: "server error" }); });

@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <template>
   <!-- Teleported to <body>: rendered inside <header class="nav">, whose
        backdrop-filter would otherwise trap position:fixed descendants

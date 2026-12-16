@@ -1,20 +1,63 @@
 # Jetsam
 
-Jetsam is a self-hosted media catalogue and playback application. This repository contains a Vue 3 frontend and a Node.js/Express backend, with SQLite persistence and optional torrent-backed playback components.
+Jetsam is a self-hosted media catalogue and playback application with a Vue frontend, an Express API, and SQLite persistence.
 
-## Project layout
+## Features
 
-- `frontend/` - Vue 3 application built with Vite.
-- `server/` - Express API, SQLite data layer, catalogue integrations, subtitle lookups, and playback modules.
+- Catalogue browsing, search, and metadata lookups
+- User accounts, sessions, and two-factor authentication
+- Favorites, watchlists, history, and reactions
+- Friends, suggestions, watch parties, and chat
+- Subtitle lookup integrations
+- Artwork caching and optional trailer support
+- Administrative account, database, and system tools
 
-Runtime databases, caches, generated build output, local environment files, dependency folders, and backups are intentionally excluded from version control.
+Only index, access, or distribute media that you own or are authorized to use. Follow applicable law and the terms of the services you configure.
+
+## Repository layout
+
+```text
+.
+├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   └── workflows/
+├── frontend/
+│   ├── public/
+│   └── src/
+│       ├── components/
+│       ├── router/
+│       ├── stores/
+│       ├── utils/
+│       └── views/
+└── server/
+    ├── src/
+    │   ├── config/       # Runtime and integration configuration
+    │   ├── database/    # SQLite schema and migrations
+    │   ├── routes/      # Auth, library, social, admin, and system routes
+    │   ├── utils/       # Request parsing and shared utilities
+    │   └── services/    # Catalogue, playback, and subtitle services
+    ├── test/            # Node.js built-in tests\n    └── vendor/          # Small, documented dependency security patches
+```
 
 ## Requirements
 
-- Node.js 22 or newer.
-- npm.
+- Node.js 22.12 or newer
+- npm
+- Optional: ffmpeg and ffprobe for media processing, yt-dlp for trailer retrieval, and the sqlite3 CLI for the admin backup endpoint
 
-## Frontend
+## Development
+
+Start the API:
+
+```sh
+cd server
+npm ci
+npm start
+```
+
+The API listens on 127.0.0.1:8787 by default. Runtime files are stored under the repository's data/, imgcache/, and tmp/ directories unless overridden.
+
+Start the frontend in another terminal:
 
 ```sh
 cd frontend
@@ -22,43 +65,39 @@ npm ci
 npm run dev
 ```
 
-Vite listens on port `5173`. The frontend uses same-origin `/api` requests. For local development, configure a reverse proxy for `/api` to the backend address (default `http://127.0.0.1:8787`).
+Vite listens on 127.0.0.1:5173 and proxies /api requests to the backend. Set VITE_API_PROXY_TARGET to change the API target.
 
-Create a production build with:
+Create a production frontend build:
 
 ```sh
+cd frontend
+npm ci
 npm run build
 ```
 
-## Backend
+Run backend checks:
 
 ```sh
 cd server
 npm ci
-HOST=127.0.0.1 PORT=8787 \
-JETSAM_DB=./data/jetsam.db \
-JETSAM_IMG_DIR=./data/images \
-JETSAM_TRAILER_DIR=./data/trailers \
-npm start
+npm run check
+npm test
 ```
-
-The API defaults to `127.0.0.1:8787`. The database and asset directories are runtime data and should be stored outside source control.
 
 ## Configuration
 
-The backend reads configuration from environment variables. `server/.env.example` lists the supported variables; copy it as a reference when configuring your process manager. The application does not load `.env` files itself, so provide the variables through your shell, service manager, or deployment environment.
+The server reads environment variables directly. It does not load .env files; server/.env.example is a reference for process managers and deployment environments.
 
-Optional integrations:
+Runtime paths are resolved from JETSAM_HOME (default: the repository root), not from the current working directory. The main path settings are JETSAM_DATA_DIR, JETSAM_DB, JETSAM_TMP_DIR, JETSAM_SESSION_DIR, JETSAM_IMG_DIR, JETSAM_TRAILER_DIR, and JETSAM_STORAGE_PATH.
 
-- `OMDB_API_KEY` - OMDb metadata lookup.
-- `OPENSUBTITLES_API_KEY`, `OPENSUBTITLES_USERNAME`, `OPENSUBTITLES_PASSWORD`, `OPENSUBTITLES_USER_AGENT` - OpenSubtitles integration.
-- `SUBDL_API_KEY` - SubDL subtitle lookup.
-- `YTS_BASE_HOST` - catalogue provider host override.
+Set JETSAM_YTDLP_PATH, JETSAM_FFMPEG_PATH, and JETSAM_FFPROBE_PATH to executable paths or command names available on PATH. Provider credentials are optional and are listed in the server environment example.
 
-## Content and legal use
+## Contributing
 
-Only index, access, or distribute media that you own or are authorized to use. Follow applicable copyright law, provider terms, and tracker rules. Operators are responsible for the content sources and services they configure.
+See CONTRIBUTING.md for development and pull request guidance. Report security issues using the process in SECURITY.md.
 
 ## License
 
-No license is currently specified. All rights remain with their respective owners.
+Copyright (C) 2026 THEMPGUY. Jetsam is licensed under the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE) for the complete terms.
+
+Third-party dependencies remain under their respective licenses; see package metadata and lockfiles.

@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <template>
   <div class="browse-page">
     <div class="browse-inner">

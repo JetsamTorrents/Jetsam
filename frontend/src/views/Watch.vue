@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <template>
   <div class="watch" :class="{ 'play-mode': isPlayPage, theatre: theatre }">
     <!-- banner (detail page only; the /play player page is full-bleed video) -->

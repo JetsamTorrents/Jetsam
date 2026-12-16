@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 // Language metadata for the subtitle picker: native (endonym) names and
 // our own small inline SVG flags (24x18, simplified but recognizable).
 // Emoji flags render as letter pairs on Windows, so the picker draws

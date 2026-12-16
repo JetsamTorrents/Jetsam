@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <template>
   <Teleport to="body">
     <div v-if="open" class="tm-overlay" @click.self="close">

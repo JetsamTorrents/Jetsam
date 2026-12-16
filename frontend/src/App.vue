@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <template>
   <div class="app">
     <div v-if="isHttp" class="http-banner" role="alert">

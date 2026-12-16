@@ -3,7 +3,9 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "check": "node scripts/check.js && node scripts/check-ip.js",
+    "test": "node --test"
   },
   "dependencies": {
     "bittorrent-tracker": "^11.2.3",
@@ -11,9 +13,16 @@
     "cors": "^2.8.6",
     "express": "^4.22.3",
     "jsonwebtoken": "^9.0.3",
-    "tsx": "^4.23.15",
     "torrent-piece": "^2.0.1",
     "webtorrent": "^1.9.1",
-    "ws": "^8.23.2"
+    "ws": "^8.23.2",
+    "ipaddr.js": "2.5.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "license": "GPL-3.0-or-later",
+  "overrides": {
+    "ip": "file:vendor/ip"
   }
 }

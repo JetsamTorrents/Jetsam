@@ -1,6 +1,8 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 const zlib = require("zlib");
+const config = require("../config");
 
-const UA = process.env.OPENSUBTITLES_USER_AGENT || "Jetsam v1.0";
+const UA = config.integrations.openSubtitlesUserAgent;
 const RPC_URL = "https://api.opensubtitles.org/xml-rpc";
 let token = "";
 let tokenAt = 0;
@@ -142,8 +144,8 @@ async function login(force = false) {
   // Anonymous OpenSubtitles logins can search, but downloads are replaced
   // with a promo file. If the operator configured a free account, use it:
   // OPENSUBTITLES_USERNAME / OPENSUBTITLES_PASSWORD.
-  const user = process.env.OPENSUBTITLES_USERNAME || "";
-  const pass = process.env.OPENSUBTITLES_PASSWORD || "";
+  const user = config.integrations.openSubtitlesUsername || "";
+  const pass = config.integrations.openSubtitlesPassword || "";
   const res = await rpc("LogIn", [user, pass, "eng", UA]);
   if (!res || !res.token) throw new Error("OpenSubtitles login failed");
   token = res.token;
@@ -165,9 +167,9 @@ let restTokenAt = 0;
 let restBase = REST_BASE;
 let restLoginFailAt = 0;
 async function restLogin() {
-  const user = process.env.OPENSUBTITLES_USERNAME || "";
-  const pass = process.env.OPENSUBTITLES_PASSWORD || "";
-  const key = process.env.OPENSUBTITLES_API_KEY || "";
+  const user = config.integrations.openSubtitlesUsername || "";
+  const pass = config.integrations.openSubtitlesPassword || "";
+  const key = config.integrations.openSubtitlesApiKey || "";
   if (!key || !user || !pass) throw new Error("OpenSubtitles REST credentials not configured");
   if (restToken && Date.now() - restTokenAt < 12 * 3600000) return restToken;
   // Docs: login is expensive (1 req/sec) and a 401 means stop retrying the
@@ -192,7 +194,7 @@ async function restLogin() {
   return restToken;
 }
 async function restSearch({ title, imdbId, year, season, episode, language }) {
-  const key = process.env.OPENSUBTITLES_API_KEY || "";
+  const key = config.integrations.openSubtitlesApiKey || "";
   if (!key) return [];
   const showTitle = String(title || "").split(" — ")[0].trim();
   const qs = new URLSearchParams();
@@ -241,7 +243,7 @@ function unzipFirst(buf) {
   throw new Error("unsupported zip compression");
 }
 async function restDownloadText(fileId) {
-  const key = process.env.OPENSUBTITLES_API_KEY || "";
+  const key = config.integrations.openSubtitlesApiKey || "";
   if (!key) throw new Error("OpenSubtitles REST not configured");
   const tok = await restLogin();
   const res = await fetch(`${restBase}/download`, {
@@ -356,7 +358,7 @@ async function httpGetBuffer(url, timeoutMs = 30000) {
 }
 const subdlUrls = new Map();
 async function subdlSearch({ title, imdbId, year, season, episode, language }) {
-  const key = process.env.SUBDL_API_KEY || "";
+  const key = config.integrations.subdlApiKey || "";
   if (!key) return [];
   const qs = new URLSearchParams({ api_key: key });
   const showTitle = String(title || "").split(" — ")[0].trim();
@@ -399,7 +401,7 @@ async function subdlSearch({ title, imdbId, year, season, episode, language }) {
   return out;
 }
 async function subdlDownloadText(id) {
-  const key = process.env.SUBDL_API_KEY || "";
+  const key = config.integrations.subdlApiKey || "";
   if (!key) throw new Error("SubDL not configured");
   const rel = subdlUrls.get(String(id));
   if (rel) {
@@ -620,9 +622,9 @@ function srtToVtt(srt) {
   return out.join("\n");
 }
 function hasAccountCreds() {
-  return !!(process.env.OPENSUBTITLES_USERNAME && process.env.OPENSUBTITLES_PASSWORD);
+  return !!(config.integrations.openSubtitlesUsername && config.integrations.openSubtitlesPassword);
 }
-function hasApiKey() { return !!process.env.OPENSUBTITLES_API_KEY; }
+function hasApiKey() { return !!config.integrations.openSubtitlesApiKey; }
 async function legacyDownloadText(subId) {
   const res = await call("DownloadSubtitles", [[subId]]);
   const data = Array.isArray(res && res.data) ? res.data[0] : null;

@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <template>
   <div class="sel" :class="{ open, block, right: alignRight }" @keydown.esc="open = false">
     <button type="button" class="sel-btn" @click.stop="toggle" :aria-expanded="open" aria-haspopup="listbox" :aria-label="ariaLabel">
