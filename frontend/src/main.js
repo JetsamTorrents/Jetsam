@@ -1,24 +1,17 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 import { createApp } from "vue";
 import { createPinia } from "pinia";
 import App from "./App.vue";
 import router from "./router";
-
-function initTheme() {
-  let saved = null;
-  try { saved = localStorage.getItem("jetsam-theme"); } catch (_) {}
-  const light = saved ? saved === "light" : window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
-  document.documentElement.classList.toggle("light", !!light);
-  document.documentElement.style.colorScheme = light ? "light" : "dark";
-}
-initTheme();
+import { completeBoot } from "./bootstrap/legacyFallback.js";
+import { initTheme } from "./bootstrap/theme.js";
 import { applyDeviceClass } from "./utils/device.js";
+
+initTheme();
 applyDeviceClass();
 
 const app = createApp(App);
 app.use(createPinia());
 app.use(router);
 app.mount("#app");
-window.__jetsamBooted = true;
-if (window.__jetsamLegacyTimer) clearTimeout(window.__jetsamLegacyTimer);
-const legacyFallback = document.getElementById("legacy-fallback");
-if (legacyFallback) legacyFallback.style.display = "none";
+completeBoot();

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 const crypto = require("crypto");
 const config = require("../config");
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";

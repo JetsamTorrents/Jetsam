@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "node src/index.js",
-    "check": "node --check src/index.js && node --check src/config/index.js && node --check src/database/index.js && node --check src/routes/admin-system.js && node --check src/services/catalog.js && node --check src/services/streamManager.js && node --check src/services/subtitles.js",
+    "check": "node scripts/check.js && node scripts/check-ip.js",
     "test": "node --test"
   },
   "dependencies": {
@@ -15,9 +15,14 @@
     "jsonwebtoken": "^9.0.3",
     "torrent-piece": "^2.0.1",
     "webtorrent": "^1.9.1",
-    "ws": "^8.23.2"
+    "ws": "^8.23.2",
+    "ipaddr.js": "2.5.0"
   },
   "engines": {
     "node": ">=22.12.0"
+  },
+  "license": "GPL-3.0-or-later",
+  "overrides": {
+    "ip": "file:vendor/ip"
   }
 }

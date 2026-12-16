@@ -33,9 +33,10 @@ Only index, access, or distribute media that you own or are authorized to use. F
     ├── src/
     │   ├── config/       # Runtime and integration configuration
     │   ├── database/    # SQLite schema and migrations
-    │   ├── routes/      # Focused route groups
+    │   ├── routes/      # Auth, library, social, admin, and system routes
+    │   ├── utils/       # Request parsing and shared utilities
     │   └── services/    # Catalogue, playback, and subtitle services
-    └── test/            # Node.js built-in tests
+    ├── test/            # Node.js built-in tests\n    └── vendor/          # Small, documented dependency security patches
 ```
 
 ## Requirements
@@ -97,4 +98,6 @@ See CONTRIBUTING.md for development and pull request guidance. Report security i
 
 ## License
 
-No license is currently included. Public visibility does not grant permission to reuse, modify, or redistribute this code outside the rights provided by applicable law.
+Copyright (C) 2026 THEMPGUY. Jetsam is licensed under the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE) for the complete terms.
+
+Third-party dependencies remain under their respective licenses; see package metadata and lockfiles.

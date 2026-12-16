@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 import { defineConfig, loadEnv } from "vite";
 import vue from "@vitejs/plugin-vue";
 

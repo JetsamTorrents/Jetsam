@@ -4,8 +4,8 @@
 
 Use Node.js 22.12 or newer and npm.
 
-- Frontend: cd frontend, npm ci, npm run build
-- Backend: cd server, npm ci, npm run check, npm test
+- Frontend: cd frontend, npm ci, npm audit --audit-level=high, npm run build
+- Backend: cd server, npm ci, npm audit --audit-level=high, npm run check, npm test
 
 The backend tests use Node.js's built-in test runner. Add regression coverage when changing configuration, persistence, or API behavior.
 

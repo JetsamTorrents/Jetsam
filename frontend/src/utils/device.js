@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 // Multi-signal device detection. No single signal is trusted on its own:
 // user-agent strings are spoofable and frozen (iPadOS sends a desktop Mac
 // UA), touchscreens exist on laptops, and a resized desktop window is not a
