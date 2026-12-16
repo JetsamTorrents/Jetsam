@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 // Watch party client helper.
 // Guests are identified by a random token kept in localStorage, so anyone with
 // a party link can join without an account. Signed-in users are recognised by

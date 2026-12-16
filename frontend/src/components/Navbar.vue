@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <template>
   <header class="nav" :class="{ 'nav-open': menuOpen }">
     <router-link to="/" class="logo">JETSAM</router-link>

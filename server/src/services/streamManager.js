@@ -1,14 +1,16 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
+const config = require("../config");
 
 let WebTorrentLib = null;
 try { WebTorrentLib = require("webtorrent"); } catch (_) {}
 let Piece = null;
 try { Piece = require("torrent-piece"); } catch (_) {}
 
-const TMP_ROOT = "/opt/jetsam/tmp/sessions";
+const TMP_ROOT = config.paths.sessions;
 let MAX_ENCODES = 2;
 let MAX_SESSIONS = 4;
 const SEG_TIME = 2;
@@ -474,7 +476,7 @@ function runFfmpegSegment(rt, idx, args, opts = {}) {
   const stallMs = opts.stallMs || 45000;
   const maxMs = opts.maxMs || 300000;
   return new Promise((resolve, reject) => {
-    const child = spawn("/usr/bin/ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(config.paths.ffmpeg, args, { stdio: ["ignore", "pipe", "pipe"] });
     rt.activeFfmpeg = child;
     let stderr = "";
     let killed = false;
@@ -637,7 +639,7 @@ async function generateSegment(db, rt, idx) {
 function probeSource(rt) {
   return new Promise((resolve) => {
     if (!rt.sourceUrl) return resolve(0);
-    const child = spawn("/usr/bin/ffprobe", [
+    const child = spawn(config.paths.ffprobe, [
       "-hide_banner", "-loglevel", "error",
       "-probesize", "5M", "-analyzeduration", "5M",
       "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height",

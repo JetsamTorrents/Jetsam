@@ -1,0 +1,17 @@
+{
+  "name": "ip",
+  "version": "2.0.2",
+  "author": "Fedor Indutny <fedor@indutny.com>",
+  "homepage": "https://github.com/indutny/node-ip",
+  "repository": {
+    "type": "git",
+    "url": "http://github.com/indutny/node-ip.git"
+  },
+  "files": [
+    "lib",
+    "README.md"
+  ],
+  "main": "lib/ip",
+  "license": "MIT",
+  "description": "Jetsam security-maintained ip@2.0.1 fork with strict IP parsing in isPublic"
+}
