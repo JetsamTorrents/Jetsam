@@ -172,7 +172,7 @@ app.get("/api/activity", requireAuth, (req, res) => {
     try { meta = JSON.parse(r.meta || "{}"); } catch (_) {}
     return { id: r.id, type: r.type, title: r.title || "", meta, ip: r.ip || "", createdAt: r.created_at };
   });
-  if (kidsModeEnabled(req)) activity = activity.filter((a) => !a.meta.itemKey || isKidsSafePublicId(a.meta.itemKey));
+  if (kidsModeEnabled(req)) activity = activity.filter((a) => !["party.create", "party.join"].includes(a.type) && !a.meta.itemKey ? false : !a.meta.itemKey || isKidsSafePublicId(a.meta.itemKey));
   res.json({ activity });
 });
 
