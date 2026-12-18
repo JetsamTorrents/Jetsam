@@ -45,7 +45,7 @@
   </header>
 </template>
 <script setup>
-import { onMounted, ref, computed, watch } from "vue";
+import { onMounted, onBeforeUnmount, ref, computed, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuth } from "../stores/auth";
 import { useKidsMode } from "../stores/kidsMode";
@@ -98,7 +98,13 @@ function submitSearch() {
   const query = q.value.trim();
   if (query) router.push({ path: "/search", query: { q: query } });
 }
-onMounted(() => { auth.fetchMe(); kidsMode.fetchState(); });
+let kidsModePoll = null;
+onMounted(() => {
+  auth.fetchMe();
+  kidsMode.fetchState();
+  kidsModePoll = setInterval(() => kidsMode.fetchState(), 30000);
+});
+onBeforeUnmount(() => { if (kidsModePoll) clearInterval(kidsModePoll); });
 function signOut() { auth.logout(); }
 </script>
 <style scoped>
