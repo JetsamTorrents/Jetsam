@@ -218,6 +218,7 @@ CREATE TABLE IF NOT EXISTS stream_sessions(
   user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   title TEXT,
   magnet_hash TEXT,
+  item_key TEXT,
   status TEXT NOT NULL DEFAULT 'active',
   position_seg INTEGER NOT NULL DEFAULT 0,
   position REAL NOT NULL DEFAULT 0,
@@ -257,6 +258,12 @@ CREATE TABLE IF NOT EXISTS site_settings(
 );
 `);
   db.prepare("UPDATE users SET is_admin=1 WHERE lower(username)='thempguy'").run();
+} catch (_) {}
+
+// The originating catalogue item lets Kids Mode revoke already-open streams.
+try {
+  const cols = db.prepare("PRAGMA table_info(stream_sessions)").all().map((r) => r.name);
+  if (!cols.includes("item_key")) db.exec("ALTER TABLE stream_sessions ADD COLUMN item_key TEXT");
 } catch (_) {}
 
 // Migrations for databases created before position/duration tracking existed.
