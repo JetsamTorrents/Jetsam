@@ -5,6 +5,10 @@ const crypto = require("crypto");
 const { DatabaseSync } = require("node:sqlite");
 const config = require("../config");
 
+if (config.database.provider !== "sqlite") {
+  throw new Error('Database provider "' + config.database.provider + '" is configured but its runtime adapter is not available yet');
+}
+
 const DB_PATH = config.paths.database;
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 fs.mkdirSync(config.paths.sessions, { recursive: true });
