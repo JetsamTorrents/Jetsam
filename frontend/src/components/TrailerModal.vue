@@ -37,6 +37,7 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   trailerUrl: { type: String, default: "" },
   title: { type: String, default: "" },
+  publicId: { type: String, default: "" },
 });
 const emit = defineEmits(["update:open"]);
 const state = ref("idle"); // idle | preparing | ready | error
@@ -52,6 +53,10 @@ const videoId = computed(() => {
   const m = u.match(/[?&]v=([A-Za-z0-9_-]{6,20})/) || u.match(/youtu\.be\/([A-Za-z0-9_-]{6,20})/) || u.match(/embed\/([A-Za-z0-9_-]{6,20})/);
   return m ? m[1] : "";
 });
+function trailerFileUrl(id) {
+  const publicId = String(props.publicId || "");
+  return `/api/trailer/${encodeURIComponent(id)}/file${publicId ? `?publicId=${encodeURIComponent(publicId)}` : ""}`;
+}
 function stopPoll() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
 }
@@ -65,12 +70,14 @@ function close() {
 function onKey(e) { if (e.key === "Escape") close(); }
 async function pollOnce(id) {
   try {
-    const r = await fetch(`/api/trailer/${encodeURIComponent(id)}/status`, { credentials: "include", cache: "no-store" });
+    const publicId = String(props.publicId || "");
+    const suffix = publicId ? `?publicId=${encodeURIComponent(publicId)}` : "";
+    const r = await fetch(`/api/trailer/${encodeURIComponent(id)}/status${suffix}`, { credentials: "include", cache: "no-store" });
     const j = await r.json();
     if (!props.open) return;
     if (j.status === "ready") {
       stopPoll();
-      fileUrl.value = j.url || `/api/trailer/${encodeURIComponent(id)}/file`;
+      fileUrl.value = j.url || trailerFileUrl(id);
       state.value = "ready";
     } else if (j.status === "error") {
       stopPoll();
@@ -92,12 +99,12 @@ async function startLoad() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id, publicId: props.publicId || "" }),
     });
     const j = await r.json().catch(() => ({}));
     if (!props.open) return;
     if (j.status === "ready") {
-      fileUrl.value = j.url || `/api/trailer/${encodeURIComponent(id)}/file`;
+      fileUrl.value = j.url || trailerFileUrl(id);
       state.value = "ready";
       return;
     }

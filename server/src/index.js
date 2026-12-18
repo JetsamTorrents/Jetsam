@@ -211,6 +211,53 @@ function resolvePublicItemKey(value) {
 }
 function publicItems(list, includeMagnets = false) { return (list || []).map((i) => publicItem(i, includeMagnets)); }
 
+// Kids Mode deliberately uses an allowlist. Missing, malformed, or unfamiliar
+// ratings are excluded rather than guessed to be appropriate for children.
+const KIDS_ALLOWED_RATINGS = new Set(["G", "PG", "TV-G", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-PG"]);
+function isKidsSafeItem(item) {
+  const rating = normalizeAgeRating(item && item.ageRating, item && item.kind);
+  return !!rating && KIDS_ALLOWED_RATINGS.has(String(rating).toUpperCase());
+}
+function isKidsSafePublicId(publicId) {
+  try {
+    const row = db.prepare("SELECT kind,meta FROM catalog_cache WHERE public_id=?").get(String(publicId || ""));
+    if (!row) return false;
+    const meta = JSON.parse(row.meta || "{}");
+    return isKidsSafeItem({ kind: row.kind, ageRating: meta.ageRating });
+  } catch (_) { return false; }
+}
+function kidsModeEnabled(req) {
+  if (getSetting("kids_mode_enforced", "0") === "1") return true;
+  const user = req.user || currentUser(req);
+  if (user) {
+    let pref = db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
+    // A guest opt-in follows the visitor into their account once.
+    if (!pref && parseCookies(req).jetsam_kids_mode === "1") {
+      db.prepare("INSERT INTO user_preferences(user_id,kids_mode,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO NOTHING")
+        .run(user.id, 1, Date.now());
+      pref = db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
+    }
+    return !!pref && Number(pref.kids_mode) === 1;
+  }
+  return parseCookies(req).jetsam_kids_mode === "1";
+}
+function filterKidsItems(list, req) {
+  return kidsModeEnabled(req) ? (list || []).filter(isKidsSafeItem) : (list || []);
+}
+function kidsModeAllowsPublicId(req, publicId) {
+  return !kidsModeEnabled(req) || isKidsSafePublicId(publicId);
+}
+function isKidsSafeTrailer(publicId, trailerId) {
+  try {
+    const row = db.prepare("SELECT kind,meta FROM catalog_cache WHERE public_id=?").get(String(publicId || ""));
+    if (!row) return false;
+    const meta = JSON.parse(row.meta || "{}");
+    if (!isKidsSafeItem({ kind: row.kind, ageRating: meta.ageRating })) return false;
+    const match = String(meta.trailerUrl || "").match(/[?&]v=([A-Za-z0-9_-]{6,20})/) || String(meta.trailerUrl || "").match(/youtu[.]be[/]([A-Za-z0-9_-]{6,20})/);
+    return !!match && match[1] === String(trailerId || "");
+  } catch (_) { return false; }
+}
+
 function currentUser(req) {
   const token = parseCookies(req).jetsam_session;
   if (!token) return null;
@@ -403,8 +450,11 @@ app.get("/api/catalog/home", async (req, res) => {
     const home = await catalog.getHome(db);
     // Deliberately do not forward upstream error strings: they can contain
     // internal/blocked host names. The client only needs the three rails.
-    res.json({ movies: publicItems(home.movies), tv: publicItems(home.tv), anime: publicItems(home.anime), generatedAt: home.generatedAt });
-    warmHomeImages(home);
+    const movies = filterKidsItems(home.movies, req);
+    const tv = filterKidsItems(home.tv, req);
+    const anime = filterKidsItems(home.anime, req);
+    res.json({ movies: publicItems(movies), tv: publicItems(tv), anime: publicItems(anime), generatedAt: home.generatedAt });
+    warmHomeImages({ movies, tv, anime });
   } catch (e) {
     res.status(502).json({ error: "catalog unavailable", movies: [], tv: [], anime: [] });
   }
@@ -416,7 +466,8 @@ app.get("/api/catalog/browse", async (req, res) => {
   if (!kind) return res.status(400).json({ error: "kind movie|tv|anime required" });
   try {
     const r = await catalog.browseCatalog(db, kind, req.query.page, req.query.limit);
-    res.json({ kind: r.kind, page: r.page, hasMore: r.hasMore, items: publicItems(r.items) });
+    const items = filterKidsItems(r.items, req);
+    res.json({ kind: r.kind, page: r.page, hasMore: r.hasMore, items: publicItems(items) });
   } catch (e) {
     res.status(502).json({ error: "catalog unavailable", items: [], hasMore: false });
   }
@@ -427,14 +478,14 @@ app.get("/api/search", async (req, res) => {
   if (!q) return res.status(400).json({ error: "q required" });
   try {
     const found = await catalog.searchAll(db, q, kind);
-    res.json({ q, kind, movie: publicItems(found.movie), tv: publicItems(found.tv), anime: publicItems(found.anime) });
+    res.json({ q, kind, movie: publicItems(filterKidsItems(found.movie, req)), tv: publicItems(filterKidsItems(found.tv, req)), anime: publicItems(filterKidsItems(found.anime, req)) });
   } catch (e) { res.status(502).json({ error: "search unavailable" }); }
 });
 // Legacy-bookmark redirect helper: accepts an old internal key in the JSON
 // body (never in the URL) and returns only the opaque public ID.
 app.post("/api/item/resolve", (req, res) => {
   const publicId = catalog.resolveKeyToPublicId(db, (req.body || {}).key || (req.body || {}).itemKey || "");
-  if (!publicId) return res.status(404).json({ error: "Title not found" });
+  if (!publicId || !kidsModeAllowsPublicId(req, publicId)) return res.status(404).json({ error: "Title not found" });
   res.json({ publicId });
 });
 app.get("/api/seo/:publicId", async (req, res) => {
@@ -442,7 +493,7 @@ app.get("/api/seo/:publicId", async (req, res) => {
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) return res.status(400).json({ error: "invalid item id" });
   try {
     const item = await catalog.getItemByPublicId(db, publicId);
-    if (!item) return res.status(404).json({ error: "Title not found" });
+    if (!item || (kidsModeEnabled(req) && !isKidsSafeItem(item))) return res.status(404).json({ error: "Title not found" });
     const pub = publicItem(item, false);
     const base = "https://jetsam.of.to";
     const url = `${base}/watch/${encodeURIComponent(publicId)}`;
@@ -466,7 +517,7 @@ app.get("/api/item/:publicId", async (req, res) => {
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) return res.status(400).json({ error: "invalid item id" });
   try {
     const item = await catalog.getItemByPublicId(db, publicId, Math.floor(Number(req.query.ep) || 0) || undefined);
-    if (!item) return res.status(404).json({ error: "Title not found" });
+    if (!item || (kidsModeEnabled(req) && !isKidsSafeItem(item))) return res.status(404).json({ error: "Title not found" });
     let out = item;
     // Grouped anime: merge sibling season entries into one detail page,
     // with episodes tagged by their season (Season 1 / Season 2 parts).
@@ -622,6 +673,7 @@ app.get("/api/image", async (req, res) => {
   const publicId = String(req.query.id || "").trim();
   const imageKind = String(req.query.type || "").trim() === "backdrop" ? "backdrop" : "poster";
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) return res.status(400).json({ error: "id required" });
+  if (!kidsModeAllowsPublicId(req, publicId)) return res.status(404).end();
   const key = sha256(`${publicId}:${imageKind}`);
   const wantJpg = String(req.query.format || "") === "jpg";
   const hit = await imageFromDisk(key, imageKind === "backdrop");
@@ -1042,6 +1094,7 @@ function customPublic(c) {
 }
 
 app.post("/api/custom", optionalAuth, (req, res) => {
+  if (kidsModeEnabled(req)) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
   if (getSetting("custom_torrents_open", "1") !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
   if (!rateLimit("custom:" + req.ip, 12, 60000)) return res.status(429).json({ error: "Too many custom torrents" });
   const magnet = String((req.body || {}).magnet || "").trim();
@@ -1052,6 +1105,7 @@ app.post("/api/custom", optionalAuth, (req, res) => {
   } catch (e) { res.status(500).json({ error: "could not accept torrent" }); }
 });
 app.post("/api/custom/torrent", optionalAuth, express.raw({ type: "*/*", limit: "10mb" }), (req, res) => {
+  if (kidsModeEnabled(req)) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
   if (getSetting("custom_torrents_open", "1") !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
   if (!rateLimit("custom:" + req.ip, 12, 60000)) return res.status(429).json({ error: "Too many custom torrents" });
   const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
@@ -1065,6 +1119,7 @@ app.post("/api/custom/torrent", optionalAuth, express.raw({ type: "*/*", limit: 
   } catch (e) { res.status(400).json({ error: "not a torrent file" }); }
 });
 app.get("/api/custom/:id", (req, res) => {
+  if (kidsModeEnabled(req)) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
   const c = customSources.get(String(req.params.id || ""));
   if (!c) return res.status(404).json({ error: "custom source expired" });
   c.lastUsed = Date.now();
@@ -1155,14 +1210,20 @@ app.post("/api/trailer", optionalAuth, (req, res) => {
   const m = raw.match(/(?:[?&]v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{6,20})/) || raw.match(/^([A-Za-z0-9_-]{6,20})$/);
   const id = m ? m[1] : "";
   if (!id) return res.status(400).json({ error: "bad trailer id" });
-  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file` });
+  const publicId = String((req.body || {}).publicId || "");
+  if (kidsModeEnabled(req) && !isKidsSafeTrailer(publicId, id)) return res.status(403).json({ error: "Trailer unavailable in Kids Mode" });
+  const fileUrl = `/api/trailer/${id}/file${publicId ? `?publicId=${encodeURIComponent(publicId)}` : ""}`;
+  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: fileUrl });
   startTrailerJob(id);
-  res.status(202).json({ id, status: "downloading" });
+  res.status(202).json({ id, status: "downloading", url: fileUrl });
 });
 app.get("/api/trailer/:id/status", (req, res) => {
   const id = String(req.params.id || "");
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) return res.status(400).json({ error: "bad trailer id" });
-  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file` });
+  const publicId = String(req.query.publicId || "");
+  if (kidsModeEnabled(req) && !isKidsSafeTrailer(publicId, id)) return res.status(404).json({ error: "Trailer not found" });
+  const fileUrl = `/api/trailer/${id}/file${publicId ? `?publicId=${encodeURIComponent(publicId)}` : ""}`;
+  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: fileUrl });
   const job = trailerJobs.get(id);
   if (job) return res.json({ id, status: job.status, error: job.error || null });
   return res.json({ id, status: "idle" });
@@ -1170,12 +1231,20 @@ app.get("/api/trailer/:id/status", (req, res) => {
 app.get("/api/trailer/:id/file", (req, res) => {
   const id = String(req.params.id || "");
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) return res.status(400).json({ error: "bad trailer id" });
+  if (kidsModeEnabled(req) && !isKidsSafeTrailer(String(req.query.publicId || ""), id)) return res.status(404).end();
   const file = trailerFilePath(id);
   if (!file) return res.status(404).json({ error: "trailer not ready" });
   res.sendFile(file, { headers: { "Cache-Control": "public, max-age=3600" } });
 });
 
 app.post("/api/stream", optionalAuth, async (req, res) => {
+  const requestedId = String((req.body || {}).publicId || (req.body || {}).itemKey || (req.body || {}).key || (req.body || {}).id || "");
+  const streamItemKey = resolvePublicItemKey(requestedId);
+  if (kidsModeEnabled(req)) {
+    if ((req.body || {}).customId || !streamItemKey || !isKidsSafePublicId(streamItemKey)) {
+      return res.status(403).json({ error: "This title is not available in Kids Mode" });
+    }
+  }
   const sk = streamRateKey(req);
   if (!rateLimit(sk, 25, 60000)) { res.setHeader("Retry-After", String(retryAfterSec(sk, 60000))); return res.status(429).json({ error: "Too many stream starts" }); }
   try {
@@ -1211,6 +1280,7 @@ app.post("/api/stream", optionalAuth, async (req, res) => {
       torrentBuffer: torrentBuffer || undefined,
       title,
       userId: req.user ? req.user.id : null,
+      itemKey: streamItemKey || null,
       startPosition,
       durationSec,
       wantedEpisode,
@@ -1229,6 +1299,7 @@ app.post("/api/stream", optionalAuth, async (req, res) => {
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 app.post("/api/stream/torrent", optionalAuth, express.raw({ type: "*/*", limit: "5mb" }), (req, res) => {
+  if (kidsModeEnabled(req)) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
   const sk = streamRateKey(req);
   if (!rateLimit(sk, 25, 60000)) { res.setHeader("Retry-After", String(retryAfterSec(sk, 60000))); return res.status(429).json({ error: "Too many stream starts" }); }
   try {
@@ -1257,7 +1328,12 @@ app.post("/api/stream/torrent", optionalAuth, express.raw({ type: "*/*", limit: 
 function streamToken(req) { return String(req.query.t || req.headers["x-stream-token"] || ""); }
 function validateStream(req, res) {
   const row = streams.validateToken(db, req.params.id, streamToken(req));
-  if (!row) res.status(403).json({ error: "invalid or expired stream token" });
+  if (!row) { res.status(403).json({ error: "invalid or expired stream token" }); return null; }
+  if (kidsModeEnabled(req) && (!row.item_key || !isKidsSafePublicId(row.item_key))) {
+    streams.destroyStream(db, req.params.id);
+    res.status(403).json({ error: "This stream is not available in Kids Mode" });
+    return null;
+  }
   return row;
 }
 
@@ -1391,6 +1467,14 @@ ${inner}
 </div>
 </body></html>`;
 }
+function filterLegacyKidsRows(rows, req) {
+  if (!kidsModeEnabled(req)) return rows;
+  return (rows || []).filter((row) => {
+    let meta = {};
+    try { meta = JSON.parse(row.meta || "{}"); } catch (_) {}
+    return isKidsSafeItem({ kind: row.kind, ageRating: meta.ageRating });
+  });
+}
 function legacyGrid(title, rows) {
   if (!rows.length) return `<h2>${legacyEsc(title)}</h2><p>No titles found here yet.</p>`;
   let cells = "";
@@ -1413,27 +1497,27 @@ app.get("/legacy", (req, res) => {
   const q = String(req.query.q || "").trim().slice(0, 80);
   const kind = ["movie", "tv", "anime"].includes(String(req.query.kind || "")) ? String(req.query.kind) : "";
   const page = Math.min(50, Math.max(1, parseInt(req.query.page || "1", 10) || 1));
-  const cols = "title,year,rating,poster,public_id,meta";
+  const cols = "kind,title,year,rating,poster,public_id,meta";
   let inner = "";
   try {
     if (q) {
       const like = `%${q.replace(/[%_]/g, "")}%`;
-      const rows = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE public_id IS NOT NULL AND title LIKE ? ORDER BY updated_at DESC LIMIT 40`).all(like);
+      const rows = filterLegacyKidsRows(db.prepare(`SELECT ${cols} FROM catalog_cache WHERE public_id IS NOT NULL AND title LIKE ? ORDER BY updated_at DESC LIMIT 40`).all(like), req);
       inner = `<h1>Results for &quot;${esc(q)}&quot;</h1><p>Text version of the catalogue for older browsers. Pick a title to watch.</p>` + legacyGrid("Titles", rows);
     } else if (kind) {
       const names = { movie: "Movies", tv: "TV Shows", anime: "Anime" };
       const where = kind === "tv" ? "kind='tv' AND source='show'" : `kind='${kind}'`;
       const rows = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE ${where} AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 25 OFFSET ?`).all((page - 1) * 24);
       const hasNext = rows.length > 24;
-      const shown = rows.slice(0, 24);
+      const shown = filterLegacyKidsRows(rows.slice(0, 24), req);
       let pager = "";
       if (page > 1) pager += `<a href="/legacy?kind=${kind}&amp;page=${page - 1}">&larr; Newer titles</a> `;
       if (hasNext) pager += `<a href="/legacy?kind=${kind}&amp;page=${page + 1}">Older titles &rarr;</a>`;
       inner = `<h1>${names[kind]}</h1>` + legacyGrid(names[kind], shown) + (pager ? `<p class="box">${pager}</p>` : "");
     } else {
-      const movies = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='movie' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
-      const shows = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='tv' AND source='show' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
-      const anime = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='anime' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
+      const movies = filterLegacyKidsRows(db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='movie' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all(), req);
+      const shows = filterLegacyKidsRows(db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='tv' AND source='show' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all(), req);
+      const anime = filterLegacyKidsRows(db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='anime' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all(), req);
       inner = `<h1>Catalogue</h1><p>Text version of Jetsam for older browsers (IE, game console browsers, text browsers). Video plays inline where the browser supports it; otherwise the MP4 file link opens it in your usual player.</p>`
         + legacyGrid("Movies", movies)
         + legacyGrid("TV Shows", shows)
@@ -1460,7 +1544,7 @@ app.get("/legacy/watch/:publicId", async (req, res) => {
   }
   let item = null;
   try { item = await catalog.getItemByPublicId(db, publicId); } catch (_) {}
-  if (!item) return res.status(404).send(page("Title not found", `<h1>Jetsam</h1><p>Title not found.</p>${back}`));
+  if (!item || (kidsModeEnabled(req) && !isKidsSafeItem(item))) return res.status(404).send(page("Title not found", `<h1>Jetsam</h1><p>Title not found.</p>${back}`));
   const pub = publicItem(item, false);
   const magnets = [...(item.magnets || [])]
     .filter((m) => m && /^magnet:\?/i.test(String(m.magnet || "")))
@@ -1727,6 +1811,10 @@ async function serveLegacyChunk(req, res, idxRaw) {
   const token = String(req.query.t || req.headers["x-stream-token"] || "");
   const row = streams.validateToken(db, req.params.id, token);
   if (!row) return res.status(403).send("invalid or expired stream token");
+  if (kidsModeEnabled(req) && (!row.item_key || !isKidsSafePublicId(row.item_key))) {
+    streams.destroyStream(db, req.params.id);
+    return res.status(403).send("stream unavailable in Kids Mode");
+  }
   const idx = parseInt(String(idxRaw || ""), 10);
   try {
     const info = await streams.ensureLegacyChunk(db, req.params.id, idx);
@@ -1814,6 +1902,7 @@ function adminSettingsPayload() {
     maxSessions: parseInt(getSetting("max_sessions", "4"), 10) || 4,
     maxEncodes: parseInt(getSetting("max_encodes", "2"), 10) || 2,
     sessionDays: sessionDays(),
+    kidsModeEnforced: getSetting("kids_mode_enforced", "0") === "1",
   };
 }
 
@@ -1833,7 +1922,7 @@ function adminSettingsPayload() {
 
 
 
-const routeContext = { IMG_DIR, config, subtitles, PARTY_HOST_TIMEOUT, addWatchSeconds, adminGuards, adminPublicUser, adminSettingsPayload, adminUserRow, applyRuntimeSettings, areFriends, base32Encode, catalog, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, customSources, db, destroyUserStreams, friendPair, getSetting, hashPassword, ipMatchesBlock, isAdminUser, isBannedUser, logActivity, loginChallenges, makeRecoveryCodes, makeSession, normalizePartyCode, optionalAuth, parseCookies, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, publicItems, publicUser, rateLimit, reactionTotals, recommendIds, requireAuth, requireHttpsForAuth, resolvePublicItemKey, sessionDays, setSessionCookie, setSetting, sha256, storeRecoveryCodes, streamToken, streams, suggestionRow, verifyPassword, verifyTotp };
+const routeContext = { IMG_DIR, config, subtitles, PARTY_HOST_TIMEOUT, kidsModeEnabled, isKidsSafePublicId, addWatchSeconds, adminGuards, adminPublicUser, adminSettingsPayload, adminUserRow, applyRuntimeSettings, areFriends, base32Encode, catalog, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, customSources, db, destroyUserStreams, friendPair, getSetting, hashPassword, ipMatchesBlock, isAdminUser, isBannedUser, logActivity, loginChallenges, makeRecoveryCodes, makeSession, normalizePartyCode, optionalAuth, parseCookies, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, publicItems, publicUser, rateLimit, reactionTotals, recommendIds, requireAuth, requireHttpsForAuth, resolvePublicItemKey, sessionDays, setSessionCookie, setSetting, sha256, storeRecoveryCodes, streamToken, streams, suggestionRow, verifyPassword, verifyTotp };
 require("./routes")(app, routeContext);
 
 app.use((req, res) => res.status(404).json({ error: "not found" }));
@@ -1858,7 +1947,9 @@ httpServer.on("upgrade", (req, socket, head) => {
   const pm = url.pathname.match(/^\/api\/party\/([^/]+)\/ws$/);
   if (pm) {
     const code = normalizePartyCode(decodeURIComponent(pm[1]));
-    if (!partyGet(code)) { socket.destroy(); return; }
+    const party = partyGet(code);
+    if (!party) { socket.destroy(); return; }
+    if (kidsModeEnabled(req) && (!party.item_key || party.custom_id || !isKidsSafePublicId(party.item_key))) { socket.destroy(); return; }
     const cookieUser = currentUser(req);
     let pid = null;
     if (cookieUser) pid = "u:" + cookieUser.id;
@@ -1875,7 +1966,7 @@ httpServer.on("upgrade", (req, socket, head) => {
   const id = decodeURIComponent(m[1]);
   const token = url.searchParams.get("t") || url.searchParams.get("token") || req.headers["x-stream-token"] || "";
   const row = streams.validateToken(db, id, String(token));
-  if (!row) { socket.destroy(); return; }
+  if (!row || (kidsModeEnabled(req) && (!row.item_key || !isKidsSafePublicId(row.item_key)))) { socket.destroy(); return; }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req, id));
 });
 partyWss.on("connection", (ws, req, ctx) => {

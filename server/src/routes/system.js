@@ -13,6 +13,7 @@ app.get("/api/site-settings", (req, res) => {
     registrationsOpen: getSetting("registrations_open", "1") === "1",
     customTorrentsOpen: getSetting("custom_torrents_open", "1") === "1",
     trailersOpen: getSetting("trailers_open", "1") === "1",
+    kidsModeEnforced: getSetting("kids_mode_enforced", "0") === "1",
     announcement: getSetting("announcement", ""),
   });
 });

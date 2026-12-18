@@ -36,7 +36,7 @@ function collectRoutes() {
 
 test("route modules register the expected endpoints exactly once", () => {
   const routes = collectRoutes();
-  assert.equal(routes.length, 91);
+  assert.equal(routes.length, 93);
 
   const keys = routes.map(({ method, path }) => method + " " + path);
   assert.equal(new Set(keys).size, keys.length);
@@ -50,4 +50,15 @@ test("party invite routes are registered before the dynamic party-code route", (
 
   assert.ok(invites >= 0);
   assert.ok(dynamic > invites);
+});
+
+test("Kids Mode preference endpoints are registered", () => {
+  const routes = collectRoutes();
+  const getState = routes.find((route) => route.method === "GET" && route.path === "/api/kids-mode");
+  const saveState = routes.find((route) => route.method === "POST" && route.path === "/api/kids-mode");
+
+  assert.ok(getState);
+  assert.ok(saveState);
+  assert.ok(getState.handlers.length >= 2);
+  assert.ok(saveState.handlers.length >= 3);
 });

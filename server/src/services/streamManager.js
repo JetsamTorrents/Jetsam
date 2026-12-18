@@ -677,7 +677,7 @@ function setDuration(db, rt, duration) {
   updateProtectedWindow(rt, rt.currentSeg);
 }
 
-function createStream(db, { magnet, torrentBuffer, title, userId, startPosition = 0, durationSec = 0, wantedEpisode = 0, wantedSeason = 0 }) {
+function createStream(db, { magnet, torrentBuffer, title, userId, itemKey = null, startPosition = 0, durationSec = 0, wantedEpisode = 0, wantedSeason = 0 }) {
   if (!magnet && !torrentBuffer) throw httpErr(400, "magnet or torrent file required");
   if (magnet && !/^magnet:\?xt=urn:btih:/i.test(String(magnet).trim())) throw httpErr(400, "invalid magnet link");
   if (runtime.size >= MAX_SESSIONS) {
@@ -716,8 +716,8 @@ function createStream(db, { magnet, torrentBuffer, title, userId, startPosition 
   const expectedDuration = finiteNonNegative(durationSec);
   const currentSeg = Math.floor(startPos / SEG_TIME);
   const magnetHash = magnet ? sha256(String(magnet)) : sha256(torrentBuffer || id);
-  db.prepare("INSERT INTO stream_sessions(id,token_hash,user_id,title,magnet_hash,status,position_seg,position,duration,created_at,last_seen) VALUES(?,?,?,?,?,'active',?,?,?,?,?)")
-    .run(id, sha256(token), userId || null, title || "Custom stream", magnetHash, currentSeg, startPos, expectedDuration, now, now);
+  db.prepare("INSERT INTO stream_sessions(id,token_hash,user_id,title,magnet_hash,item_key,status,position_seg,position,duration,created_at,last_seen) VALUES(?,?,?,?,?,?,'active',?,?,?,?,?)")
+    .run(id, sha256(token), userId || null, title || "Custom stream", magnetHash, itemKey || null, currentSeg, startPos, expectedDuration, now, now);
   const rt = {
     id,
     dir,

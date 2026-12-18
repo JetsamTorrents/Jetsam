@@ -32,6 +32,16 @@
         </section>
 
         <section class="acc-card">
+          <h2>{{ t("kidsModeTitle") }}</h2>
+          <p class="acc-hint">{{ t("kidsModeDesc") }}</p>
+          <label class="kids-toggle">
+            <input type="checkbox" :checked="kidsMode.enabled" :disabled="kidsMode.busy || kidsMode.enforced" @change="kidsMode.setEnabled($event.target.checked)" />
+            <span>{{ t("kidsModeToggle") }}</span>
+          </label>
+          <p class="acc-hint">{{ kidsMode.enforced ? t("kidsModeForced") : kidsMode.accountSaved ? t("kidsModeSavedToAccount") : t("kidsModeOff") }}</p>
+        </section>
+
+        <section class="acc-card">
           <h2>{{ t("securitySection") }}</h2>
           <form class="acc-form" @submit.prevent="changePassword">
             <input v-model="curPw" type="password" :placeholder="t('currentPasswordPh')" required />
@@ -117,10 +127,12 @@
 import { ref, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { useAuth } from "../stores/auth";
+import { useKidsMode } from "../stores/kidsMode";
 import QRCode from "qrcode";
 import { t } from "../utils/i18n";
 
 const auth = useAuth();
+const kidsMode = useKidsMode();
 const router = useRouter();
 const msg = ref("");
 const err = ref("");
@@ -322,6 +334,7 @@ async function deleteAccount() {
 }
 onMounted(async () => {
   try { await auth.fetchMe(); } catch (_) {}
+  await kidsMode.fetchState();
   if (auth.user) { loadSessions(); loadActivity(); load2faStatus(); }
 });
 </script>
@@ -338,6 +351,9 @@ onMounted(async () => {
 .acc-label { color: rgba(255,255,255,0.55); min-width: 110px; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; }
 .acc-value { font-weight: 700; word-break: break-all; }
 .acc-form { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.kids-toggle { display: flex; align-items: center; gap: 10px; margin: 14px 0; font-weight: 800; cursor: pointer; }
+.kids-toggle input { width: 20px; height: 20px; accent-color: #22c55e; }
+.kids-toggle input:disabled { cursor: not-allowed; }
 .acc-btn { background: #ff2a6e; color: #fff; border: none; border-radius: 999px; padding: 11px 22px; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; align-self: flex-start; text-decoration: none; display: inline-flex; align-items: center; }
 .acc-btn:hover { background: #ff5a8a; }
 .acc-btn:disabled { opacity: 0.45; cursor: not-allowed; }

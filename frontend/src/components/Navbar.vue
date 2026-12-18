@@ -18,6 +18,9 @@
     <button type="button" class="theme-btn" @click="toggleTheme" :aria-label="isLight ? 'Switch to dark mode' : 'Switch to light mode'" :title="isLight ? 'Dark mode' : 'Light mode'">
       <i :class="isLight ? 'fa-solid fa-sun' : 'fa-solid fa-moon'"></i>
     </button>
+    <button type="button" class="kids-mode-btn" :class="{ active: kidsMode.enabled }" :aria-pressed="kidsMode.enabled" :disabled="kidsMode.busy || kidsMode.enforced" @click="kidsMode.setEnabled(!kidsMode.enabled)" :title="kidsMode.enforced ? t('kidsModeForced') : t('kidsModeDesc')">
+      <i class="fa-solid fa-child" aria-hidden="true"></i><span>{{ kidsMode.enabled ? t("kidsModeOn") : t("kidsMode") }}</span><i v-if="kidsMode.enforced" class="fa-solid fa-lock" aria-hidden="true"></i>
+    </button>
     <div class="auth">
       <template v-if="auth.user">
         <router-link v-if="auth.user" to="/account" class="who who-link">{{ auth.user.username }}</router-link>
@@ -42,9 +45,10 @@
   </header>
 </template>
 <script setup>
-import { onMounted, ref, computed, watch } from "vue";
+import { onMounted, onBeforeUnmount, ref, computed, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuth } from "../stores/auth";
+import { useKidsMode } from "../stores/kidsMode";
 import { locale, setLocale, t, UI_LANGS } from "../utils/i18n";
 import CustomTorrentModal from "./CustomTorrentModal.vue";
 import Select from "./Select.vue";
@@ -54,6 +58,7 @@ const customOpen = ref(false);
 const menuOpen = ref(false);
 
 const auth = useAuth();
+const kidsMode = useKidsMode();
 const router = useRouter();
 const route = useRoute();
 const q = ref("");
@@ -93,7 +98,13 @@ function submitSearch() {
   const query = q.value.trim();
   if (query) router.push({ path: "/search", query: { q: query } });
 }
-onMounted(() => auth.fetchMe());
+let kidsModePoll = null;
+onMounted(() => {
+  auth.fetchMe();
+  kidsMode.fetchState();
+  kidsModePoll = setInterval(() => kidsMode.fetchState(), 30000);
+});
+onBeforeUnmount(() => { if (kidsModePoll) clearInterval(kidsModePoll); });
 function signOut() { auth.logout(); }
 </script>
 <style scoped>
@@ -121,13 +132,17 @@ function signOut() { auth.logout(); }
   .nav-search { order: 6; flex-basis: 100%; max-width: none; }
   .nav-search input { min-height: 42px; font-size: 16px; }
   .nav-search button { min-height: 42px; padding: 9px 18px; }
-  .links, .lang-select, .theme-btn { display: none; }
+  .links, .lang-select, .theme-btn, .kids-mode-btn { display: none; }
   .nav.nav-open .links { order: 7; display: flex; flex-basis: 100%; flex-direction: column; gap: 6px; flex: none; }
   .nav.nav-open .links a { display: flex; align-items: center; min-height: 48px; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); font-size: 15px; font-weight: 700; color: #fff; }
   .nav.nav-open .lang-select { order: 8; display: block; flex-basis: 100%; max-width: none; }
   .nav.nav-open .lang-select :deep(.sel-btn) { width: 100%; min-height: 48px; font-size: 16px; }
   .nav.nav-open .theme-btn { order: 9; display: inline-flex; flex-basis: 100%; width: auto; height: 48px; }
+  .nav.nav-open .kids-mode-btn { order: 10; display: inline-flex; flex-basis: 100%; justify-content: center; min-height: 48px; }
 }
+.kids-mode-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 13px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.08); color: #fff; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; white-space: nowrap; }
+.kids-mode-btn.active { border-color: #4ade80; color: #86efac; background: rgba(74,222,128,0.12); }
+.kids-mode-btn:disabled { opacity: 0.8; cursor: default; }
 .theme-btn { width: 40px; height: 40px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.08); color: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; transition: all .2s; }
 .theme-btn:hover { border-color: #ffd24a; color: #ffd24a; transform: rotate(18deg) scale(1.06); }
 .nav-custom {
