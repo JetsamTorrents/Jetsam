@@ -1203,24 +1203,32 @@ async function animeEpisodeItems(db, item, releases) {
   return episodeList;
 }
 
-// Stable source ids for the client. The magnet itself never leaves the server:
-// the browser gets an index plus display metadata and sends the index back.
-function sourceEntry(m, i) {
-  // Display metadata only. Seed/peer counts are torrent-internal and stay
-  // server-side (they still drive ordering + best-source selection here).
+// Source identifiers are fingerprints, not array positions. Provider refreshes
+// can reorder a title's magnets between detail and playback requests.
+const SOURCE_NAMES = ["Aurora", "Nova", "Eclipse", "Nebula", "Sol", "Vega", "Orion", "Polaris"];
+function sourceIdForMagnet(source) {
+  const magnet = String(source && source.magnet || "").trim();
+  if (!/^magnet:\?/i.test(magnet)) return "";
+  const hash = String(source.hash || hashFromMagnet(magnet) || "").trim().toLowerCase();
+  const identity = hash || magnet;
+  return `src-${crypto.createHash("sha256").update(identity).digest("hex").slice(0, 24)}`;
+}
+function sourceEntry(m, order = 0) {
   return {
-    id: `src${i}`,
-    label: m.label || m.quality || m.source || "Source",
-    quality: m.quality || "",
-    size: m.size || "",
-    source: m.source || "",
+    id: sourceIdForMagnet(m),
+    name: SOURCE_NAMES[order] || `Source ${order + 1}`,
   };
 }
 function magnetForSource(item, sourceId) {
-  const m = String(sourceId || "").match(/^src(\d+)$/);
-  if (!m) return null;
+  const id = String(sourceId || "").trim();
+  if (!id) return null;
   const list = (item && item.magnets) || [];
-  const entry = list[Number(m[1])];
+  // Existing watch parties may still hold the old index-based ID. Keep that
+  // narrow compatibility path; all newly issued IDs are content fingerprints.
+  const legacy = id.match(/^src(\d+)$/);
+  const entry = legacy
+    ? list[Number(legacy[1])]
+    : list.find((source) => sourceIdForMagnet(source) === id);
   return entry && /^magnet:\?/i.test(String(entry.magnet || "")) ? entry.magnet : null;
 }
 function bestMagnet(item) {
@@ -1241,16 +1249,18 @@ function wantedEpisodeForItem(item, fileEpisode) {
 async function resolveStreamInfo(db, body) {
   const b = body || {};
   const none = { magnet: null, wantedEpisode: 0, wantedSeason: 0 };
-  // No raw magnet branch: catalogue playback is addressed by item key only.
-  // Custom torrents go through the opaque-id store in index.js, never here.
+  const cachedItem = async (publicId) => {
+    const row = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(String(publicId || ""));
+    return rowToItem(row);
+  };
+  // Parties retain the host's stable source fingerprint. Their legacy fallback
+  // is intentionally kept so a party survives a catalogue refresh.
   const partyCode = String(b.partyCode || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (partyCode) {
     try {
       const row = await db.prepare("SELECT magnet, item_key, source_id FROM parties WHERE code=?").get(partyCode);
       if (row && row.item_key) {
-        const item = await getItemByPublicId(db, row.item_key);
-        // The host's chosen source wins so the party watches the same cut;
-        // fall back to the guest's own pick, then the best-seeded source.
+        const item = await cachedItem(row.item_key);
         const m = magnetForSource(item, row.source_id) || magnetForSource(item, b.sourceId) || bestMagnet(item);
         if (m) return { magnet: m, wantedEpisode: wantedEpisodeForItem(item, b.fileEpisode), wantedSeason: Number(item.season) || 0 };
       } else if (row && row.magnet) {
@@ -1260,10 +1270,19 @@ async function resolveStreamInfo(db, body) {
   }
   const pid = String(b.itemKey || b.publicId || "").trim();
   if (!pid) return none;
-  const item = await getItemByPublicId(db, pid);
-  const m = magnetForSource(item, b.sourceId) || bestMagnet(item);
+  // Use the exact cached snapshot from which the public source list was built.
+  // A fresh upstream lookup here can reorder torrents after the user selects one.
+  const item = await cachedItem(pid);
+  if (!item) return none;
+  const selectedId = String(b.sourceId || "").trim();
+  const m = selectedId ? magnetForSource(item, selectedId) : bestMagnet(item);
+  if (selectedId && !m) {
+    const error = new Error("That source is no longer available. Refresh the source list and try again.");
+    error.status = 409;
+    throw error;
+  }
   if (!m) return none;
-  return { magnet: m, wantedEpisode: wantedEpisodeForItem(item, b.fileEpisode), wantedSeason: Number(item && item.season) || 0 };
+  return { magnet: m, wantedEpisode: wantedEpisodeForItem(item, b.fileEpisode), wantedSeason: Number(item.season) || 0 };
 }
 async function resolveStreamSource(db, body) {
   const info = await resolveStreamInfo(db, body);
@@ -2099,4 +2118,4 @@ async function cachedByIds(db, ids) {
   return out;
 }
 
-module.exports = { getHome, browseCatalog, searchAll, getItem, getItemByPublicId, resolveKeyToPublicId, cacheItem, magnetFromHash, hashFromMagnet, aggregateEztv, eztvList, parseRelease, resolveStreamSource, resolveStreamInfo, magnetForSource, bestMagnet, sourceEntry, parseAnimeRelease, animeEpisodeItems, cachedByIds, nextEpisodeFor, parentEpisodeList, parentItem, enrichHistory, groupAnimeItems, withAnimeSiblings, animeSeasonParse };
+module.exports = { getHome, browseCatalog, searchAll, getItem, getItemByPublicId, resolveKeyToPublicId, cacheItem, magnetFromHash, hashFromMagnet, aggregateEztv, eztvList, parseRelease, resolveStreamSource, resolveStreamInfo, sourceIdForMagnet, magnetForSource, bestMagnet, sourceEntry, parseAnimeRelease, animeEpisodeItems, cachedByIds, nextEpisodeFor, parentEpisodeList, parentItem, enrichHistory, groupAnimeItems, withAnimeSiblings, animeSeasonParse };
