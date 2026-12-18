@@ -19,7 +19,7 @@
       <i :class="isLight ? 'fa-solid fa-sun' : 'fa-solid fa-moon'"></i>
     </button>
     <button type="button" class="kids-mode-btn" :class="{ active: kidsMode.enabled }" :aria-pressed="kidsMode.enabled" :disabled="kidsMode.busy || kidsMode.enforced" @click="kidsMode.setEnabled(!kidsMode.enabled)" :title="kidsMode.enforced ? t('kidsModeForced') : t('kidsModeDesc')">
-      <i class="fa-solid fa-child-reaching" aria-hidden="true"></i><span>{{ kidsMode.enabled ? t("kidsModeOn") : t("kidsMode") }}</span><i v-if="kidsMode.enforced" class="fa-solid fa-lock" aria-hidden="true"></i>
+      <i class="fa-solid fa-child" aria-hidden="true"></i><span>{{ kidsMode.enabled ? t("kidsModeOn") : t("kidsMode") }}</span><i v-if="kidsMode.enforced" class="fa-solid fa-lock" aria-hidden="true"></i>
     </button>
     <div class="auth">
       <template v-if="auth.user">
