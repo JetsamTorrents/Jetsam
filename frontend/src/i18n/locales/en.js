@@ -116,7 +116,7 @@ export default {
   registrationsClosed: "Registrations are currently closed",
   adminMaxSessions: "Max streams at once", adminMaxEncodes: "Parallel encodes",
   adminSessionDays: "Session length (days)", adminCustomTorrents: "Custom torrent uploads",
-  adminTrailers: "Trailers", adminCreateUser: "Create user", adminEdit: "Edit",
+  adminTrailers: "Trailers", adminKidsModeEnforced: "Force Kids Mode for everyone", adminKidsModeEnforcedDesc: "When enabled, every visitor and account is restricted to allowlisted child-appropriate ratings. Users cannot disable it.", adminCreateUser: "Create user", adminEdit: "Edit",
   adminForceLogout: "Force sign-out", adminEndParty: "End party", adminParties: "Watch parties",
   adminSystem: "System", adminIntegrity: "Database integrity", adminVacuum: "Vacuum database",
   adminBackup: "Download database backup", adminPurgeImages: "Purge image cache",
