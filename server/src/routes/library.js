@@ -167,11 +167,13 @@ app.get("/api/recommendations", optionalAuth, (req, res) => {
 app.get("/api/activity", requireAuth, (req, res) => {
   const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit) || 50)));
   const rows = db.prepare("SELECT id,type,title,meta,ip,created_at FROM activity_log WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT ?").all(req.user.id, limit);
-  res.json({ activity: rows.map((r) => {
+  let activity = rows.map((r) => {
     let meta = {};
     try { meta = JSON.parse(r.meta || "{}"); } catch (_) {}
     return { id: r.id, type: r.type, title: r.title || "", meta, ip: r.ip || "", createdAt: r.created_at };
-  }) });
+  });
+  if (kidsModeEnabled(req)) activity = activity.filter((a) => !a.meta.itemKey || isKidsSafePublicId(a.meta.itemKey));
+  res.json({ activity });
 });
 
 app.get("/api/leaderboard", optionalAuth, (req, res) => {
