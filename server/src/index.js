@@ -253,7 +253,7 @@ function isKidsSafeTrailer(publicId, trailerId) {
     if (!row) return false;
     const meta = JSON.parse(row.meta || "{}");
     if (!isKidsSafeItem({ kind: row.kind, ageRating: meta.ageRating })) return false;
-    const match = String(meta.trailerUrl || "").match(/[?&]v=([A-Za-z0-9_-]{6,20})/) || String(meta.trailerUrl || "").match(/youtu\\.be\\/([A-Za-z0-9_-]{6,20})/);
+    const match = String(meta.trailerUrl || "").match(/[?&]v=([A-Za-z0-9_-]{6,20})/) || String(meta.trailerUrl || "").match(/youtu[.]be[/]([A-Za-z0-9_-]{6,20})/);
     return !!match && match[1] === String(trailerId || "");
   } catch (_) { return false; }
 }
