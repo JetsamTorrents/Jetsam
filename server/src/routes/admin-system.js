@@ -13,7 +13,7 @@ module.exports = function registerAdminSystemRoutes(app, {
   subtitles,
   streams,
 }) {
-  app.post("/api/admin/purge-images", ...adminGuards, (req, res) => {
+  app.post("/api/admin/purge-images", ...adminGuards, async (req, res) => {
     let removed = 0;
     let bytes = 0;
     try {
@@ -26,10 +26,10 @@ module.exports = function registerAdminSystemRoutes(app, {
         } catch (_) {}
       }
     } catch (_) {}
-    logActivity(req.user.id, "admin.purgeImages", { removed }, req);
+    await logActivity(req.user.id, "admin.purgeImages", { removed }, req);
     res.json({ ok: true, removed, bytes });
   });
-  app.get("/api/admin/system", ...adminGuards, (req, res) => {
+  app.get("/api/admin/system", ...adminGuards, async (req, res) => {
     let diskFree = null;
     let diskTotal = null;
     try {
@@ -48,10 +48,8 @@ module.exports = function registerAdminSystemRoutes(app, {
       }
     } catch (_) {}
     let integrity = "unknown";
-    try {
-      const r = db.prepare("PRAGMA quick_check").get();
-      integrity = String(Object.values(r || {})[0] || "unknown");
-    } catch (e) { integrity = String(e.message || "error"); }
+    try { integrity = await db.quickCheck(); }
+    catch (e) { integrity = String(e.message || "error"); }
     res.json({
       loadAvg: os.loadavg().map((x) => Math.round(x * 100) / 100),
       memTotalMb: Math.round(os.totalmem() / 1048576),
@@ -65,16 +63,17 @@ module.exports = function registerAdminSystemRoutes(app, {
       nodeVersion: process.version,
     });
   });
-  app.post("/api/admin/system/vacuum", ...adminGuards, (req, res) => {
-    try { db.exec("VACUUM"); } catch (e) { return res.status(500).json({ error: "Vacuum failed" }); }
-    logActivity(req.user.id, "admin.vacuum", {}, req);
+  app.post("/api/admin/system/vacuum", ...adminGuards, async (req, res) => {
+    try { await db.vacuum(); } catch (e) { return res.status(500).json({ error: "Vacuum failed" }); }
+    await logActivity(req.user.id, "admin.vacuum", {}, req);
     res.json({ ok: true });
   });
-  app.get("/api/admin/backup", ...adminGuards, (req, res) => {
+  app.get("/api/admin/backup", ...adminGuards, async (req, res) => {
+    if (db.provider !== "sqlite") return res.status(501).json({ error: "Remote database backups are not configured on this installation" });
     const dbPath = config.paths.database;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const out = path.join(os.tmpdir(), "jetsam-backup-" + stamp + ".db");
-    logActivity(req.user.id, "admin.backup", {}, req);
+    await logActivity(req.user.id, "admin.backup", {}, req);
     execFile("sqlite3", [dbPath, `.backup ${out}`], (err) => {
       if (err) return res.status(500).json({ error: "Backup failed" });
       res.download(out, `jetsam-backup-${stamp}.db`, () => { try { fs.unlinkSync(out); } catch (_) {} });
@@ -104,16 +103,16 @@ module.exports = function registerAdminSystemRoutes(app, {
       res.status(500).json({ error: String(e.message || "failed") });
     }
   });
-  app.get("/api/admin/stream-errors", ...adminGuards, (req, res) => {
-    const rows = db.prepare("SELECT id,title,user_id,created_at,last_seen FROM stream_sessions WHERE status='error' ORDER BY created_at DESC LIMIT 50").all();
+  app.get("/api/admin/stream-errors", ...adminGuards, async (req, res) => {
+    const rows = await db.prepare("SELECT id,title,user_id,created_at,last_seen FROM stream_sessions WHERE status='error' ORDER BY created_at DESC LIMIT 50").all();
     res.json({
       errors: rows.map((r) => ({ id: r.id, title: r.title || "", userId: r.user_id, createdAt: r.created_at, lastSeen: r.last_seen })),
     });
   });
-  app.post("/api/admin/streams/kill-all", ...adminGuards, (req, res) => {
+  app.post("/api/admin/streams/kill-all", ...adminGuards, async (req, res) => {
     const ids = [...streams.runtime.keys()];
-    for (const id of ids) { try { streams.destroyStream(db, id); } catch (_) {} }
-    logActivity(req.user.id, "admin.killAllStreams", { count: ids.length }, req);
+    for (const id of ids) { try { await streams.destroyStream(db, id); } catch (_) {} }
+    await logActivity(req.user.id, "admin.killAllStreams", { count: ids.length }, req);
     res.json({ ok: true, killed: ids.length });
   });
 
