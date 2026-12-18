@@ -61,6 +61,7 @@ export default {
   autoNextOn: "Autoplay next episode on", autoNextOff: "Autoplay next episode off",
   upNext: "Up next: {label} {title}", stillLoading: "Still loading\u2026",
   accountTitle: "Account settings", profileSection: "Profile", securitySection: "Security & activity",
+  kidsModeTitle: "Kids Mode", kidsMode: "Kids Mode", kidsModeOn: "Kids Mode: On", kidsModeDesc: "Only show titles with a recognized child-appropriate rating. Unknown or unrated titles are hidden.", kidsModeToggle: "Enable Kids Mode", kidsModeSavedToAccount: "This preference is saved to your account.", kidsModeSavedToCookie: "This preference is saved on this device.", kidsModeForced: "Kids Mode is enforced by the site administrator and cannot be turned off here.", kidsModeOff: "Kids Mode is off.",
   emailLabel: "Email", currentPasswordPh: "Current password", newPasswordPh: "New password",
   confirmPasswordPh: "Confirm new password", changePasswordBtn: "Change password", changeEmailBtn: "Change email",
   sessionsTitle: "Sessions", currentSession: "This device", revokeBtn: "Revoke",
