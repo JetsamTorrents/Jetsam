@@ -17,6 +17,7 @@ export const useKidsMode = defineStore("kidsMode", () => {
       enabled.value = !!state.enabled;
       enforced.value = !!state.enforced;
       accountSaved.value = !!state.accountSaved;
+      if (loaded.value && !enabled.value && state.enabled) window.location.reload();
       loaded.value = true;
     } catch (_) {
       loaded.value = false;
@@ -40,6 +41,7 @@ export const useKidsMode = defineStore("kidsMode", () => {
       enforced.value = !!state.enforced;
       accountSaved.value = !!state.accountSaved;
       loaded.value = true;
+      window.location.reload();
       return true;
     } catch (_) {
       await fetchState();
