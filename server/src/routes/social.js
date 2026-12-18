@@ -2,7 +2,7 @@
 "use strict";
 
 module.exports = function registerSocialRoutes(app, context) {
-  const { PARTY_HOST_TIMEOUT, areFriends, catalog, crypto, customSources, db, friendPair, logActivity, normalizePartyCode, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, rateLimit, requireAuth, resolvePublicItemKey, suggestionRow } = context;
+  const { PARTY_HOST_TIMEOUT, areFriends, catalog, crypto, customSources, db, friendPair, isKidsSafePublicId, kidsModeEnabled, logActivity, normalizePartyCode, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, rateLimit, requireAuth, resolvePublicItemKey, suggestionRow } = context;
 
 app.get("/api/users", requireAuth, (req, res) => {
   const q = String(req.query.q || "").trim();
@@ -77,7 +77,8 @@ app.get("/api/suggestions", requireAuth, (req, res) => {
   const rows = box === "inbox"
     ? db.prepare("SELECT * FROM suggestions WHERE to_user=? ORDER BY created_at DESC LIMIT 50").all(req.user.id)
     : db.prepare("SELECT * FROM suggestions WHERE from_user=? ORDER BY created_at DESC LIMIT 50").all(req.user.id);
-  res.json({ suggestions: rows.map((r) => suggestionRow(r, box === "outbox")) });
+  const visible = kidsModeEnabled(req) ? rows.filter((r) => isKidsSafePublicId(r.item_key)) : rows;
+  res.json({ suggestions: visible.map((r) => suggestionRow(r, box === "outbox")) });
 });
 
 app.post("/api/suggestions", requireAuth, (req, res) => {
@@ -85,6 +86,7 @@ app.post("/api/suggestions", requireAuth, (req, res) => {
   const b = req.body || {};
   const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key);
   if (!itemKey) return res.status(400).json({ error: "itemKey required" });
+  if (kidsModeEnabled(req) && !isKidsSafePublicId(itemKey)) return res.status(403).json({ error: "Title unavailable in Kids Mode" });
   const toId = Math.floor(Number(b.toUserId) || 0);
   const toUser = toId ? db.prepare("SELECT id,username FROM users WHERE id=?").get(toId) : null;
   if (!toUser) return res.status(404).json({ error: "User not found" });
@@ -126,7 +128,8 @@ app.get("/api/party/invites", requireAuth, (req, res) => {
     FROM party_invites pi JOIN users u ON u.id=pi.from_user JOIN parties p ON p.code=pi.code AND p.status='active'
     WHERE pi.to_user=? AND pi.status='pending' AND pi.created_at>? ORDER BY pi.created_at DESC LIMIT 10`)
     .all(req.user.id, Date.now() - 30 * 60000);
-  res.json({ invites: rows.map((r) => ({ id: r.id, code: r.code, itemKey: r.item_key || "", customId: r.custom_id || "", title: r.title || "Watch party", fromUsername: r.from_username, createdAt: r.created_at })) });
+  const visible = kidsModeEnabled(req) ? rows.filter((r) => r.item_key && !r.custom_id && isKidsSafePublicId(r.item_key)) : rows;
+  res.json({ invites: visible.map((r) => ({ id: r.id, code: r.code, itemKey: r.item_key || "", customId: r.custom_id || "", title: r.title || "Watch party", fromUsername: r.from_username, createdAt: r.created_at })) });
 });
 
 app.post("/api/party/invites/:id/respond", requireAuth, (req, res) => {
@@ -142,6 +145,7 @@ app.post("/api/party", requireAuth, async (req, res) => {
   const b = req.body || {};
   const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key) || "";
   const customId = String(b.customId || "").trim();
+  if (kidsModeEnabled(req) && (customId || !itemKey || !isKidsSafePublicId(itemKey))) return res.status(403).json({ error: "This party title is unavailable in Kids Mode" });
   // Catalogue parties store the item key (and the host's source id) and resolve
   // the source at play time — no magnet is persisted for them. A custom
   // torrent party points at the ephemeral custom source instead; its magnet
@@ -183,6 +187,8 @@ app.post("/api/party", requireAuth, async (req, res) => {
 app.get("/api/party/:code", (req, res) => {
   const code = normalizePartyCode(req.params.code);
   const viewer = partyViewer(req);
+  const party = partyGet(code);
+  if (kidsModeEnabled(req) && (!party || !party.item_key || !isKidsSafePublicId(party.item_key))) return res.status(404).json({ error: "Party not found" });
   const p = partyPayload(code, viewer && viewer.pid);
   if (!p) return res.status(404).json({ error: "Party not found" });
   res.json({ party: p });
@@ -190,7 +196,8 @@ app.get("/api/party/:code", (req, res) => {
 
 app.post("/api/party/:code/join", (req, res) => {
   const code = normalizePartyCode(req.params.code);
-  if (!partyGet(code)) return res.status(404).json({ error: "Party not found" });
+  const partyRow = partyGet(code);
+  if (!partyRow || (kidsModeEnabled(req) && (!partyRow.item_key || !isKidsSafePublicId(partyRow.item_key)))) return res.status(404).json({ error: "Party not found" });
   const viewer = partyViewer(req);
   if (!viewer) return res.status(400).json({ error: "guestId required" });
   partyJoin(code, viewer, req.body && req.body.name);
