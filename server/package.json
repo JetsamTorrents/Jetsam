@@ -12,11 +12,14 @@
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "express": "^4.22.3",
+    "ioredis": "6.2.0",
+    "ipaddr.js": "2.5.0",
     "jsonwebtoken": "^9.0.3",
+    "mysql2": "3.27.0",
+    "pg": "8.23.1",
     "torrent-piece": "^2.0.1",
     "webtorrent": "^1.9.1",
-    "ws": "^8.23.2",
-    "ipaddr.js": "2.5.0"
+    "ws": "^8.23.2"
   },
   "engines": {
     "node": ">=22.12.0"

@@ -83,27 +83,39 @@ function decodeEntities(s) {
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/<[^>]+>/g, "").trim();
 }
-function mintPublicId(db) {
+async function mintPublicId(db) {
   let pid = "";
-  do { pid = crypto.randomBytes(18).toString("base64url"); } while (db.prepare("SELECT 1 FROM catalog_cache WHERE public_id=?").get(pid));
+  do { pid = crypto.randomBytes(18).toString("base64url"); } while (await db.prepare("SELECT 1 FROM catalog_cache WHERE public_id=?").get(pid));
   return pid;
 }
-function cacheItem(db, item) {
+async function cacheItem(db, item) {
   if (!item || !item.key) return;
   try {
-    const existing = db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(item.key);
+    const existing = await db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(item.key);
     if (existing && existing.public_id) item.publicId = existing.public_id;
-    else if (!item.publicId) item.publicId = mintPublicId(db);
-    db.prepare(`INSERT INTO catalog_cache(key,public_id,kind,source,source_id,title,year,poster,overview,rating,genres,meta,updated_at)
+    else if (!item.publicId) item.publicId = await mintPublicId(db);
+    await db.prepare(`INSERT INTO catalog_cache(key,public_id,kind,source,source_id,title,year,poster,overview,rating,genres,meta,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(key) DO UPDATE SET public_id=excluded.public_id,title=excluded.title,year=excluded.year,poster=excluded.poster,
       overview=excluded.overview,rating=excluded.rating,genres=excluded.genres,meta=excluded.meta,updated_at=excluded.updated_at`)
-      .run(item.key, item.publicId, item.kind, item.source, String(item.sourceId), item.title, item.year || null,
-        item.poster || null, item.overview || "", item.rating ?? null,
-        JSON.stringify(item.genres || []), JSON.stringify({ magnets: item.magnets || [], episodes: item.episodes || null, format: item.format || null, runtime: item.runtime ?? null, duration: item.duration ?? null, episodeList: item.episodeList || [], network: item.network || null, showStatus: item.showStatus || null, tvmazeId: item.tvmazeId || null, ageRating: item.ageRating || null, imdbId: item.imdbId || null, trailerUrl: item.trailerUrl || null, backdrop: item.backdrop || null, season: item.season ?? null, episode: item.episode ?? null, rangeFrom: item.rangeFrom ?? null, rangeTo: item.rangeTo ?? null, idMal: item.idMal || null, altTitles: item.altTitles || [] }), Date.now());
+      .run(
+      item.key,
+      item.publicId,
+      item.kind,
+      item.source,
+      String(item.sourceId),
+      item.title,
+      item.year || null,
+      item.poster || null,
+      item.overview || "",
+      item.rating ?? null,
+      JSON.stringify(item.genres || []),
+      JSON.stringify({ magnets: item.magnets || [], episodes: item.episodes || null, format: item.format || null, runtime: item.runtime ?? null, duration: item.duration ?? null, episodeList: item.episodeList || [], network: item.network || null, showStatus: item.showStatus || null, tvmazeId: item.tvmazeId || null, ageRating: item.ageRating || null, imdbId: item.imdbId || null, trailerUrl: item.trailerUrl || null, backdrop: item.backdrop || null, season: item.season ?? null, episode: item.episode ?? null, rangeFrom: item.rangeFrom ?? null, rangeTo: item.rangeTo ?? null, idMal: item.idMal || null, altTitles: item.altTitles || [] }),
+      Date.now()
+    );
   } catch (_) {
     try {
-      const row = db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(item.key);
+      const row = await db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(item.key);
       if (row && row.public_id) item.publicId = row.public_id;
     } catch (_) {}
   }
@@ -121,9 +133,9 @@ function rowToItem(row) {
     episodeList: (meta.episodeList || []).map((e) => (e && Number(e.episode) >= 9999 ? { ...e, episode: null } : e)), network: meta.network || null, showStatus: meta.showStatus || null, tvmazeId: meta.tvmazeId || null,
     ageRating: meta.ageRating || null, imdbId: meta.imdbId || null, trailerUrl: meta.trailerUrl || null, backdrop: meta.backdrop || null, season: meta.season ?? null, episode: meta.episode ?? null, rangeFrom: meta.rangeFrom ?? null, rangeTo: meta.rangeTo ?? null, idMal: meta.idMal || null, altTitles: meta.altTitles || [], updatedAt: row.updated_at || null };
 }
-function cachedByKind(db, kind, limit = 48) {
+async function cachedByKind(db, kind, limit = 48) {
   if (kind === "tv") {
-    const shows = db.prepare("SELECT * FROM catalog_cache WHERE kind=? AND source='show' ORDER BY updated_at DESC LIMIT ?").all(kind, limit);
+    const shows = await db.prepare("SELECT * FROM catalog_cache WHERE kind=? AND source='show' ORDER BY updated_at DESC LIMIT ?").all(kind, limit);
     if (shows.length) return shows.map(rowToItem).filter(Boolean);
   }
   if (kind === "anime") {
@@ -131,13 +143,13 @@ function cachedByKind(db, kind, limit = 48) {
     // names ("[SubsPlease] Show - 02 (1080p) [ABC].mkv") and must never fill a
     // rail: they render as unreadable text cards with no poster. Episode rows
     // (source anilist-ep) are likewise excluded — only whole titles belong.
-    const anilist = db.prepare("SELECT * FROM catalog_cache WHERE kind=? AND source='anilist' ORDER BY updated_at DESC LIMIT ?").all(kind, limit);
+    const anilist = await db.prepare("SELECT * FROM catalog_cache WHERE kind=? AND source='anilist' ORDER BY updated_at DESC LIMIT ?").all(kind, limit);
     if (anilist.length) return anilist.map(rowToItem).filter(Boolean);
-    const grouped = db.prepare("SELECT * FROM catalog_cache WHERE kind=? AND source='nyaa-show' ORDER BY updated_at DESC LIMIT ?").all(kind, limit);
+    const grouped = await db.prepare("SELECT * FROM catalog_cache WHERE kind=? AND source='nyaa-show' ORDER BY updated_at DESC LIMIT ?").all(kind, limit);
     if (grouped.length) return grouped.map(rowToItem).filter(Boolean);
     return [];
   }
-  const rows = db.prepare("SELECT * FROM catalog_cache WHERE kind=? ORDER BY updated_at DESC LIMIT ?").all(kind, limit);
+  const rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind=? ORDER BY updated_at DESC LIMIT ?").all(kind, limit);
   return rows.map(rowToItem).filter(Boolean);
 }
 
@@ -563,7 +575,7 @@ async function aggregateEztv(db, releases) {
   await Promise.all(showList.map(async (show) => {
     let meta = null;
     try {
-      const row = db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:show:${show.slug}`);
+      const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:show:${show.slug}`);
       if (row && row.poster) meta = rowToItem(row);
     } catch (_) {}
     if (!meta || !(meta.tvmazeId || meta.id) || meta.rating == null) {
@@ -594,7 +606,7 @@ async function aggregateEztv(db, releases) {
   await Promise.all(showList.map(async (show) => {
     await Promise.all([...show.episodes.values()].map(async (ep) => {
       try {
-        const row = db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:eztv:${show.slug}:${ep.code}`);
+        const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:eztv:${show.slug}:${ep.code}`);
         if (row) {
           const it = rowToItem(row);
           if (it.backdrop || it.overview) {
@@ -613,7 +625,7 @@ async function aggregateEztv(db, releases) {
   const out = [];
   for (const show of showList) {
     const eps = [...show.episodes.values()].sort((a, b) => a.season - b.season || a.episode - b.episode || String(a.code).localeCompare(String(b.code)));
-    const episodeItems = eps.map((ep) => {
+    const episodeItems = await Promise.all(eps.map(async (ep) => {
       const magnets = [...ep.magnets].sort((a, b) => (b.seeds || 0) - (a.seeds || 0));
       const epTitle = ep.meta && ep.meta.title ? ep.meta.title : ep.label;
       const title = `${show.showTitle} — ${epTitle}`;
@@ -638,15 +650,15 @@ async function aggregateEztv(db, releases) {
         magnets,
         episodes: null,
       };
-      cacheItem(db, item);
+      await cacheItem(db, item);
       return { ...ep, title, publicId: item.publicId, still };
-    });
+    }));
     // Merge with any previously discovered episodes for this show so a
     // home-page refresh (latest releases only) does not shrink the
     // episode guide built from earlier searches.
     const mergedEntries = new Map();
     try {
-      const prev = db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:show:${show.slug}`);
+      const prev = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:show:${show.slug}`);
       if (prev) {
         const prevItem = rowToItem(prev);
         for (const e of prevItem.episodeList || []) {
@@ -683,7 +695,7 @@ async function aggregateEztv(db, releases) {
       showStatus: show.meta && show.meta.status ? show.meta.status : null,
       tvmazeId: show.tvmazeId || null,
     };
-    cacheItem(db, showItem);
+    await cacheItem(db, showItem);
     out.push(showItem);
   }
   return out;
@@ -859,9 +871,9 @@ async function subspleaseRecentReleases() {
     return out;
   } catch (_) { return []; }
 }
-function epRowHasSource(db, pid) {
+async function epRowHasSource(db, pid) {
   try {
-    const r = db.prepare("SELECT meta FROM catalog_cache WHERE public_id=?").get(pid);
+    const r = await db.prepare("SELECT meta FROM catalog_cache WHERE public_id=?").get(pid);
     if (!r) return false;
     const m = JSON.parse(r.meta || "{}");
     return ((m.magnets || [])).some((x) => x && /^magnet:\?/i.test(String(x.magnet || "")));
@@ -1094,7 +1106,7 @@ function dubTagsForTitle(title) {
   if (/dual[- ]audio/i.test(t)) tags.push(tags.length ? "Dual" : "Dual Audio");
   return tags.slice(0, 2);
 }
-function animeEpisodeItems(db, item, releases) {
+async function animeEpisodeItems(db, item, releases) {
   const byCode = new Map();
   // If the AniList entry itself names a season ("... Season 2"), only releases
   // from that season belong to it; unseasoned series entries accept all.
@@ -1157,7 +1169,7 @@ function animeEpisodeItems(db, item, releases) {
       magnets: row.magnets.sort((a, b) => (b.seeds || 0) - (a.seeds || 0)),
       episodes: null,
     };
-    cacheItem(db, epItem);
+    await cacheItem(db, epItem);
     built.push({ row, epItem });
     // Public episode numbers are real or null (specials); the 9999 sort key
     // stays internal so the UI never renders "E9999".
@@ -1234,7 +1246,7 @@ async function resolveStreamInfo(db, body) {
   const partyCode = String(b.partyCode || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (partyCode) {
     try {
-      const row = db.prepare("SELECT magnet, item_key, source_id FROM parties WHERE code=?").get(partyCode);
+      const row = await db.prepare("SELECT magnet, item_key, source_id FROM parties WHERE code=?").get(partyCode);
       if (row && row.item_key) {
         const item = await getItemByPublicId(db, row.item_key);
         // The host's chosen source wins so the party watches the same cut;
@@ -1273,7 +1285,7 @@ async function groupNyaaByShow(db, releases, excludeItems) {
   const out = [];
   await Promise.all([...shows.entries()].map(async ([slug, list]) => {
     const shell = { key: `anime:nyaa-show:${slug}`, title: list[0] ? parseAnimeRelease(list[0].title).showTitle : slug, altTitles: [], sourceId: slug };
-    const episodeList = animeEpisodeItems(db, shell, list);
+    const episodeList = await animeEpisodeItems(db, shell, list);
     if (!episodeList.length) return;
     const item = {
       key: shell.key, kind: "anime", source: "nyaa-show", sourceId: slug,
@@ -1302,7 +1314,7 @@ async function groupNyaaByShow(db, releases, excludeItems) {
     if (!item.trailerUrl) {
       try { item.trailerUrl = await findYoutubeTrailer(item.title, "anime"); } catch (_) {}
     }
-    cacheItem(db, item);
+    await cacheItem(db, item);
     out.push(item);
   }));
   return out;
@@ -1313,18 +1325,18 @@ async function groupNyaaByShow(db, releases, excludeItems) {
 // straight through their upstream list APIs (and cache as they go); TV pages
 // through grouped shows in the cache, ingesting deeper EZTV pages on demand
 // when the cache runs out. Stable title ordering keeps pages from shuffling.
-function cachedSlice(db, kind, offset, limit) {
+async function cachedSlice(db, kind, offset, limit) {
   let rows = [];
   try {
     if (kind === "tv") {
-      rows = db.prepare("SELECT * FROM catalog_cache WHERE kind='tv' AND source='show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
+      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='tv' AND source='show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
     } else if (kind === "anime") {
-      rows = db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='anilist' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
+      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='anilist' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
       if (!rows.length && offset === 0) {
-        rows = db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='nyaa-show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
+        rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='nyaa-show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
       }
     } else {
-      rows = db.prepare("SELECT * FROM catalog_cache WHERE kind=? ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(kind, limit, offset);
+      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind=? ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(kind, limit, offset);
     }
   } catch (_) { return []; }
   return rows.map(rowToItem).filter(Boolean);
@@ -1349,27 +1361,27 @@ async function browseCatalog(db, kind, page, limit) {
   if (k === "movie") {
     try {
       items = await ytsList({ page: String(pg), limit: String(lim), sort_by: "download_count" });
-      items.forEach((i) => cacheItem(db, i));
+      for (const item of items) await cacheItem(db, item);
     } catch (_) { items = []; }
-    if (!items.length) items = cachedSlice(db, "movie", offset, lim);
+    if (!items.length) items = await cachedSlice(db, "movie", offset, lim);
   } else if (k === "anime") {
     try {
       items = await anilistTrending(pg, lim);
-      items.forEach((i) => cacheItem(db, i));
+      for (const item of items) await cacheItem(db, item);
     } catch (_) { items = []; }
-    if (!items.length) items = cachedSlice(db, "anime", offset, lim);
+    if (!items.length) items = await cachedSlice(db, "anime", offset, lim);
   } else if (k === "tv") {
-    items = cachedSlice(db, "tv", offset, lim);
+    items = await cachedSlice(db, "tv", offset, lim);
     // Cache ran dry: pull deeper EZTV release-page blocks until this page
     // fills (or every block is exhausted). Blocks already ingested by an
     // earlier request regroup quickly from cache merges.
     for (const block of [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]) {
       if (items.length >= lim) break;
       try { await ingestTvPages(db, block); } catch (_) {}
-      items = cachedSlice(db, "tv", offset, lim);
+      items = await cachedSlice(db, "tv", offset, lim);
     }
   }
-  const visible = filterSuppressed(db, k === "anime" ? groupAnimeItems(items) : items);
+  const visible = await filterSuppressed(db, k === "anime" ? groupAnimeItems(items) : items);
   return { kind: k, page: pg, limit: lim, hasMore: items.length >= lim, items: visible };
 }
 
@@ -1378,25 +1390,25 @@ let homeMemo = { at: 0, data: null };
 // after a valid notice) are removed from search/browse/home results and
 // their detail/playback resolution returns nothing.
 let suppressionCache = { at: 0, set: new Set() };
-function suppressedTitleSet(db) {
+async function suppressedTitleSet(db) {
   if (suppressionCache.set.size || Date.now() - suppressionCache.at < 60000) {
     if (Date.now() - suppressionCache.at < 60000) return suppressionCache.set;
   }
   const set = new Set();
   try {
-    for (const r of db.prepare("SELECT match_text FROM dmca_suppressions LIMIT 2000").all()) {
+    for (const r of await db.prepare("SELECT match_text FROM dmca_suppressions LIMIT 2000").all()) {
       set.add(normalizeName(String(r.match_text || "").replace(/\(\d{4}\)\s*$/, "")));
     }
   } catch (_) {}
   suppressionCache = { at: Date.now(), set };
   return set;
 }
-function isSuppressedTitle(db, title) {
+async function isSuppressedTitle(db, title) {
   if (!title) return false;
-  return suppressedTitleSet(db).has(normalizeName(String(title).replace(/\(\d{4}\)\s*$/, "")));
+  return (await suppressedTitleSet(db)).has(normalizeName(String(title).replace(/\(\d{4}\)\s*$/, "")));
 }
-function filterSuppressed(db, items) {
-  const set = suppressedTitleSet(db);
+async function filterSuppressed(db, items) {
+  const set = await suppressedTitleSet(db);
   if (!set.size) return items || [];
   return (items || []).filter((i) => !set.has(normalizeName(String(i.title || "").replace(/\(\d{4}\)\s*$/, ""))));
 }
@@ -1473,7 +1485,7 @@ async function withAnimeSiblings(db, item) {
   if (!key || key.length < 3) return null;
   let rows = [];
   try {
-    rows = db.prepare("SELECT public_id,title,year FROM catalog_cache WHERE kind='anime' AND public_id IS NOT NULL").all();
+    rows = await db.prepare("SELECT public_id,title,year FROM catalog_cache WHERE kind='anime' AND public_id IS NOT NULL").all();
   } catch (_) { return null; }
   const entries = [{ publicId: item.publicId, season: animeSeasonParse(item.title).season, year: Number(item.year) || 0, self: true }];
   const years = [Number(item.year) || 0].filter(Boolean);
@@ -1513,32 +1525,119 @@ async function withAnimeSiblings(db, item) {
   return result;
 }
 
-async function getHome(db) {
-  // The rail build (YTS pages + EZTV aggregation + AniList) takes seconds
-  // cold; memoize a minute so repeat visitors/tests don't rebuild it.
-  if (homeMemo.data && Date.now() - homeMemo.at < 60000) return homeMemo.data;
-  const [moviesR, animeR] = await Promise.allSettled([ytsListPages([1, 2, 3]), anilistTrendingPages([1, 2])]);
-  const movies = moviesR.status === "fulfilled" && moviesR.value.length ? moviesR.value : cachedByKind(db, "movie");
-  let tv = cachedByKind(db, "tv");
+async function refreshHome(db) {
+  const [moviesR, animeR] = await Promise.allSettled([
+    ytsListPages([1, 2, 3]),
+    anilistTrendingPages([1, 2]),
+  ]);
+
+  const cachedMovies = await cachedByKind(db, "movie");
+  const movies = moviesR.status === "fulfilled" && moviesR.value.length
+    ? moviesR.value : cachedMovies;
+  const cachedAnime = await cachedByKind(db, "anime");
+  const anime = animeR.status === "fulfilled" && animeR.value.length
+    ? animeR.value : cachedAnime;
+
+  // Persist the fast movie/anime sources before waiting on the slower TV
+  // aggregation. A cold start can then become useful without waiting for all
+  // upstream providers to finish.
+  for (const item of [...movies, ...anime]) {
+    try { await cacheItem(db, item); }
+    catch (error) { console.warn("Catalogue cache write failed:", error.message); }
+  }
+
+  let tv = await cachedByKind(db, "tv");
   try {
-    // Ingest several pages of latest releases so grouped shows usually have
-    // more than the single newest episode per show. Already-cached episode
-    // rows are merged in aggregateEztv, so this never shrinks a guide.
-    const pageResults = await Promise.allSettled(["1", "2", "3", "4"].map((p) => eztvList({ limit: "100", page: p })));
-    const releases = pageResults.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+    const pageResults = await Promise.allSettled(
+      ["1", "2", "3", "4"].map((page) => eztvList({ limit: "100", page })),
+    );
+    const releases = pageResults.flatMap((result) =>
+      result.status === "fulfilled" ? result.value : [],
+    );
     if (releases.length) {
       const shows = await aggregateEztv(db, releases);
       if (shows.length) tv = shows;
     }
-  } catch (_) {}
-  const anime = animeR.status === "fulfilled" && animeR.value.length ? animeR.value : cachedByKind(db, "anime");
-  movies.forEach((i) => cacheItem(db, i)); tv.forEach((i) => cacheItem(db, i)); anime.forEach((i) => cacheItem(db, i));
-  const result = { movies: filterSuppressed(db, movies), tv: filterSuppressed(db, tv), anime: filterSuppressed(db, groupAnimeItems(anime)), generatedAt: Date.now(),
-    errors: { movies: moviesR.status === "rejected" ? String(moviesR.reason.message || moviesR.reason) : null,
+  } catch (error) {
+    console.warn("TV catalogue refresh failed:", error.message);
+  }
+
+  for (const item of tv) {
+    try { await cacheItem(db, item); }
+    catch (error) { console.warn("TV catalogue cache write failed:", error.message); }
+  }
+
+  const result = {
+    movies: await filterSuppressed(db, movies),
+    tv: await filterSuppressed(db, tv),
+    anime: await filterSuppressed(db, groupAnimeItems(anime)),
+    generatedAt: Date.now(),
+    warming: false,
+    errors: {
+      movies: moviesR.status === "rejected" ? "upstream unavailable" : null,
       tv: null,
-      anime: animeR.status === "rejected" ? String(animeR.reason.message || animeR.reason) : null } };
+      anime: animeR.status === "rejected" ? "upstream unavailable" : null,
+    },
+  };
   homeMemo = { at: Date.now(), data: result };
   return result;
+}
+
+let homeRefreshPromise = null;
+
+function startHomeRefresh(db) {
+  if (!homeRefreshPromise) {
+    homeRefreshPromise = refreshHome(db)
+      .catch((error) => {
+        console.error("Background catalogue refresh failed:", error);
+        return null;
+      })
+      .finally(() => { homeRefreshPromise = null; });
+  }
+  return homeRefreshPromise;
+}
+
+async function getHome(db) {
+  // Serve fresh in-process data first.
+  if (homeMemo.data && Date.now() - homeMemo.at < 60000) return homeMemo.data;
+
+  // MariaDB cache is the page's fast path. Never make a visitor wait for
+  // YTS/AniList/EZTV when usable catalogue rows already exist.
+  const [movies, tv, anime] = await Promise.all([
+    cachedByKind(db, "movie"),
+    cachedByKind(db, "tv"),
+    cachedByKind(db, "anime"),
+  ]);
+  const hasCachedItems = movies.length + tv.length + anime.length > 0;
+
+  if (hasCachedItems) {
+    const result = {
+      movies: await filterSuppressed(db, movies),
+      tv: await filterSuppressed(db, tv),
+      anime: await filterSuppressed(db, groupAnimeItems(anime)),
+      generatedAt: Date.now(),
+      warming: false,
+      stale: true,
+      errors: { movies: null, tv: null, anime: null },
+    };
+    homeMemo = { at: Date.now(), data: result };
+    // Refresh after returning the cached rows; never leave the request waiting
+    // on an upstream catalogue.
+    void startHomeRefresh(db);
+    return result;
+  }
+
+  // Brand-new or empty catalogue: return a useful, crawlable JSON state now.
+  // The frontend polls while the background refresh fills MariaDB.
+  void startHomeRefresh(db);
+  return {
+    movies: [],
+    tv: [],
+    anime: [],
+    generatedAt: Date.now(),
+    warming: true,
+    errors: { movies: null, tv: null, anime: null },
+  };
 }
 
 async function searchAll(db, q, kind) {
@@ -1566,7 +1665,7 @@ async function searchAll(db, q, kind) {
   })());
   if (want.includes("tv")) jobs.push((async () => {
     const all = [];
-    for (const page of ["1", "2", "3"]) { try { all.push(...await eztvList({ limit: "100", page })); } catch (_) {} }
+    for (const page of ["1", "2", "3"]) { try { all.push(...(await eztvList({ limit: "100", page }))); } catch (_) {} }
     const needle = q.toLowerCase();
     const releases = all.filter((i) => i.title.toLowerCase().includes(needle)).slice(0, 100);
     // Second TV source: general indexes carry what EZTV doesn't (e.g.
@@ -1598,7 +1697,7 @@ async function searchAll(db, q, kind) {
     const releases = n.status === "fulfilled" ? n.value : [];
     for (const it of anilistHits) {
       if (releases.length) {
-        const eps = animeEpisodeItems(db, it, releases);
+        const eps = await animeEpisodeItems(db, it, releases);
         if (eps.length) { it.episodeList = eps; it.episodes = it.episodes || eps.length; it.magnets = []; }
       }
       items.push(it);
@@ -1613,23 +1712,27 @@ async function searchAll(db, q, kind) {
         try {
           const extra = await nyaaSearch(`${alt} 1080p`);
           if (!extra || !extra.length) continue;
-          const eps = animeEpisodeItems(db, it, extra);
+          const eps = await animeEpisodeItems(db, it, extra);
           if (eps.length) { it.episodeList = eps; it.episodes = it.episodes || eps.length; it.magnets = []; break; }
         } catch (_) {}
       }
     }));
-    if (releases.length) items.push(...await groupNyaaByShow(db, releases, anilistHits));
+    if (releases.length) items.push(...(await groupNyaaByShow(db, releases, anilistHits)));
     return { kind: "anime", items };
   })());
   const settled = await Promise.allSettled(jobs);
   const out = { movie: [], tv: [], anime: [] };
-  for (const s of settled) if (s.status === "fulfilled") { s.value.items.forEach((i) => cacheItem(db, i)); out[s.value.kind] = filterSuppressed(db, s.value.kind === "anime" ? groupAnimeItems(s.value.items) : s.value.items); }
+  for (const s of settled) {
+    if (s.status !== "fulfilled") continue;
+    for (const item of s.value.items) await cacheItem(db, item);
+    out[s.value.kind] = await filterSuppressed(db, s.value.kind === "anime" ? groupAnimeItems(s.value.items) : s.value.items);
+  }
   return out;
 }
 
 async function getItem(db, kind, source, sourceId) {
   const key = `${kind}:${source}:${sourceId}`;
-  const cached = rowToItem(db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(key));
+  const cached = rowToItem(await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(key));
   if (kind === "anime" && source === "anilist-ep") {
     const hasMagnet = (it) => !!it && ((it.magnets || []).some((x) => x && /^magnet:\?/i.test(String(x.magnet || ""))));
     let ep = cached;
@@ -1639,7 +1742,7 @@ async function getItem(db, kind, source, sourceId) {
       // (which returned an unrelated first hit or nothing).
       try {
         const suffix = String(sourceId || "").replace(/[%_]/g, "\\$&");
-        ep = rowToItem(db.prepare("SELECT * FROM catalog_cache WHERE key LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 1").get("%:" + suffix));
+        ep = rowToItem(await db.prepare("SELECT * FROM catalog_cache WHERE key LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 1").get("%:" + suffix));
       } catch (_) {}
     }
     if (ep && hasMagnet(ep)) return ep;
@@ -1653,7 +1756,7 @@ async function getItem(db, kind, source, sourceId) {
         const parent = await getItem(db, "anime", "anilist", parentId);
         const entry = parent && (parent.episodeList || []).find((e) => e.code === code);
         if (entry && entry.publicId) {
-          const fresh = rowToItem(db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(entry.publicId));
+          const fresh = rowToItem(await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(entry.publicId));
           if (fresh && hasMagnet(fresh)) return fresh;
         }
       } catch (_) {}
@@ -1674,7 +1777,7 @@ async function getItem(db, kind, source, sourceId) {
             if (rated) it.ageRating = rated;
           } catch (_) {}
         }
-        cacheItem(db, it);
+        await cacheItem(db, it);
         return it;
       }
     } catch (_) {}
@@ -1692,7 +1795,10 @@ async function getItem(db, kind, source, sourceId) {
         // against AniList's episode count (ongoing shows report null, so the
         // highest episode found is the denominator).
         const targetEps = Number(it.episodes) || 0;
-        const prevList = ((cached && cached.episodeList) || []).filter((e) => e && e.code && e.publicId && epRowHasSource(db, e.publicId));
+        const prevList = [];
+        for (const entry of (cached && cached.episodeList) || []) {
+          if (entry && entry.code && entry.publicId && (await epRowHasSource(db, entry.publicId))) prevList.push(entry);
+        }
         const enumOf = (e) => (e.episode == null || Number(e.episode) >= 9999 ? 9999 : Number(e.episode) || 0);
         let episodeList = [];
         let releases = [];
@@ -1717,22 +1823,22 @@ async function getItem(db, kind, source, sourceId) {
             const ak = normalizeName(base);
             if (base && ak && !seenAlias.has(ak)) { seenAlias.add(ak); aliases.push(base); }
           }
-          const mergedWithPrev = (fresh) => {
-            const hashesOf = (pid) => {
+          const mergedWithPrev = async fresh => {
+            const hashesOf = async pid => {
               try {
-                const r = db.prepare("SELECT meta FROM catalog_cache WHERE public_id=?").get(pid);
+                const r = await db.prepare("SELECT meta FROM catalog_cache WHERE public_id=?").get(pid);
                 const m = r ? JSON.parse(r.meta || "{}") : {};
                 return ((m.magnets || [])).map((x) => String(x.hash || hashFromMagnet(x.magnet || "")).toLowerCase()).filter(Boolean);
               } catch (_) { return []; }
             };
             const freshHashes = new Set();
-            for (const e of fresh) for (const h of hashesOf(e.publicId)) freshHashes.add(h);
+            for (const e of fresh) for (const h of await hashesOf(e.publicId)) freshHashes.add(h);
             const m = new Map();
             for (const e of prevList) {
               // A previous "Special" built from a range pack that now parses
               // as a batch row shares magnet hashes with the fresh entry;
               // drop the stale mis-parse instead of listing it forever.
-              if (e.episode == null && hashesOf(e.publicId).some((h) => freshHashes.has(h))) continue;
+              if (e.episode == null && (await hashesOf(e.publicId)).some((h) => freshHashes.has(h))) continue;
               m.set(e.code, e);
             }
             for (const e of fresh) if (e && e.code && e.publicId) m.set(e.code, e);
@@ -1741,11 +1847,11 @@ async function getItem(db, kind, source, sourceId) {
           const budget = targetEps ? Math.min(32, Math.max(5, Math.ceil(targetEps / 30) + 3)) : 28;
           pushRels(await nyaaSearchPaged(aliases[0], budget).catch(() => []));
           pushRels(await subspleaseRecentReleases());
-          episodeList = mergedWithPrev(animeEpisodeItems(db, it, releases));
+          episodeList = await mergedWithPrev(await animeEpisodeItems(db, it, releases));
           if (!epWalkSatisfied(episodeList, targetEps)) {
             pushRels(await nyaaSearchPaged(`${aliases[0]} batch`, 6).catch(() => []));
             pushRels(await nyaaSearchPaged(aliases[0], 12, { sort: "id", order: "asc" }).catch(() => []));
-            episodeList = mergedWithPrev(animeEpisodeItems(db, it, releases));
+            episodeList = await mergedWithPrev(await animeEpisodeItems(db, it, releases));
           }
           // Source variety passes run on every walk (not just incomplete
           // ones): trusted uploaders (SubsPlease/Erai-raws), dubs in English
@@ -1758,11 +1864,11 @@ async function getItem(db, kind, source, sourceId) {
             pushRels(await nyaaSearchPaged(`${aliases[0]} ${langQ}`, 2, { category: "1_3" }).catch(() => []));
           }
           pushRels(await nyaaSearchPaged(`horriblesubs ${aliases[0]}`, 4).catch(() => []));
-          episodeList = mergedWithPrev(animeEpisodeItems(db, it, releases));
+          episodeList = await mergedWithPrev(await animeEpisodeItems(db, it, releases));
           for (const alt of aliases.slice(1, 3)) {
             if (epWalkSatisfied(episodeList, targetEps)) break;
             pushRels(await nyaaSearchPaged(alt, 8).catch(() => []));
-            episodeList = mergedWithPrev(animeEpisodeItems(db, it, releases));
+            episodeList = await mergedWithPrev(await animeEpisodeItems(db, it, releases));
           }
         }
         if (episodeList.length) {
@@ -1783,23 +1889,23 @@ async function getItem(db, kind, source, sourceId) {
         if (!it.trailerUrl) {
           try { it.trailerUrl = await findYoutubeTrailer(it.title, "anime"); } catch (_) {}
         }
-        cacheItem(db, it); return it;
+        await cacheItem(db, it); return it;
       }
     } catch (_) {}
   }
   if (cached) {
-    if (!cached.publicId) cacheItem(db, cached);
+    if (!cached.publicId) await cacheItem(db, cached);
     if (kind === "anime" && !(cached.episodeList && cached.episodeList.length) && (!cached.magnets || !cached.magnets.length)) {
       try {
         const n = [...(await nyaaSearchPaged(cached.title, 3).catch(() => [])), ...(await subspleaseRecentReleases())];
-        const eps = animeEpisodeItems(db, cached, n);
+        const eps = await animeEpisodeItems(db, cached, n);
         if (eps.length) {
           cached.episodeList = eps;
           cached.magnets = [];
         } else {
           cached.magnets = n.map((x) => ({ label: x.size || x.source || "Nyaa", magnet: x.magnet, hash: x.hash, seeds: x.seeds, peers: x.peers, size: x.size, quality: "", source: x.source || "Nyaa" })).filter((x) => x.magnet).slice(0, 24);
         }
-        cacheItem(db, cached);
+        await cacheItem(db, cached);
       } catch (_) {}
     }
     // Heal missing rating/meta. Episode rows cached before the show gained a
@@ -1809,7 +1915,7 @@ async function getItem(db, kind, source, sourceId) {
     try {
       let healed = false;
       if (cached.rating == null || !cached.poster || !cached.year || !(cached.genres && cached.genres.length)) {
-        const parent = parentItem(db, cached);
+        const parent = await parentItem(db, cached);
         if (parent && parent.key !== cached.key) {
           if (cached.rating == null && parent.rating != null) { cached.rating = parent.rating; healed = true; }
           if (!cached.poster && parent.poster) { cached.poster = parent.poster; healed = true; }
@@ -1831,7 +1937,7 @@ async function getItem(db, kind, source, sourceId) {
           if (fresh.imdbId && !cached.imdbId) { cached.imdbId = fresh.imdbId; healed = true; }
         }
       }
-      if (healed) cacheItem(db, cached);
+      if (healed) await cacheItem(db, cached);
     } catch (_) {}
     // Show-level rows (grouped TV, AniList/nyaa-show anime) get a real trailer
     // resolved once and persisted. Episode rows inherit the show's link in
@@ -1840,7 +1946,7 @@ async function getItem(db, kind, source, sourceId) {
     if (isShowLevel && !cached.trailerUrl && (kind === "tv" || kind === "anime")) {
       try {
         const url = await findYoutubeTrailer(cached.title, kind);
-        if (url) { cached.trailerUrl = url; cacheItem(db, cached); }
+        if (url) { cached.trailerUrl = url; await cacheItem(db, cached); }
       } catch (_) {}
     }
     return cached;
@@ -1854,7 +1960,7 @@ async function getItem(db, kind, source, sourceId) {
     if (rel) {
       const p = parseAnimeRelease(rel.title);
       const shell = { key: `anime:nyaa-show:${p ? p.slug : slugify(rel.title)}`, title: p ? p.showTitle : rel.title, altTitles: [], sourceId: p ? p.slug : slugify(rel.title) };
-      const episodeList = animeEpisodeItems(db, shell, [rel]);
+      const episodeList = await animeEpisodeItems(db, shell, [rel]);
       const it = {
         key: shell.key, kind: "anime", source: "nyaa-show", sourceId: shell.sourceId,
         title: shell.title, year: null, poster: null, backdrop: null,
@@ -1862,7 +1968,7 @@ async function getItem(db, kind, source, sourceId) {
         episodes: episodeList.length || 1, magnets: [], episodeList,
       };
       if (!episodeList.length) it.magnets = [{ label: rel.size || "Nyaa", magnet: rel.magnet, hash: rel.hash, seeds: rel.seeds, peers: rel.peers, size: rel.size, quality: "", source: "Nyaa" }];
-      cacheItem(db, it);
+      await cacheItem(db, it);
       return it;
     }
     return null;
@@ -1874,7 +1980,7 @@ async function getItem(db, kind, source, sourceId) {
 
 // Sibling episode list for an episode row, read straight from its parent
 // show's cached row (TV grouped shows and anime parents alike).
-function parentItem(db, item) {
+async function parentItem(db, item) {
   if (!item || !item.key) return null;
   let parentKey = null;
   if (item.kind === "tv" && item.source === "eztv") {
@@ -1890,29 +1996,29 @@ function parentItem(db, item) {
   }
   if (!parentKey) return null;
   try {
-    const row = db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(parentKey);
+    const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(parentKey);
     return rowToItem(row);
   } catch (_) { return null; }
 }
-function parentEpisodeList(db, item) {
-  const parent = parentItem(db, item);
+async function parentEpisodeList(db, item) {
+  const parent = await parentItem(db, item);
   return (parent && parent.episodeList) || [];
 }
 // Annotate history rows with their parent show context so Continue Watching
 // can group episodes under the show instead of listing single episodes.
-function enrichHistory(db, rows) {
+async function enrichHistory(db, rows) {
   for (const r of rows || []) {
     r.showId = null; r.showTitle = null; r.showPoster = null;
     r.season = null; r.episode = null; r.epLabel = null;
     try {
-      const row = db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(r.item_key);
+      const row = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(r.item_key);
       const item = rowToItem(row);
       if (!item) continue;
       r.season = item.season ?? null;
       r.episode = item.episode ?? null;
       if (item.episode != null) r.epLabel = item.season ? `S${item.season} E${item.episode}` : `E${item.episode}`;
       else if (item.rangeFrom) r.epLabel = `E${item.rangeFrom}–${item.rangeTo}`;
-      const parent = parentItem(db, item);
+      const parent = await parentItem(db, item);
       if (parent && parent.key !== item.key) {
         r.showId = parent.publicId || null;
         r.showTitle = parent.title || null;
@@ -1930,8 +2036,8 @@ function sortedEpisodeEntries(list) {
 // Next episode after the one being watched. effectiveEpisode is the virtual
 // pack episode (?ep=N) when the played row is a pack; otherwise the row's
 // own episode number is used.
-function nextEpisodeFor(db, item, effectiveEpisode) {
-  const list = sortedEpisodeEntries(parentEpisodeList(db, item));
+async function nextEpisodeFor(db, item, effectiveEpisode) {
+  const list = sortedEpisodeEntries(await parentEpisodeList(db, item));
   if (!list.length || !item) return null;
   const wantEp = effectiveEpisode != null && Number(effectiveEpisode) > 0 ? Number(effectiveEpisode) : Number(item.episode);
   let idx = list.findIndex((e) => e.publicId === item.publicId && (effectiveEpisode == null || Number(e.episode) === wantEp));
@@ -1951,7 +2057,7 @@ function nextEpisodeFor(db, item, effectiveEpisode) {
 async function getItemByPublicId(db, publicId, effectiveEpisode) {
   const pid = String(publicId || "").trim();
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(pid)) return null;
-  const row = db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(pid);
+  const row = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(pid);
   if (!row) return null;
   let item = await getItem(db, row.kind, row.source, row.source_id);
   // A public id addresses its cache row directly: if resolution wandered to a
@@ -1960,32 +2066,32 @@ async function getItemByPublicId(db, publicId, effectiveEpisode) {
   if (item && row.key && item.key && item.key !== row.key && !(item.kind === row.kind && String(item.sourceId) === String(row.source_id))) item = rowToItem(row);
   if (item && !item.publicId) {
     item.publicId = pid;
-    cacheItem(db, item);
+    await cacheItem(db, item);
   }
   if (item) {
-    if (isSuppressedTitle(db, item.title)) return null;
-    try { item.nextEpisode = nextEpisodeFor(db, item, effectiveEpisode); } catch (_) { item.nextEpisode = null; }
+    if (await isSuppressedTitle(db, item.title)) return null;
+    try { item.nextEpisode = await nextEpisodeFor(db, item, effectiveEpisode); } catch (_) { item.nextEpisode = null; }
   }
   return item;
 }
 
-function resolveKeyToPublicId(db, key) {
+async function resolveKeyToPublicId(db, key) {
   const k = String(key || "").trim();
   if (!k.includes(":")) return null;
-  const row = db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(k);
+  const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(k);
   if (!row) return null;
   if (row.public_id) return row.public_id;
   const item = rowToItem(row);
-  cacheItem(db, item);
+  await cacheItem(db, item);
   return item.publicId || null;
 }
 
-function cachedByIds(db, ids) {
+async function cachedByIds(db, ids) {
   const out = [];
   for (const id of ids || []) {
     if (!id) continue;
     let row = null;
-    try { row = db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(id); } catch (_) {}
+    try { row = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(id); } catch (_) {}
     if (!row) continue;
     const it = rowToItem(row);
     if (it) out.push(it);

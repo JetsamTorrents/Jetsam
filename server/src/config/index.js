@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 const path = require('node:path');
+const { loadDatabaseConfig } = require('../database/config');
 
 const serverRoot = path.resolve(__dirname, '../..');
 const defaultHome = path.resolve(serverRoot, '..');
@@ -40,6 +41,7 @@ module.exports = {
     port: Number(process.env.PORT || 8787),
   },
   publicUrl: (process.env.PUBLIC_URL || 'https://jetsam.of.to').replace(/\/+$/, ''),
+  database: loadDatabaseConfig(),
   corsOrigins,
   paths: {
     projectRoot,

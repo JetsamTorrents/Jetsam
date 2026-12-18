@@ -6,9 +6,13 @@
       <div class="spinner"></div>
       <p>{{ t("homeLoading") }}</p>
     </div>
-    <div class="center-status" v-else-if="loadError">
+    <div class="center-status" v-else-if="loadError" role="alert">
       <p class="home-error">{{ loadError }}</p>
       <button class="btn ghost" @click="retry">{{ t("homeRetry") }}</button>
+    </div>
+    <div class="center-status" v-else-if="data && data.warming" role="status" aria-live="polite">
+      <p>Jetsam is warming the catalogue. Saved titles will appear as the catalogue refresh finishes.</p>
+      <button class="btn ghost" @click="retry">Check again</button>
     </div>
 
     <template v-else>
@@ -135,6 +139,7 @@ const loadError = ref("");
 const broken = reactive({});
 const featuredIndex = ref(0);
 let heroTimer = null;
+let warmRefreshTimer = null;
 
 // Personal rails (signed-in only): plan-to-watch, continue watching,
 // friend suggestions and recommendations.
@@ -364,23 +369,55 @@ function posterStyle(item) {
   return { background: `linear-gradient(135deg, ${a}, ${b})` };
 }
 
-async function load() {
-  loading.value = true;
+async function load(background = false) {
+  if (warmRefreshTimer) {
+    clearTimeout(warmRefreshTimer);
+    warmRefreshTimer = null;
+  }
+  if (!background) loading.value = true;
   loadError.value = "";
-  // Auth resolves in parallel; the catalog (and first paint) never waits on it.
+  // Auth resolves in parallel; the catalogue (and first paint) never waits on it.
   const meP = auth.fetchMe().catch(() => {});
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 7000);
   try {
-    const r = await fetch("/api/catalog/home", { credentials: "include" });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || "catalog error");
+    const r = await fetch("/api/catalog/home", {
+      credentials: "include",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    const contentType = r.headers.get("content-type") || "";
+    const body = await r.text();
+    let j;
+    try {
+      j = JSON.parse(body);
+    } catch (_) {
+      throw new Error("The catalogue endpoint returned an invalid response. Please retry.");
+    }
+    if (!contentType.toLowerCase().includes("application/json")) {
+      throw new Error("The catalogue endpoint did not return JSON. Please retry.");
+    }
+    if (!r.ok && !j.warming) throw new Error(j.error || "catalog unavailable");
+
     data.value = j;
+    if (j.warming) {
+      warmRefreshTimer = setTimeout(() => {
+        warmRefreshTimer = null;
+        load(true);
+      }, 5000);
+      return;
+    }
+
     featuredIndex.value = 0;
     startAuto();
     meP.then(() => loadPersonal());
   } catch (e) {
-    loadError.value = e.message || "Failed to load catalog";
+    loadError.value = e.name === "AbortError"
+      ? "The catalogue took too long to respond. Please retry."
+      : (e.message || "Failed to load catalog");
   } finally {
-    loading.value = false;
+    clearTimeout(deadline);
+    if (!background) loading.value = false;
   }
   await nextTick();
   observeRows();
@@ -418,6 +455,7 @@ onMounted(() => {
   load();
 });
 onUnmounted(() => {
+  if (warmRefreshTimer) clearTimeout(warmRefreshTimer);
   stopAuto();
   if (rowObserver) rowObserver.disconnect();
   document.documentElement.classList.remove("reveal-on");

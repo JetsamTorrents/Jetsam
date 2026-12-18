@@ -69,6 +69,13 @@ function getClient() {
   return client;
 }
 function httpErr(status, msg) { const e = new Error(msg); e.status = status; return e; }
+function safeEventListener(handler, label) {
+  return (...args) => {
+    Promise.resolve().then(() => handler(...args)).catch((error) => {
+      console.error(label + " failed:", error);
+    });
+  };
+}
 function sha256(s) { return crypto.createHash("sha256").update(String(s)).digest("hex"); }
 function delay(ms) { return new Promise((r) => setTimeout(r, ms)); }
 function finiteNonNegative(v, fallback = 0) {
@@ -233,7 +240,7 @@ function resetTorrentPiece(rt, index) {
   if (rt.file) rt.file.done = false;
 }
 
-function failStream(db, rt, msg) {
+async function failStream(db, rt, msg) {
   rt.status = "error";
   rt.error = String(msg);
   // Any queued or in-flight generation would otherwise leave its caller
@@ -243,7 +250,7 @@ function failStream(db, rt, msg) {
     for (const job of rt.jobs.values()) { try { job.reject(cancelledError()); } catch (_) {} }
     rt.jobs.clear();
   } catch (_) {}
-  try { db.prepare("UPDATE stream_sessions SET status='error', last_seen=? WHERE id=?").run(Date.now(), rt.id); } catch (_) {}
+  try { await db.prepare("UPDATE stream_sessions SET status='error', last_seen=? WHERE id=?").run(Date.now(), rt.id); } catch (_) {}
 }
 
 function filePieceRange(rt) {
@@ -374,7 +381,7 @@ function segmentInfo(rt, idx) {
   return null;
 }
 
-function schedulePrefetch(db, rt) {
+async function schedulePrefetch(db, rt) {
   if (!rt || rt.destroyed || rt.status === "error") return;
   const ahead = rt.paused ? 1 : PREFETCH_AHEAD_SEGMENTS;
   const maxIdx = rt.segmentCount > 0 ? rt.segmentCount - 1 : rt.currentSeg + ahead;
@@ -384,7 +391,7 @@ function schedulePrefetch(db, rt) {
   }
 }
 
-function scheduleSegment(db, rt, idx, prefetch = false) {
+async function scheduleSegment(db, rt, idx, prefetch = false) {
   const existingFile = segmentInfo(rt, idx);
   if (existingFile) return Promise.resolve(existingFile);
   if (rt.jobs.has(idx)) return rt.jobs.get(idx).promise;
@@ -394,7 +401,7 @@ function scheduleSegment(db, rt, idx, prefetch = false) {
   promise.catch(() => {});
   const job = { idx, prefetch, demanded: !prefetch, started: false, resolve: resolveJob, reject: rejectJob, promise };
   rt.jobs.set(idx, job);
-  processQueue(db, rt);
+  await processQueue(db, rt);
   return promise;
 }
 
@@ -437,7 +444,7 @@ async function processQueue(db, rt) {
         acquired = true;
         const info = await generateSegment(db, rt, job.idx);
         job.resolve(info);
-        schedulePrefetch(db, rt);
+        await schedulePrefetch(db, rt);
       } catch (e) {
         job.reject(e);
         // A segment that keeps failing to encode (source stalled, dead peers
@@ -449,7 +456,7 @@ async function processQueue(db, rt) {
           if (!rt.segmentFailures) rt.segmentFailures = new Map();
           const n = (rt.segmentFailures.get(job.idx) || 0) + 1;
           rt.segmentFailures.set(job.idx, n);
-          if (n >= 2) failStream(db, rt, "source stalled, try another server");
+          if (n >= 2) await failStream(db, rt, "source stalled, try another server");
         }
       } finally {
         if (acquired) releaseGenerationSlot();
@@ -666,18 +673,21 @@ function probeSource(rt) {
   });
 }
 
-function setDuration(db, rt, duration) {
+async function setDuration(db, rt, duration) {
   const d = finiteNonNegative(duration);
   if (!d) return;
   rt.duration = d;
   rt.segmentCount = Math.max(1, Math.ceil(d / SEG_TIME));
   rt.ready = true;
   if (rt.status !== "error") rt.status = "ready";
-  try { db.prepare("UPDATE stream_sessions SET duration=?, status='active', last_seen=? WHERE id=?").run(d, Date.now(), rt.id); } catch (_) {}
+  try { await db.prepare("UPDATE stream_sessions SET duration=?, status='active', last_seen=? WHERE id=?").run(d, Date.now(), rt.id); } catch (_) {}
   updateProtectedWindow(rt, rt.currentSeg);
 }
 
-function createStream(db, { magnet, torrentBuffer, title, userId, startPosition = 0, durationSec = 0, wantedEpisode = 0, wantedSeason = 0 }) {
+async function createStream(
+  db,
+  { magnet, torrentBuffer, title, userId, startPosition = 0, durationSec = 0, wantedEpisode = 0, wantedSeason = 0 }
+) {
   if (!magnet && !torrentBuffer) throw httpErr(400, "magnet or torrent file required");
   if (magnet && !/^magnet:\?xt=urn:btih:/i.test(String(magnet).trim())) throw httpErr(400, "invalid magnet link");
   if (runtime.size >= MAX_SESSIONS) {
@@ -697,7 +707,7 @@ function createStream(db, { magnet, torrentBuffer, title, userId, startPosition 
         victim = other;
       }
     }
-    if (victim) destroyStream(db, victim.id);
+    if (victim) await destroyStream(db, victim.id);
     else throw httpErr(429, "server is busy, try again shortly");
   }
   const c = getClient();
@@ -716,8 +726,19 @@ function createStream(db, { magnet, torrentBuffer, title, userId, startPosition 
   const expectedDuration = finiteNonNegative(durationSec);
   const currentSeg = Math.floor(startPos / SEG_TIME);
   const magnetHash = magnet ? sha256(String(magnet)) : sha256(torrentBuffer || id);
-  db.prepare("INSERT INTO stream_sessions(id,token_hash,user_id,title,magnet_hash,status,position_seg,position,duration,created_at,last_seen) VALUES(?,?,?,?,?,'active',?,?,?,?,?)")
-    .run(id, sha256(token), userId || null, title || "Custom stream", magnetHash, currentSeg, startPos, expectedDuration, now, now);
+  await db.prepare("INSERT INTO stream_sessions(id,token_hash,user_id,title,magnet_hash,status,position_seg,position,duration,created_at,last_seen) VALUES(?,?,?,?,?,'active',?,?,?,?,?)")
+    .run(
+    id,
+    sha256(token),
+    userId || null,
+    title || "Custom stream",
+    magnetHash,
+    currentSeg,
+    startPos,
+    expectedDuration,
+    now,
+    now
+  );
   const rt = {
     id,
     dir,
@@ -796,15 +817,17 @@ function createStream(db, { magnet, torrentBuffer, title, userId, startPosition 
     throw httpErr(400, "could not start playback");
   }
   rt.torrent = torrent;
-  torrent.on("error", (e) => { if (!rt.destroyed) failStream(db, rt, e.message); });
-  const metaTimer = setTimeout(() => {
+  torrent.on("error", safeEventListener(async (e) => {
+    if (!rt.destroyed) await failStream(db, rt, e.message);
+  }, "Torrent error"));
+  const metaTimer = setTimeout(safeEventListener(async () => {
     if (!rt.destroyed && !rt.ready && rt.status === "waiting") {
-      failStream(db, rt, "timed out waiting for peers/metadata");
-      destroyStream(db, id, true);
+      await failStream(db, rt, "timed out waiting for peers/metadata");
+      await destroyStream(db, id, true);
     }
-  }, 60000);
+  }, "Stream metadata timeout"), 60000);
 
-  torrent.on("metadata", async () => {
+  torrent.on("metadata", safeEventListener(async () => {
     clearTimeout(metaTimer);
     if (rt.destroyed || torrent.destroyed) return;
     try {
@@ -813,7 +836,7 @@ function createStream(db, { magnet, torrentBuffer, title, userId, startPosition 
       // the torrent carries one; otherwise fall back to the largest file.
       const file = pickTorrentFile(torrent.files, rt.wantedEpisode, rt.wantedSeason);
       if (!file) {
-        failStream(db, rt, "no playable video file in torrent");
+        await failStream(db, rt, "no playable video file in torrent");
         return;
       }
       rt.file = file;
@@ -839,29 +862,29 @@ function createStream(db, { magnet, torrentBuffer, title, userId, startPosition 
       if (rt.destroyed || torrent.destroyed) return;
       const dur = probed || expectedDuration || 0;
       if (dur > 0) {
-        setDuration(db, rt, dur);
+        await setDuration(db, rt, dur);
       } else {
         rt.status = "ready";
         rt.ready = false;
       }
       scheduleSegment(db, rt, rt.currentSeg).catch(() => {});
-      schedulePrefetch(db, rt);
+      await schedulePrefetch(db, rt);
     } catch (e) {
-      if (!rt.destroyed) failStream(db, rt, e.message);
+      if (!rt.destroyed) await failStream(db, rt, e.message);
     }
-  });
+  }, "Torrent metadata"));
   return { id, token, status: rt.status };
 }
 
-function validateToken(db, id, token) {
+async function validateToken(db, id, token) {
   if (!id || !token) return null;
-  const row = db.prepare("SELECT * FROM stream_sessions WHERE id=?").get(id);
+  const row = await db.prepare("SELECT * FROM stream_sessions WHERE id=?").get(id);
   if (!row || row.status === "ended") return null;
   if (sha256(token) !== row.token_hash) return null;
   return row;
 }
 
-function heartbeat(db, id, position, duration, segmentIndex, paused) {
+async function heartbeat(db, id, position, duration, segmentIndex, paused) {
   const rt = runtime.get(id);
   const pos = finiteNonNegative(position);
   const dur = finiteNonNegative(duration);
@@ -874,21 +897,28 @@ function heartbeat(db, id, position, duration, segmentIndex, paused) {
     rt.currentSeg = rt.segmentCount > 0 ? Math.min(seg, rt.segmentCount - 1) : seg;
     seg = rt.currentSeg;
     if (paused !== undefined) rt.paused = !!paused;
-    if (dur > 0 && !rt.duration) setDuration(db, rt, dur);
+    if (dur > 0 && !rt.duration) await setDuration(db, rt, dur);
     updateProtectedWindow(rt, seg);
     cancelOutOfWindowJobs(rt, seg, rt.paused ? 1 : 4);
     pruneSegments(rt);
-    schedulePrefetch(db, rt);
+    await schedulePrefetch(db, rt);
   }
   try {
-    db.prepare("UPDATE stream_sessions SET position_seg=?, position=?, duration=?, last_seen=? WHERE id=?")
+    await db.prepare("UPDATE stream_sessions SET position_seg=?, position=?, duration=?, last_seen=? WHERE id=?")
       .run(seg, pos, dur || (rt ? rt.duration : 0), Date.now(), id);
   } catch (_) {}
 }
 
-function seek(db, id, position, paused) {
+async function seek(db, id, position, paused) {
   const rt = runtime.get(id);
-  heartbeat(db, id, position, rt ? rt.duration : 0, Math.floor(finiteNonNegative(position) / SEG_TIME), paused);
+  await heartbeat(
+    db,
+    id,
+    position,
+    rt ? rt.duration : 0,
+    Math.floor(finiteNonNegative(position) / SEG_TIME),
+    paused
+  );
 }
 
 // Liveness-only keepalive: refreshes the "last seen" clock so the 30s sweep
@@ -896,16 +926,16 @@ function seek(db, id, position, paused) {
 // saved position/duration/segment. Position stays accurate because the main
 // thread and segment-serving update it; the worker only proves the client is
 // still there. This is what keeps backgrounded tabs from stalling.
-function touch(db, id) {
+async function touch(db, id) {
   const now = Date.now();
   const rt = runtime.get(id);
   if (rt && !rt.destroyed) rt.lastSeen = now;
   try {
-    db.prepare("UPDATE stream_sessions SET last_seen=? WHERE id=?").run(now, id);
+    await db.prepare("UPDATE stream_sessions SET last_seen=? WHERE id=?").run(now, id);
   } catch (_) {}
 }
 
-function noteSegmentServed(db, id, idx) {
+async function noteSegmentServed(db, id, idx) {
   const rt = runtime.get(id);
   if (!rt || rt.destroyed) return;
   // Serving a segment only proves the client is still watching. It must NOT
@@ -915,9 +945,9 @@ function noteSegmentServed(db, id, idx) {
   // ffmpeg read is streaming from, and the read stalls until it times out.
   // That is the "freezes halfway through and never recovers" bug. The real
   // position comes from heartbeat/seek, which reflect what is on screen.
-  markSeen(db, rt, id);
+  await markSeen(db, rt, id);
   rt.lastServedSeg = idx;
-  schedulePrefetch(db, rt);
+  await schedulePrefetch(db, rt);
 }
 
 // Refresh both the in-memory and the persisted last_seen. Segment serving and
@@ -925,12 +955,12 @@ function noteSegmentServed(db, id, idx) {
 // liveness; otherwise the 30s sweep can destroy a stream that is busy encoding
 // a slow segment but hasn't sent a heartbeat yet (which looks exactly like a
 // freeze mid-playback). Throttled so a burst of segment requests is one write.
-function markSeen(db, rt, id) {
+async function markSeen(db, rt, id) {
   const now = Date.now();
   rt.lastSeen = now;
   if (rt.lastDbSeen && now - rt.lastDbSeen < 3000) return;
   rt.lastDbSeen = now;
-  try { db.prepare("UPDATE stream_sessions SET last_seen=? WHERE id=?").run(now, id); } catch (_) {}
+  try { await db.prepare("UPDATE stream_sessions SET last_seen=? WHERE id=?").run(now, id); } catch (_) {}
 }
 
 async function ensureSegment(db, id, idx) {
@@ -955,7 +985,7 @@ async function ensureSegment(db, id, idx) {
     e.status = 502;
     throw e;
   }
-  markSeen(db, rt, id);
+  await markSeen(db, rt, id);
   // Keep the eviction window centred on the actual playhead (set by
   // heartbeat/seek), not on this request: the browser requests ahead of the
   // playhead while buffering. The segment being generated is protected
@@ -963,7 +993,7 @@ async function ensureSegment(db, id, idx) {
   updateProtectedWindow(rt, rt.currentSeg);
   cancelOutOfWindowJobs(rt, rt.currentSeg, KEEP_AHEAD_SEGMENTS);
   pruneSegments(rt);
-  return scheduleSegment(db, rt, idx, false);
+  return await scheduleSegment(db, rt, idx, false);
 }
 
 function buildPlaylist(db, id, token) {
@@ -1012,13 +1042,13 @@ function publicStreamError(err) {
   if (/ffmpeg|127\.0\.0\.1|keyinfo|segments\/gen-|\.(mkv|mp4|ts)\b|yts|eztv|nyaa|peer|metadata|torrent/i.test(s)) return "playback failed";
   return s;
 }
-function statusOf(db, id) {
+async function statusOf(db, id) {
   const rt = runtime.get(id);
-  const row = db.prepare("SELECT * FROM stream_sessions WHERE id=?").get(id);
+  const row = await db.prepare("SELECT * FROM stream_sessions WHERE id=?").get(id);
   if (!row) return null;
   // A status poll is the client saying "I am still here"; count it so the
   // sweep never reaps a stream whose tab is open but momentarily buffering.
-  if (rt && !rt.destroyed) markSeen(db, rt, id);
+  if (rt && !rt.destroyed) await markSeen(db, rt, id);
   // Client-safe subset only: playback state, no torrent internals
   // (peer counts, downloaded bytes, cache sizes, file info stay server-side).
   return {
@@ -1031,7 +1061,7 @@ function statusOf(db, id) {
   };
 }
 
-function destroyStream(db, id, keepRow) {
+async function destroyStream(db, id, keepRow) {
   const rt = runtime.get(id);
   if (rt) {
     rt.destroyed = true;
@@ -1049,16 +1079,16 @@ function destroyStream(db, id, keepRow) {
     runtime.delete(id);
   }
   try { fs.rmSync(path.join(TMP_ROOT, id), { recursive: true, force: true }); } catch (_) {}
-  try { db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE id=?").run(Date.now(), id); } catch (_) {}
+  try { await db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE id=?").run(Date.now(), id); } catch (_) {}
   if (keepRow === false) {
-    try { db.prepare("DELETE FROM stream_sessions WHERE id=?").run(id); } catch (_) {}
+    try { await db.prepare("DELETE FROM stream_sessions WHERE id=?").run(id); } catch (_) {}
   }
 }
 
-function sweep(db) {
+async function sweep(db) {
   const cutoff = Date.now() - 30000;
   let rows = [];
-  try { rows = db.prepare("SELECT id FROM stream_sessions WHERE status='active' AND last_seen<?").all(cutoff); } catch (_) {}
+  try { rows = await db.prepare("SELECT id FROM stream_sessions WHERE status='active' AND last_seen<?").all(cutoff); } catch (_) {}
   for (const r of rows) {
     const rt = runtime.get(r.id);
     // A stream that is actively encoding a segment, has queued work, or was
@@ -1071,25 +1101,25 @@ function sweep(db) {
         // Refresh the persisted clock only. Do not touch rt.lastSeen here, or a
         // stream that is merely alive-in-DB would keep re-arming itself forever
         // and never be reaped after the client actually leaves.
-        try { db.prepare("UPDATE stream_sessions SET last_seen=? WHERE id=?").run(Date.now(), r.id); } catch (_) {}
+        try { await db.prepare("UPDATE stream_sessions SET last_seen=? WHERE id=?").run(Date.now(), r.id); } catch (_) {}
         continue;
       }
     }
-    destroyStream(db, r.id);
+    await destroyStream(db, r.id);
   }
   let errRows = [];
-  try { errRows = db.prepare("SELECT id FROM stream_sessions WHERE status='error' AND last_seen<?").all(Date.now() - 600000); } catch (_) {}
-  for (const r of errRows) destroyStream(db, r.id);
+  try { errRows = await db.prepare("SELECT id FROM stream_sessions WHERE status='error' AND last_seen<?").all(Date.now() - 600000); } catch (_) {}
+  for (const r of errRows) await destroyStream(db, r.id);
 }
 
-function cleanupOrphans(db) {
+async function cleanupOrphans(db) {
   try {
     fs.mkdirSync(TMP_ROOT, { recursive: true });
     for (const name of fs.readdirSync(TMP_ROOT)) {
       if (!runtime.has(name)) fs.rmSync(path.join(TMP_ROOT, name), { recursive: true, force: true });
     }
   } catch (_) {}
-  try { db.prepare("UPDATE stream_sessions SET status='ended' WHERE status='active'").run(); } catch (_) {}
+  try { await db.prepare("UPDATE stream_sessions SET status='ended' WHERE status='active'").run(); } catch (_) {}
 }
 
 async function generateLegacyChunk(db, rt, idx) {
@@ -1153,7 +1183,7 @@ async function generateLegacyChunk(db, rt, idx) {
   }
 }
 
-function ensureLegacyChunk(db, id, idx) {
+async function ensureLegacyChunk(db, id, idx) {
   const rt = runtime.get(id);
   if (!rt || rt.destroyed) {
     const e = new Error("stream not found");
@@ -1175,7 +1205,7 @@ function ensureLegacyChunk(db, id, idx) {
     e.status = 502;
     throw e;
   }
-  markSeen(db, rt, id);
+  await markSeen(db, rt, id);
   rt.currentSeg = idx;
   rt.currentPosition = idx * SEG_TIME;
   updateProtectedWindow(rt, idx);

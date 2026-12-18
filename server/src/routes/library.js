@@ -4,8 +4,8 @@
 module.exports = function registerLibraryRoutes(app, context) {
   const { addWatchSeconds, catalog, db, logActivity, optionalAuth, publicItems, reactionTotals, recommendIds, requireAuth, resolvePublicItemKey, streamToken, streams } = context;
 
-app.get("/api/history", requireAuth, (req, res) => {
-  const rows = db.prepare("SELECT user_id,item_key,kind,title,poster,progress,duration,updated_at FROM history WHERE user_id=? ORDER BY updated_at DESC LIMIT 100").all(req.user.id);
+app.get("/api/history", requireAuth, async (req, res) => {
+  const rows = await db.prepare("SELECT user_id,item_key,kind,title,poster,progress,duration,updated_at FROM history WHERE user_id=? ORDER BY updated_at DESC LIMIT 100").all(req.user.id);
   // Prefer the catalogue's current clean title/poster over the snapshot taken
   // when the row was written (older rows can carry raw release names).
   const lookup = db.prepare("SELECT kind,title,poster FROM catalog_cache WHERE public_id=?");
@@ -15,13 +15,13 @@ app.get("/api/history", requireAuth, (req, res) => {
       if (c) { r.kind = c.kind || r.kind; r.title = c.title || r.title; r.poster = c.poster ? `/api/image?id=${encodeURIComponent(r.item_key)}` : (r.poster || null); }
     } catch (_) {}
   }
-  catalog.enrichHistory(db, rows);
+  await catalog.enrichHistory(db, rows);
   res.json({ history: rows });
 });
 
-app.post("/api/history", requireAuth, (req, res) => {
+app.post("/api/history", requireAuth, async (req, res) => {
   const b = req.body || {};
-  const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key);
+  const itemKey = await resolvePublicItemKey(b.itemKey || b.publicId || b.key);
   if (!itemKey) return res.status(400).json({ error: "itemKey required" });
   const progress = Math.max(0, Number(b.progress) || 0);
   const duration = Math.max(0, Number(b.duration) || 0);
@@ -29,13 +29,22 @@ app.post("/api/history", requireAuth, (req, res) => {
   if (duration > 0 && progress > duration + 5) return res.json({ ok: true, ignored: true });
   const now = Date.now();
   let historyExisted = false;
-  try { historyExisted = !!db.prepare("SELECT 1 FROM history WHERE user_id=? AND item_key=?").get(req.user.id, itemKey); } catch (_) {}
+  try { historyExisted = !!(await db.prepare("SELECT 1 FROM history WHERE user_id=? AND item_key=?").get(req.user.id, itemKey)); } catch (_) {}
   // The source link is deliberately not stored: playback resolves it from the
   // item key. Keeping it here meant every /api/history read returned a working
   // magnet link to the browser (and to anything that could read the reply).
-  db.prepare(`INSERT INTO history(user_id,item_key,kind,title,poster,progress,duration,updated_at) VALUES(?,?,?,?,?,?,?,?)
+  await db.prepare(`INSERT INTO history(user_id,item_key,kind,title,poster,progress,duration,updated_at) VALUES(?,?,?,?,?,?,?,?)
     ON CONFLICT(user_id,item_key) DO UPDATE SET kind=excluded.kind,title=excluded.title,poster=excluded.poster,progress=excluded.progress,duration=excluded.duration,updated_at=excluded.updated_at`)
-    .run(req.user.id, itemKey, b.kind || null, b.title || "", b.poster || null, progress, duration, now);
+    .run(
+    req.user.id,
+    itemKey,
+    b.kind || null,
+    b.title || "",
+    b.poster || null,
+    progress,
+    duration,
+    now
+  );
   // Watch-time accrual for the leaderboard. Only counts when the player
   // proves it is actually streaming right now: the heartbeat must carry a
   // valid stream token for a session owned by this user whose server-side
@@ -46,27 +55,27 @@ app.post("/api/history", requireAuth, (req, res) => {
   if (delta > 0 && !b.custom) {
     let live = false;
     try {
-      const srow = streams.validateToken(db, String(b.streamId || ""), String(b.streamToken || ""));
+      const srow = await streams.validateToken(db, String(b.streamId || ""), String(b.streamToken || ""));
       live = !!(srow && srow.user_id === req.user.id && now - Number(srow.last_seen || 0) < 25000);
     } catch (_) { live = false; }
-    if (live) addWatchSeconds(req.user.id, Math.min(delta, 20));
+    if (live) await addWatchSeconds(req.user.id, Math.min(delta, 20));
   }
-  if (!historyExisted) logActivity(req.user.id, "watch.start", { itemKey, title: b.title || "" }, req);
+  if (!historyExisted) await logActivity(req.user.id, "watch.start", { itemKey, title: b.title || "" }, req);
   res.json({ ok: true });
 });
 
-app.delete("/api/history/:itemKey", requireAuth, (req, res) => {
-  db.prepare("DELETE FROM history WHERE user_id=? AND item_key=?").run(req.user.id, req.params.itemKey);
+app.delete("/api/history/:itemKey", requireAuth, async (req, res) => {
+  await db.prepare("DELETE FROM history WHERE user_id=? AND item_key=?").run(req.user.id, req.params.itemKey);
   res.json({ ok: true });
 });
 
-app.delete("/api/history", requireAuth, (req, res) => {
-  db.prepare("DELETE FROM history WHERE user_id=?").run(req.user.id);
+app.delete("/api/history", requireAuth, async (req, res) => {
+  await db.prepare("DELETE FROM history WHERE user_id=?").run(req.user.id);
   res.json({ ok: true });
 });
 
-app.get("/api/favorites", requireAuth, (req, res) => {
-  const rows = db.prepare("SELECT user_id,item_key,kind,title,poster,created_at FROM favorites WHERE user_id=? ORDER BY created_at DESC").all(req.user.id);
+app.get("/api/favorites", requireAuth, async (req, res) => {
+  const rows = await db.prepare("SELECT user_id,item_key,kind,title,poster,created_at FROM favorites WHERE user_id=? ORDER BY created_at DESC").all(req.user.id);
   const lookup = db.prepare("SELECT kind,title,poster FROM catalog_cache WHERE public_id=?");
   for (const r of rows) {
     try {
@@ -77,87 +86,116 @@ app.get("/api/favorites", requireAuth, (req, res) => {
   res.json({ favorites: rows });
 });
 
-app.post("/api/favorites", requireAuth, (req, res) => {
+app.post("/api/favorites", requireAuth, async (req, res) => {
   const b = req.body || {};
-  const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key);
+  const itemKey = await resolvePublicItemKey(b.itemKey || b.publicId || b.key);
   if (!itemKey) return res.status(400).json({ error: "itemKey required" });
-  db.prepare(`INSERT INTO favorites(user_id,item_key,kind,title,poster,created_at) VALUES(?,?,?,?,?,?)
+  await db.prepare(`INSERT INTO favorites(user_id,item_key,kind,title,poster,created_at) VALUES(?,?,?,?,?,?)
     ON CONFLICT(user_id,item_key) DO UPDATE SET title=excluded.title,poster=excluded.poster`)
-    .run(req.user.id, itemKey, b.kind || null, b.title || "", b.poster || null, Date.now());
-  logActivity(req.user.id, "favorite.add", { itemKey, title: b.title || "" }, req);
+    .run(
+    req.user.id,
+    itemKey,
+    b.kind || null,
+    b.title || "",
+    b.poster || null,
+    Date.now()
+  );
+  await logActivity(req.user.id, "favorite.add", { itemKey, title: b.title || "" }, req);
   res.json({ ok: true });
 });
 
-app.delete("/api/favorites/:itemKey", requireAuth, (req, res) => {
-  db.prepare("DELETE FROM favorites WHERE user_id=? AND item_key=?").run(req.user.id, req.params.itemKey);
-  logActivity(req.user.id, "favorite.remove", { itemKey: req.params.itemKey }, req);
+app.delete("/api/favorites/:itemKey", requireAuth, async (req, res) => {
+  await db.prepare("DELETE FROM favorites WHERE user_id=? AND item_key=?").run(req.user.id, req.params.itemKey);
+  await logActivity(req.user.id, "favorite.remove", { itemKey: req.params.itemKey }, req);
   res.json({ ok: true });
 });
 
-app.get("/api/watchlist", requireAuth, (req, res) => {
-  const rows = db.prepare("SELECT item_key,kind,title,poster,created_at FROM watchlist WHERE user_id=? ORDER BY created_at DESC").all(req.user.id);
+app.get("/api/watchlist", requireAuth, async (req, res) => {
+  const rows = await db.prepare("SELECT item_key,kind,title,poster,created_at FROM watchlist WHERE user_id=? ORDER BY created_at DESC").all(req.user.id);
   res.json({ items: rows });
 });
 
-app.post("/api/watchlist", requireAuth, (req, res) => {
+app.post("/api/watchlist", requireAuth, async (req, res) => {
   const b = req.body || {};
-  const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key);
+  const itemKey = await resolvePublicItemKey(b.itemKey || b.publicId || b.key);
   if (!itemKey) return res.status(400).json({ error: "itemKey required" });
-  const row = db.prepare("SELECT public_id,kind,title,poster FROM catalog_cache WHERE public_id=?").get(itemKey);
+  const row = await db.prepare("SELECT public_id,kind,title,poster FROM catalog_cache WHERE public_id=?").get(itemKey);
   if (!row) return res.status(404).json({ error: "Title not found" });
-  db.prepare(`INSERT INTO watchlist(user_id,item_key,kind,title,poster,created_at) VALUES(?,?,?,?,?,?)
+  await db.prepare(`INSERT INTO watchlist(user_id,item_key,kind,title,poster,created_at) VALUES(?,?,?,?,?,?)
     ON CONFLICT(user_id,item_key) DO NOTHING`)
-    .run(req.user.id, itemKey, b.kind || row.kind || null, b.title || row.title || "", b.poster || (row.poster ? `/api/image?id=${encodeURIComponent(itemKey)}` : null) || null, Date.now());
-  logActivity(req.user.id, (b.kind || row.kind) === "anime" ? "plan.add" : "later.add", { itemKey, kind: b.kind || row.kind || "", title: b.title || row.title || "" }, req);
+    .run(
+    req.user.id,
+    itemKey,
+    b.kind || row.kind || null,
+    b.title || row.title || "",
+    b.poster || (row.poster ? `/api/image?id=${encodeURIComponent(itemKey)}` : null) || null,
+    Date.now()
+  );
+  await logActivity(
+    req.user.id,
+    (b.kind || row.kind) === "anime" ? "plan.add" : "later.add",
+    { itemKey, kind: b.kind || row.kind || "", title: b.title || row.title || "" },
+    req
+  );
   res.json({ ok: true, planned: true });
 });
 
-app.delete("/api/watchlist/:itemKey", requireAuth, (req, res) => {
+app.delete("/api/watchlist/:itemKey", requireAuth, async (req, res) => {
   let kind = "";
-  try { kind = (db.prepare("SELECT kind FROM watchlist WHERE user_id=? AND item_key=?").get(req.user.id, req.params.itemKey) || {}).kind || ""; } catch (_) {}
-  db.prepare("DELETE FROM watchlist WHERE user_id=? AND item_key=?").run(req.user.id, req.params.itemKey);
-  logActivity(req.user.id, kind === "anime" ? "plan.remove" : "later.remove", { itemKey: req.params.itemKey, kind }, req);
+  try { kind = ((await db.prepare("SELECT kind FROM watchlist WHERE user_id=? AND item_key=?").get(req.user.id, req.params.itemKey)) || {}).kind || ""; } catch (_) {}
+  await db.prepare("DELETE FROM watchlist WHERE user_id=? AND item_key=?").run(req.user.id, req.params.itemKey);
+  await logActivity(
+    req.user.id,
+    kind === "anime" ? "plan.remove" : "later.remove",
+    { itemKey: req.params.itemKey, kind },
+    req
+  );
   res.json({ ok: true, planned: false });
 });
 
-app.get("/api/reactions", optionalAuth, (req, res) => {
-  const itemKey = resolvePublicItemKey(req.query.itemKey || req.query.id || "");
+app.get("/api/reactions", optionalAuth, async (req, res) => {
+  const itemKey = await resolvePublicItemKey(req.query.itemKey || req.query.id || "");
   const mine = {};
   if (req.user) {
     try {
-      for (const r of db.prepare("SELECT item_key,value FROM reactions WHERE user_id=?").all(req.user.id)) mine[r.item_key] = r.value;
+      for (const r of await db.prepare("SELECT item_key,value FROM reactions WHERE user_id=?").all(req.user.id)) mine[r.item_key] = r.value;
     } catch (_) {}
   }
   if (!itemKey) return res.json({ mine, totals: {} });
-  res.json({ mine, itemKey, totals: reactionTotals(itemKey), you: mine[itemKey] || 0 });
+  res.json({ mine, itemKey, totals: await reactionTotals(itemKey), you: mine[itemKey] || 0 });
 });
 
-app.post("/api/reactions", requireAuth, (req, res) => {
+app.post("/api/reactions", requireAuth, async (req, res) => {
   const b = req.body || {};
-  const itemKey = resolvePublicItemKey(b.itemKey || b.publicId || b.key);
+  const itemKey = await resolvePublicItemKey(b.itemKey || b.publicId || b.key);
   if (!itemKey) return res.status(400).json({ error: "itemKey required" });
   const value = Math.max(-1, Math.min(1, Math.trunc(Number(b.value) || 0)));
   try {
-    if (value === 0) db.prepare("DELETE FROM reactions WHERE user_id=? AND item_key=?").run(req.user.id, itemKey);
-    else db.prepare(`INSERT INTO reactions(user_id,item_key,kind,value,created_at) VALUES(?,?,?,?,?)
+    if (value === 0) await db.prepare("DELETE FROM reactions WHERE user_id=? AND item_key=?").run(req.user.id, itemKey);
+    else await db.prepare(`INSERT INTO reactions(user_id,item_key,kind,value,created_at) VALUES(?,?,?,?,?)
       ON CONFLICT(user_id,item_key) DO UPDATE SET value=excluded.value,kind=excluded.kind`)
       .run(req.user.id, itemKey, b.kind || null, value, Date.now());
   } catch (e) { return res.status(500).json({ error: "could not save reaction" }); }
-  logActivity(req.user.id, value > 0 ? "reaction.like" : value < 0 ? "reaction.dislike" : "reaction.clear", { itemKey }, req);
-  res.json({ ok: true, value, totals: reactionTotals(itemKey) });
+  await logActivity(
+    req.user.id,
+    value > 0 ? "reaction.like" : value < 0 ? "reaction.dislike" : "reaction.clear",
+    { itemKey },
+    req
+  );
+  res.json({ ok: true, value, totals: await reactionTotals(itemKey) });
 });
 
-app.get("/api/recommendations", optionalAuth, (req, res) => {
+app.get("/api/recommendations", optionalAuth, async (req, res) => {
   if (!req.user) return res.json({ items: [], personalised: false });
   try {
-    const ids = recommendIds(db, req.user.id);
-    res.json({ items: publicItems(catalog.cachedByIds(db, ids)), personalised: ids.length > 0 });
+    const ids = await recommendIds(db, req.user.id);
+    res.json({ items: publicItems(await catalog.cachedByIds(db, ids)), personalised: ids.length > 0 });
   } catch (_) { res.json({ items: [], personalised: false }); }
 });
 
-app.get("/api/activity", requireAuth, (req, res) => {
+app.get("/api/activity", requireAuth, async (req, res) => {
   const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit) || 50)));
-  const rows = db.prepare("SELECT id,type,title,meta,ip,created_at FROM activity_log WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT ?").all(req.user.id, limit);
+  const rows = await db.prepare("SELECT id,type,title,meta,ip,created_at FROM activity_log WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT ?").all(req.user.id, limit);
   res.json({ activity: rows.map((r) => {
     let meta = {};
     try { meta = JSON.parse(r.meta || "{}"); } catch (_) {}
@@ -165,9 +203,9 @@ app.get("/api/activity", requireAuth, (req, res) => {
   }) });
 });
 
-app.get("/api/leaderboard", optionalAuth, (req, res) => {
+app.get("/api/leaderboard", optionalAuth, async (req, res) => {
   try {
-    const rows = db.prepare(`SELECT u.id, u.username, COALESCE(ws.total_seconds,0) AS seconds
+    const rows = await db.prepare(`SELECT u.id, u.username, COALESCE(ws.total_seconds,0) AS seconds
       FROM users u LEFT JOIN watch_stats ws ON ws.user_id=u.id
       ORDER BY seconds DESC, u.username COLLATE NOCASE ASC`).all();
     const ranked = rows.map((r, i) => ({ rank: i + 1, userId: r.id, username: r.username, seconds: Number(r.seconds) || 0 }));
