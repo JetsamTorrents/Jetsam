@@ -184,7 +184,7 @@ app.post("/api/party", requireAuth, async (req, res) => {
     .run(code, req.user.id, itemKey || null, b.kind || null, b.title || "Watch party", b.poster || null, magnetToStore, customId || null, sourceId, req.user.id, now, now, hostPid, now);
   db.prepare("INSERT INTO party_participants(code,pid,user_id,name,role,joined_at,last_seen) VALUES(?,?,?,?, 'host', ?, ?)")
     .run(code, hostPid, req.user.id, req.user.username, now, now);
-  logActivity(req.user.id, "party.create", { title: b.title || "Watch party" }, req);
+  logActivity(req.user.id, "party.create", { title: b.title || "Watch party", itemKey }, req);
   res.status(201).json({ party: partyPayload(code, hostPid), you: hostPid });
 });
 
@@ -205,7 +205,7 @@ app.post("/api/party/:code/join", (req, res) => {
   const viewer = partyViewer(req);
   if (!viewer) return res.status(400).json({ error: "guestId required" });
   partyJoin(code, viewer, req.body && req.body.name);
-  if (viewer.user) logActivity(viewer.user.id, "party.join", { title: partyGet(code).title || "Watch party" }, req);
+  if (viewer.user) logActivity(viewer.user.id, "party.join", { title: partyGet(code).title || "Watch party", itemKey: partyRow.item_key || "" }, req);
   partyBroadcast(code);
   res.json({ party: partyPayload(code, viewer.pid), you: viewer.pid });
 });
