@@ -65,7 +65,7 @@ const runtime = new Map();
 
 function getClient() {
   if (!WebTorrentLib) throw httpErr(500, "webtorrent not installed");
-  if (!client) client = new WebTorrentLib({ maxConns: 120, dhtPort: 6882, torrentPort: 6883 });
+  if (!client) client = new WebTorrentLib({ maxConns: 120, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0 });
   return client;
 }
 function httpErr(status, msg) { const e = new Error(msg); e.status = status; return e; }
@@ -775,7 +775,6 @@ function createStream(db, { magnet, torrentBuffer, title, userId, startPosition 
       },
       storeCacheSlots: 0,
       strategy: "sequential",
-      uploads: false,
       // Extra public trackers on top of the magnet's own: faster peer
       // discovery (metadata is the usual cold-start bottleneck).
       announce: [
