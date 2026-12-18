@@ -1450,6 +1450,14 @@ ${inner}
 </div>
 </body></html>`;
 }
+function filterLegacyKidsRows(rows, req) {
+  if (!kidsModeEnabled(req)) return rows;
+  return (rows || []).filter((row) => {
+    let meta = {};
+    try { meta = JSON.parse(row.meta || "{}"); } catch (_) {}
+    return isKidsSafeItem({ kind: row.kind, ageRating: meta.ageRating });
+  });
+}
 function legacyGrid(title, rows) {
   if (!rows.length) return `<h2>${legacyEsc(title)}</h2><p>No titles found here yet.</p>`;
   let cells = "";
@@ -1472,27 +1480,27 @@ app.get("/legacy", (req, res) => {
   const q = String(req.query.q || "").trim().slice(0, 80);
   const kind = ["movie", "tv", "anime"].includes(String(req.query.kind || "")) ? String(req.query.kind) : "";
   const page = Math.min(50, Math.max(1, parseInt(req.query.page || "1", 10) || 1));
-  const cols = "title,year,rating,poster,public_id,meta";
+  const cols = "kind,title,year,rating,poster,public_id,meta";
   let inner = "";
   try {
     if (q) {
       const like = `%${q.replace(/[%_]/g, "")}%`;
-      const rows = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE public_id IS NOT NULL AND title LIKE ? ORDER BY updated_at DESC LIMIT 40`).all(like);
+      const rows = filterLegacyKidsRows(db.prepare(`SELECT ${cols} FROM catalog_cache WHERE public_id IS NOT NULL AND title LIKE ? ORDER BY updated_at DESC LIMIT 40`).all(like), req);
       inner = `<h1>Results for &quot;${esc(q)}&quot;</h1><p>Text version of the catalogue for older browsers. Pick a title to watch.</p>` + legacyGrid("Titles", rows);
     } else if (kind) {
       const names = { movie: "Movies", tv: "TV Shows", anime: "Anime" };
       const where = kind === "tv" ? "kind='tv' AND source='show'" : `kind='${kind}'`;
       const rows = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE ${where} AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 25 OFFSET ?`).all((page - 1) * 24);
       const hasNext = rows.length > 24;
-      const shown = rows.slice(0, 24);
+      const shown = filterLegacyKidsRows(rows.slice(0, 24), req);
       let pager = "";
       if (page > 1) pager += `<a href="/legacy?kind=${kind}&amp;page=${page - 1}">&larr; Newer titles</a> `;
       if (hasNext) pager += `<a href="/legacy?kind=${kind}&amp;page=${page + 1}">Older titles &rarr;</a>`;
       inner = `<h1>${names[kind]}</h1>` + legacyGrid(names[kind], shown) + (pager ? `<p class="box">${pager}</p>` : "");
     } else {
-      const movies = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='movie' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
-      const shows = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='tv' AND source='show' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
-      const anime = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='anime' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
+      const movies = filterLegacyKidsRows(db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='movie' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all(), req);
+      const shows = filterLegacyKidsRows(db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='tv' AND source='show' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all(), req);
+      const anime = filterLegacyKidsRows(db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='anime' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all(), req);
       inner = `<h1>Catalogue</h1><p>Text version of Jetsam for older browsers (IE, game console browsers, text browsers). Video plays inline where the browser supports it; otherwise the MP4 file link opens it in your usual player.</p>`
         + legacyGrid("Movies", movies)
         + legacyGrid("TV Shows", shows)
