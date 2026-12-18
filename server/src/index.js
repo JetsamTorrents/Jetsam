@@ -457,7 +457,7 @@ app.get("/api/catalog/browse", async (req, res) => {
   try {
     const r = await catalog.browseCatalog(db, kind, req.query.page, req.query.limit);
     const items = filterKidsItems(r.items, req);
-    res.json({ kind: r.kind, page: r.page, hasMore: kidsModeEnabled(req) ? items.length >= Number(req.query.limit || 24) : r.hasMore, items: publicItems(items) });
+    res.json({ kind: r.kind, page: r.page, hasMore: r.hasMore, items: publicItems(items) });
   } catch (e) {
     res.status(502).json({ error: "catalog unavailable", items: [], hasMore: false });
   }
@@ -1924,7 +1924,7 @@ httpServer.on("upgrade", (req, socket, head) => {
     const code = normalizePartyCode(decodeURIComponent(pm[1]));
     const party = partyGet(code);
     if (!party) { socket.destroy(); return; }
-    if (kidsModeEnabled(req) && (!party.item_key || !isKidsSafePublicId(party.item_key))) { socket.destroy(); return; }
+    if (kidsModeEnabled(req) && (!party.item_key || party.custom_id || !isKidsSafePublicId(party.item_key))) { socket.destroy(); return; }
     const cookieUser = currentUser(req);
     let pid = null;
     if (cookieUser) pid = "u:" + cookieUser.id;
