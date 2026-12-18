@@ -10,10 +10,11 @@
       <router-link to="/leaderboard">{{ t("watchLeaderboard") }}</router-link>
       <router-link v-if="auth.user && auth.user.isAdmin" to="/admin" class="admin-link">{{ t("adminTitle") }}</router-link>
     </nav>
-    <form class="nav-search" @submit.prevent="submitSearch" role="search">
-      <input v-model="q" type="search" :placeholder="t('searchPh')" aria-label="Search catalogue" />
-      <button type="submit">{{ t("searchBtn") }}</button>
-    </form>
+    <button type="button" class="nav-search-trigger" @click="openQuickSearch" :aria-expanded="quickSearchOpen" aria-keyshortcuts="Control+K Meta+K" aria-label="Search Jetsam">
+      <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+      <span>Search Jetsam</span>
+      <kbd>Ctrl K</kbd>
+    </button>
     <Select v-model="siteLang" class="lang-select" :options="langOptions" aria-label="Language" align-right />
     <button type="button" class="theme-btn" @click="toggleTheme" :aria-label="isLight ? 'Switch to dark mode' : 'Switch to light mode'" :title="isLight ? 'Dark mode' : 'Light mode'">
       <i :class="isLight ? 'fa-solid fa-sun' : 'fa-solid fa-moon'"></i>
@@ -40,9 +41,20 @@
     </button>
     <CustomTorrentModal v-model:open="customOpen" />
   </header>
+  <Teleport to="body">
+    <div v-if="quickSearchOpen" class="quick-search-backdrop" @pointerdown.self="closeQuickSearch">
+      <form class="quick-search-dialog" role="dialog" aria-modal="true" aria-label="Quick search" @submit.prevent="submitQuickSearch">
+        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+        <input ref="quickSearchInput" v-model="quickSearchQuery" type="search" :placeholder="t('searchPh')" aria-label="Search movies, shows and anime" @keydown.esc.stop.prevent="closeQuickSearch" />
+        <kbd>ESC</kbd>
+        <button type="submit">{{ t("searchBtn") }}</button>
+      </form>
+      <p class="quick-search-hint"><kbd>Enter</kbd> to search <span>·</span> <kbd>Esc</kbd> to close</p>
+    </div>
+  </Teleport>
 </template>
 <script setup>
-import { onMounted, ref, computed, watch } from "vue";
+import { onBeforeUnmount, onMounted, nextTick, ref, computed, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuth } from "../stores/auth";
 import { locale, setLocale, t, UI_LANGS } from "../utils/i18n";
@@ -57,6 +69,9 @@ const auth = useAuth();
 const router = useRouter();
 const route = useRoute();
 const q = ref("");
+const quickSearchOpen = ref(false);
+const quickSearchQuery = ref("");
+const quickSearchInput = ref(null);
 const siteLang = computed({ get: () => locale.value, set: (v) => setLocale(v) });
 const langOptions = computed(() => UI_LANGS.map((l) => ({
   value: l.code,
@@ -88,20 +103,47 @@ async function goCategory(id) {
     }
   }
 }
-watch(() => route.fullPath, () => { menuOpen.value = false; });
-function submitSearch() {
-  const query = q.value.trim();
-  if (query) router.push({ path: "/search", query: { q: query } });
+watch(() => route.fullPath, () => { menuOpen.value = false; quickSearchOpen.value = false; });
+function openQuickSearch() {
+  quickSearchQuery.value = q.value;
+  quickSearchOpen.value = true;
+  nextTick(() => {
+    quickSearchInput.value?.focus();
+    quickSearchInput.value?.select();
+  });
 }
-onMounted(() => auth.fetchMe());
+function closeQuickSearch() {
+  quickSearchOpen.value = false;
+}
+function submitQuickSearch() {
+  const query = quickSearchQuery.value.trim();
+  if (!query) return;
+  q.value = query;
+  closeQuickSearch();
+  router.push({ path: "/search", query: { q: query } });
+}
+function onGlobalKeydown(event) {
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if (quickSearchOpen.value) closeQuickSearch();
+    else openQuickSearch();
+  } else if (event.key === "Escape" && quickSearchOpen.value) {
+    event.preventDefault();
+    closeQuickSearch();
+  }
+}
+onMounted(() => {
+  auth.fetchMe();
+  window.addEventListener("keydown", onGlobalKeydown);
+});
+onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
 function signOut() { auth.logout(); }
 </script>
 <style scoped>
-.nav-search { display: flex; gap: 8px; flex: 1 1 200px; max-width: 320px; min-width: 0; }
-.nav-search input { flex: 1; min-width: 0; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); color: #fff; border-radius: 999px; padding: 9px 16px; font: inherit; font-size: 14px; outline: none; }
-.nav-search input:focus { border-color: #05d9e8; }
-.nav-search button { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.18); color: #fff; border-radius: 999px; padding: 9px 16px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-.nav-search button:hover { border-color: #05d9e8; color: #05d9e8; }
+.nav-search-trigger { display: flex; align-items: center; gap: 11px; flex: 1 1 200px; max-width: 310px; min-width: 0; min-height: 40px; padding: 0 12px 0 15px; border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; background: rgba(255,255,255,0.055); color: rgba(255,255,255,0.72); font: inherit; text-align: left; cursor: pointer; transition: border-color .18s, background .18s, color .18s; }
+.nav-search-trigger:hover, .nav-search-trigger:focus-visible { border-color: rgba(5,217,232,0.6); background: rgba(5,217,232,0.08); color: #fff; outline: none; }
+.nav-search-trigger > span { flex: 1; min-width: 0; font-size: 13px; }
+.nav-search-trigger kbd, .quick-search-dialog kbd, .quick-search-hint kbd { border: 1px solid rgba(255,255,255,0.16); border-radius: 6px; padding: 3px 7px; background: rgba(255,255,255,0.07); color: rgba(255,255,255,0.7); font: inherit; font-size: 10px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
 .nav-menu-btn { display: none; }
 .auth { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 /* Mobile nav (<=900px): one 52px row (logo, icon-only torrent, sign in,
@@ -118,9 +160,7 @@ function signOut() { auth.logout(); }
   .nav-custom { order: 3; padding: 10px; width: 40px; height: 40px; font-size: 15px; gap: 0; }
   .nav-custom-label { display: none; }
   .nav.nav-open .nav-custom-label { display: inline-flex; justify-content: center; min-width: 0; font-size: 14px; padding: 0 8px; color: #fff; }
-  .nav-search { order: 6; flex-basis: 100%; max-width: none; }
-  .nav-search input { min-height: 42px; font-size: 16px; }
-  .nav-search button { min-height: 42px; padding: 9px 18px; }
+  .nav-search-trigger { order: 6; flex-basis: 100%; max-width: none; min-height: 44px; }
   .links, .lang-select, .theme-btn { display: none; }
   .nav.nav-open .links { order: 7; display: flex; flex-basis: 100%; flex-direction: column; gap: 6px; flex: none; }
   .nav.nav-open .links a { display: flex; align-items: center; min-height: 48px; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); font-size: 15px; font-weight: 700; color: #fff; }
@@ -148,4 +188,14 @@ function signOut() { auth.logout(); }
 .auth-link:hover { border-color: #ff2a6e; color: #ff2a6e; }
 button.auth-link { cursor: pointer; font-family: inherit; font-size: 13px; }
 button.auth-link:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.quick-search-backdrop { position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; align-items: center; padding: min(18vh, 150px) 16px 24px; background: rgba(5,5,10,0.78); backdrop-filter: blur(16px); animation: quickSearchFade .15s ease both; }
+.quick-search-dialog { width: min(620px, 100%); display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid rgba(255,255,255,0.16); border-radius: 18px; background: #11111a; box-shadow: 0 28px 90px rgba(0,0,0,0.65), 0 0 50px rgba(181,23,158,0.12); }
+.quick-search-dialog > i { color: #05d9e8; font-size: 17px; }
+.quick-search-dialog input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #fff; font: inherit; font-size: 17px; }
+.quick-search-dialog input::placeholder { color: rgba(255,255,255,0.38); }
+.quick-search-dialog button { min-height: 40px; padding: 0 15px; border: 0; border-radius: 10px; background: linear-gradient(135deg,#ff2a6e,#b5179e); color: #fff; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
+.quick-search-hint { display: flex; align-items: center; gap: 8px; margin: 12px 4px 0; color: rgba(255,255,255,0.48); font-size: 11px; }
+.quick-search-hint span { opacity: .45; }
+@keyframes quickSearchFade { from { opacity: 0; } to { opacity: 1; } }
 </style>
