@@ -1221,10 +1221,10 @@ app.get("/api/trailer/:id/file", (req, res) => {
 });
 
 app.post("/api/stream", optionalAuth, async (req, res) => {
+  const requestedId = String((req.body || {}).publicId || (req.body || {}).itemKey || (req.body || {}).key || (req.body || {}).id || "");
+  const streamItemKey = resolvePublicItemKey(requestedId);
   if (kidsModeEnabled(req)) {
-    const requestedId = String((req.body || {}).publicId || (req.body || {}).itemKey || (req.body || {}).key || (req.body || {}).id || "");
-    const publicId = resolvePublicItemKey(requestedId);
-    if ((req.body || {}).customId || !publicId || !isKidsSafePublicId(publicId)) {
+    if ((req.body || {}).customId || !streamItemKey || !isKidsSafePublicId(streamItemKey)) {
       return res.status(403).json({ error: "This title is not available in Kids Mode" });
     }
   }
@@ -1263,6 +1263,7 @@ app.post("/api/stream", optionalAuth, async (req, res) => {
       torrentBuffer: torrentBuffer || undefined,
       title,
       userId: req.user ? req.user.id : null,
+      itemKey: streamItemKey || null,
       startPosition,
       durationSec,
       wantedEpisode,
@@ -1310,7 +1311,12 @@ app.post("/api/stream/torrent", optionalAuth, express.raw({ type: "*/*", limit: 
 function streamToken(req) { return String(req.query.t || req.headers["x-stream-token"] || ""); }
 function validateStream(req, res) {
   const row = streams.validateToken(db, req.params.id, streamToken(req));
-  if (!row) res.status(403).json({ error: "invalid or expired stream token" });
+  if (!row) { res.status(403).json({ error: "invalid or expired stream token" }); return null; }
+  if (kidsModeEnabled(req) && (!row.item_key || !isKidsSafePublicId(row.item_key))) {
+    streams.destroyStream(db, req.params.id);
+    res.status(403).json({ error: "This stream is not available in Kids Mode" });
+    return null;
+  }
   return row;
 }
 
@@ -1780,6 +1786,10 @@ async function serveLegacyChunk(req, res, idxRaw) {
   const token = String(req.query.t || req.headers["x-stream-token"] || "");
   const row = streams.validateToken(db, req.params.id, token);
   if (!row) return res.status(403).send("invalid or expired stream token");
+  if (kidsModeEnabled(req) && (!row.item_key || !isKidsSafePublicId(row.item_key))) {
+    streams.destroyStream(db, req.params.id);
+    return res.status(403).send("stream unavailable in Kids Mode");
+  }
   const idx = parseInt(String(idxRaw || ""), 10);
   try {
     const info = await streams.ensureLegacyChunk(db, req.params.id, idx);
@@ -1912,7 +1922,9 @@ httpServer.on("upgrade", (req, socket, head) => {
   const pm = url.pathname.match(/^\/api\/party\/([^/]+)\/ws$/);
   if (pm) {
     const code = normalizePartyCode(decodeURIComponent(pm[1]));
-    if (!partyGet(code)) { socket.destroy(); return; }
+    const party = partyGet(code);
+    if (!party) { socket.destroy(); return; }
+    if (kidsModeEnabled(req) && (!party.item_key || !isKidsSafePublicId(party.item_key))) { socket.destroy(); return; }
     const cookieUser = currentUser(req);
     let pid = null;
     if (cookieUser) pid = "u:" + cookieUser.id;
@@ -1929,7 +1941,7 @@ httpServer.on("upgrade", (req, socket, head) => {
   const id = decodeURIComponent(m[1]);
   const token = url.searchParams.get("t") || url.searchParams.get("token") || req.headers["x-stream-token"] || "";
   const row = streams.validateToken(db, id, String(token));
-  if (!row) { socket.destroy(); return; }
+  if (!row || (kidsModeEnabled(req) && (!row.item_key || !isKidsSafePublicId(row.item_key)))) { socket.destroy(); return; }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req, id));
 });
 partyWss.on("connection", (ws, req, ctx) => {
