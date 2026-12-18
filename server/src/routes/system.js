@@ -6,14 +6,14 @@ module.exports = function registerSystemRoutes(app, context) {
 
 app.get("/api/health", (req, res) => res.json({ ok: true, time: Date.now() }));
 
-app.get("/api/site-settings", (req, res) => {
+app.get("/api/site-settings", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json({
-    maintenance: getSetting("maintenance", "0") === "1",
-    registrationsOpen: getSetting("registrations_open", "1") === "1",
-    customTorrentsOpen: getSetting("custom_torrents_open", "1") === "1",
-    trailersOpen: getSetting("trailers_open", "1") === "1",
-    announcement: getSetting("announcement", ""),
+    maintenance: (await getSetting("maintenance", "0")) === "1",
+    registrationsOpen: (await getSetting("registrations_open", "1")) === "1",
+    customTorrentsOpen: (await getSetting("custom_torrents_open", "1")) === "1",
+    trailersOpen: (await getSetting("trailers_open", "1")) === "1",
+    announcement: await getSetting("announcement", ""),
   });
 });
 };

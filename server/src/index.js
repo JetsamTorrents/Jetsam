@@ -5,13 +5,62 @@ const path = require("path");
 const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
 const config = require("./config");
-const { db } = require("./database");
+const { db, ready: databaseReady } = require("./database");
 const { parseCookies } = require("./utils/cookies");
 const catalog = require("./services/catalog");
 const streams = require("./services/streamManager");
 const subtitles = require("./services/subtitles");
 
 const app = express();
+
+// Express 4 does not forward rejected async-handler promises automatically.
+// Wrap every route/middleware so database failures reach the error middleware.
+const asyncHandlerMarker = Symbol("jetsam.asyncHandler");
+function wrapAsyncHandler(handler) {
+  if (handler[asyncHandlerMarker]) return handler;
+  const wrapped = function (...args) {
+    const next = args[handler.length === 4 ? 3 : 2];
+    try {
+      const result = handler.apply(this, args);
+      if (result && typeof result.then === "function") {
+        result.catch((error) => {
+          if (typeof next === "function") next(error);
+          else console.error("Unhandled async handler error:", error);
+        });
+      }
+      return result;
+    } catch (error) {
+      if (typeof next === "function") return next(error);
+      throw error;
+    }
+  };
+  Object.defineProperty(wrapped, asyncHandlerMarker, { value: true });
+  return wrapped;
+}
+function wrapRouteArgument(argument) {
+  if (Array.isArray(argument)) return argument.map(wrapRouteArgument);
+  return typeof argument === "function" ? wrapAsyncHandler(argument) : argument;
+}
+function wrapAsyncEvent(handler, label) {
+  return (...args) => {
+    try {
+      const result = handler(...args);
+      if (result && typeof result.then === "function") {
+        result.catch((error) => console.error(label + " failed:", error));
+      }
+      return result;
+    } catch (error) {
+      console.error(label + " failed:", error);
+    }
+  };
+}
+for (const method of ["use", "get", "post", "put", "patch", "delete", "options", "head"]) {
+  const register = app[method].bind(app);
+  app[method] = (...args) => {
+    if (method === "get" && args.length === 1 && typeof args[0] === "string") return register(...args);
+    return register(...args.map(wrapRouteArgument));
+  };
+}
 app.set("trust proxy", 1);
 app.set("etag", false);
 app.disable("x-powered-by");
@@ -84,19 +133,19 @@ function makeRecoveryCodes() {
   }
   return codes;
 }
-function storeRecoveryCodes(userId, codes) {
-  db.prepare("DELETE FROM totp_recovery WHERE user_id=?").run(userId);
+async function storeRecoveryCodes(userId, codes) {
+  await db.prepare("DELETE FROM totp_recovery WHERE user_id=?").run(userId);
   const stmt = db.prepare("INSERT INTO totp_recovery(user_id,code_hash,created_at) VALUES(?,?,?)");
   const now = Date.now();
   for (const c of codes) stmt.run(userId, sha256(normalizeRecoveryCode(c)), now);
 }
-function consumeRecoveryCode(userId, code) {
+async function consumeRecoveryCode(userId, code) {
   const norm = normalizeRecoveryCode(code);
   if (norm.length < 8) return false;
   const hash = sha256(norm);
-  const row = db.prepare("SELECT rowid FROM totp_recovery WHERE user_id=? AND code_hash=? AND used_at IS NULL").get(userId, hash);
+  const row = await db.prepare("SELECT rowid FROM totp_recovery WHERE user_id=? AND code_hash=? AND used_at IS NULL").get(userId, hash);
   if (!row) return false;
-  db.prepare("UPDATE totp_recovery SET used_at=? WHERE rowid=?").run(Date.now(), row.rowid);
+  await db.prepare("UPDATE totp_recovery SET used_at=? WHERE rowid=?").run(Date.now(), row.rowid);
   return true;
 }
 // Pending second-factor challenges after correct password, before session.
@@ -198,12 +247,12 @@ function publicItem(item, includeMagnets = true) {
       .map(({ m, i }) => catalog.sourceEntry(m, i)),
   };
 }
-function resolvePublicItemKey(value) {
+async function resolvePublicItemKey(value) {
   const v = String(value || "").trim();
   if (!v) return "";
   if (v.includes(":")) {
     try {
-      const row = db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(v);
+      const row = await db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(v);
       if (row && row.public_id) return row.public_id;
     } catch (_) {}
   }
@@ -211,10 +260,33 @@ function resolvePublicItemKey(value) {
 }
 function publicItems(list, includeMagnets = false) { return (list || []).map((i) => publicItem(i, includeMagnets)); }
 
-function currentUser(req) {
+const HOME_GENRES = ["Action", "Adventure", "Sci-Fi", "Drama", "Comedy", "Thriller", "Horror", "Animation", "Crime", "Fantasy"];
+function normalizeHomeGenre(value) {
+  const key = String(value || "").trim().toLowerCase().replace(/[._-]+/g, " ").replace(/\s+/g, " ");
+  const aliases = { "sci fi": "Sci-Fi", "science fiction": "Sci-Fi", scifi: "Sci-Fi" };
+  return aliases[key] || HOME_GENRES.find((genre) => genre.toLowerCase() === key) || "";
+}
+function buildHomeGenreRows(items) {
+  const source = Array.isArray(items) ? items : [];
+  return HOME_GENRES.map((genre) => {
+    const rows = [];
+    const seen = new Set();
+    for (const item of source) {
+      if (!(Array.isArray(item.genres) && item.genres.some((value) => normalizeHomeGenre(value) === genre))) continue;
+      const identity = String(item.publicId || item.key || item.title || "");
+      if (!identity || seen.has(identity)) continue;
+      seen.add(identity);
+      rows.push(item);
+      if (rows.length === 20) break;
+    }
+    return { genre, items: rows };
+  }).filter((row) => row.items.length >= 4);
+}
+
+async function currentUser(req) {
   const token = parseCookies(req).jetsam_session;
   if (!token) return null;
-  const row = db.prepare("SELECT u.* FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?").get(sha256(token), Date.now());
+  const row = await db.prepare("SELECT u.* FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?").get(sha256(token), Date.now());
   if (!row) return null;
   // A banned account's existing sessions stop working immediately.
   if (isBannedUser(row)) return null;
@@ -222,14 +294,14 @@ function currentUser(req) {
 }
 function isBannedUser(u) { return !!u && u.banned_until != null && Number(u.banned_until) > Date.now(); }
 function isAdminUser(u) { return !!u && (!!u.is_admin || String(u.username || "").toLowerCase() === "thempguy"); }
-function sessionDays() {
-  const d = parseInt(getSetting("session_days", "30"), 10);
+async function sessionDays() {
+  const d = parseInt(await getSetting("session_days", "30"), 10);
   return Number.isFinite(d) ? Math.min(365, Math.max(1, d)) : 30;
 }
-function applyRuntimeSettings() {
+async function applyRuntimeSettings() {
   try {
-    const ms = parseInt(getSetting("max_sessions", "4"), 10);
-    const me = parseInt(getSetting("max_encodes", "2"), 10);
+    const ms = parseInt(await getSetting("max_sessions", "4"), 10);
+    const me = parseInt(await getSetting("max_encodes", "2"), 10);
     if (streams.setLimits) streams.setLimits(ms, me);
   } catch (_) {}
 }
@@ -237,14 +309,14 @@ function requireAdmin(req, res, next) {
   if (!isAdminUser(req.user)) return res.status(403).json({ error: "Admin required" });
   next();
 }
-function getSetting(key, fallback) {
+async function getSetting(key, fallback) {
   try {
-    const r = db.prepare("SELECT value FROM site_settings WHERE key=?").get(key);
+    const r = await db.prepare("SELECT value FROM site_settings WHERE key=?").get(key);
     return r ? r.value : fallback;
   } catch (_) { return fallback; }
 }
-function setSetting(key, value) {
-  db.prepare("INSERT INTO site_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, String(value ?? ""));
+async function setSetting(key, value) {
+  await db.prepare("INSERT INTO site_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, String(value ?? ""));
 }
 function ipMatchesBlock(ip, value) {
   const clean = (s) => String(s || "").replace(/^::ffff:/, "").trim();
@@ -261,47 +333,44 @@ function ipMatchesBlock(ip, value) {
   }
   return false;
 }
-function ipBlocked(ip) {
+async function ipBlocked(ip) {
   try {
     const now = Date.now();
-    const rows = db.prepare("SELECT value,expires_at FROM ip_blocks").all();
+    const rows = await db.prepare("SELECT value,expires_at FROM ip_blocks").all();
     return rows.some((r) => (r.expires_at == null || Number(r.expires_at) > now) && ipMatchesBlock(ip, r.value));
   } catch (_) { return false; }
 }
-function setSessionCookie(req, res, token) {
+async function setSessionCookie(req, res, token) {
   const secure = req.secure || req.headers["x-forwarded-proto"] === "https" || String(req.headers.host || "").includes("jetsam.of.to");
-  res.setHeader("Set-Cookie", `jetsam_session=${encodeURIComponent(token)}; HttpOnly; Path=/; Max-Age=${sessionDays() * 86400}; SameSite=Lax${secure ? "; Secure" : ""}`);
+  res.setHeader("Set-Cookie", `jetsam_session=${encodeURIComponent(token)}; HttpOnly; Path=/; Max-Age=${(await sessionDays()) * 86400}; SameSite=Lax${secure ? "; Secure" : ""}`);
 }
 function clearSessionCookie(req, res) {
   const secure = req.secure || req.headers["x-forwarded-proto"] === "https";
   res.setHeader("Set-Cookie", `jetsam_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax${secure ? "; Secure" : ""}`);
 }
-function makeSession(req, userId) {
+async function makeSession(req, userId) {
   const token = crypto.randomBytes(32).toString("base64url");
   const now = Date.now();
-  db.prepare("INSERT INTO auth_sessions(token_hash,user_id,created_at,expires_at,ip,ua) VALUES(?,?,?,?,?,?)")
-    .run(sha256(token), userId, now, now + sessionDays() * 86400000, req.ip || "", String(req.headers["user-agent"] || "").slice(0, 200));
+  await db.prepare("INSERT INTO auth_sessions(token_hash,user_id,created_at,expires_at,ip,ua) VALUES(?,?,?,?,?,?)")
+    .run(
+    sha256(token),
+    userId,
+    now,
+    now + (await sessionDays()) * 86400000,
+    req.ip || "",
+    String(req.headers["user-agent"] || "").slice(0, 200)
+  );
   return token;
 }
-function requireAuth(req, res, next) { req.user = currentUser(req); if (!req.user) return res.status(401).json({ error: "Login required" }); next(); }
-function optionalAuth(req, res, next) { req.user = currentUser(req); next(); }
+async function requireAuth(req, res, next) { req.user = await currentUser(req); if (!req.user) return res.status(401).json({ error: "Login required" }); next(); }
+async function optionalAuth(req, res, next) { req.user = await currentUser(req); next(); }
 
 const rateMap = new Map();
-function rateLimit(key, max, windowMs) {
-  const now = Date.now();
-  const arr = (rateMap.get(key) || []).filter((t) => now - t < windowMs);
-  // Rejected attempts are not recorded: counting them would let a client
-  // (or a refresh loop) extend its own lockout forever.
-  if (arr.length >= max) { rateMap.set(key, arr); return false; }
-  arr.push(now);
-  rateMap.set(key, arr);
-  return true;
+async function rateLimit(key, max, windowMs) {
+  return db.cache.rateLimit(key, max, windowMs);
 }
-function retryAfterSec(key, windowMs) {
-  const arr = rateMap.get(key) || [];
-  if (!arr.length) return 1;
-  const oldest = Math.min(...arr);
-  return Math.max(1, Math.ceil((oldest + windowMs - Date.now()) / 1000));
+async function retryAfterSec(key, windowMs) {
+  return db.cache.retryAfterSec(key, windowMs);
 }
 // Stream starts are limited per account when signed in (refreshing the
 // player page recreates streams legitimately), per IP when anonymous.
@@ -333,18 +402,18 @@ app.use((req, res, next) => {
 });
 // IP blocks (admin panel): exact IPs and IPv4 CIDRs, optional expiry.
 // Health stays reachable for monitoring; everything else is denied.
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (req.path === "/api/health") return next();
-  if (ipBlocked(req.ip)) return res.status(403).json({ error: "Access denied" });
+  if (await ipBlocked(req.ip)) return res.status(403).json({ error: "Access denied" });
   next();
 });
 // Maintenance mode (admin panel): API returns 503 for non-admins. Auth
 // endpoints stay reachable so an admin can sign in and turn it off.
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (!req.path.startsWith("/api/")) return next();
   if (req.path.startsWith("/api/admin") || req.path.startsWith("/api/auth/") || req.path === "/api/health" || req.path === "/api/site-settings") return next();
-  if (getSetting("maintenance", "0") === "1") {
-    if (!isAdminUser(currentUser(req))) return res.status(503).json({ error: "Site is under maintenance", maintenance: true });
+  if ((await getSetting("maintenance", "0")) === "1") {
+    if (!isAdminUser(await currentUser(req))) return res.status(503).json({ error: "Site is under maintenance", maintenance: true });
   }
   next();
 });
@@ -398,15 +467,239 @@ function currentTokenHash(req) {
 
 
 
-app.get("/api/catalog/home", async (req, res) => {
+function seoEscape(value) {
+  return String(value ?? "").replace(/[&<>"']/g, function (char) {
+    return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char];
+  });
+}
+
+function seoDocument(options) {
+  const safeLd = JSON.stringify(options.jsonLd || {}).replace(/</g, "\\u003c");
+  const imageMeta = options.image
+    ? '<meta property="og:image" content="' + seoEscape(options.image) + '">' +
+      '<meta name="twitter:image" content="' + seoEscape(options.image) + '">'
+    : "";
+  const html = '<!doctype html><html lang="en"><head>' +
+    '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta name="robots" content="' + seoEscape(options.robots || "index,follow") + '">' +
+    '<title>' + seoEscape(options.title) + '</title>' +
+    '<meta name="description" content="' + seoEscape(options.description) + '">' +
+    '<link rel="canonical" href="' + seoEscape(options.canonical) + '">' +
+    '<meta property="og:type" content="website">' +
+    '<meta property="og:title" content="' + seoEscape(options.title) + '">' +
+    '<meta property="og:description" content="' + seoEscape(options.description) + '">' +
+    '<meta property="og:url" content="' + seoEscape(options.canonical) + '">' +
+    imageMeta +
+    '<meta name="twitter:card" content="' + (options.image ? "summary_large_image" : "summary") + '">' +
+    '<meta name="twitter:title" content="' + seoEscape(options.title) + '">' +
+    '<meta name="twitter:description" content="' + seoEscape(options.description) + '">' +
+    '<script type="application/ld+json">' + safeLd + '</script>' +
+    '<style>body{margin:0;background:#0b0c12;color:#f4f5f8;font:16px/1.65 system-ui,sans-serif}main{max-width:980px;margin:0 auto;padding:32px 20px}h1{font-size:clamp(2rem,5vw,3.2rem);line-height:1.12}h2{margin-top:2rem}a{color:#5dddf0}li{margin:.55rem 0}.meta{color:#aeb3c0}.poster{max-width:180px;border-radius:10px}</style>' +
+    '</head><body><main>' + options.body +
+    '<footer><p>Jetsam is a public torrent metadata index. Playback is assembled from peers on demand and is not permanently hosted.</p>' +
+    '<nav><a href="/">Home</a> <a href="/browse/movie">Movies</a> <a href="/browse/tv">TV</a> <a href="/browse/anime">Anime</a> <a href="/terms">Terms</a> <a href="/privacy">Privacy</a> <a href="/dmca">DMCA</a> <a href="/llms.txt">LLM summary</a></nav>' +
+    '</footer></main></body></html>';
+  return html;
+}
+
+app.get("/api/seo-page/home", async (req, res) => {
   try {
     const home = await catalog.getHome(db);
+    const sections = [
+      { kind: "movie", title: "Movies", items: home.movies || [] },
+      { kind: "tv", title: "TV shows", items: home.tv || [] },
+      { kind: "anime", title: "Anime", items: home.anime || [] },
+    ];
+    const listElements = [];
+    const htmlSections = sections.map(function (section) {
+      const items = section.items.filter(function (item) { return item.publicId; }).slice(0, 40);
+      const links = items.map(function (item) {
+        const path = item.kind === "movie" ? "watch" : "show";
+        const href = "/" + path + "/" + encodeURIComponent(item.publicId);
+        const year = item.year ? " (" + seoEscape(item.year) + ")" : "";
+        const overview = item.overview ? "<p>" + seoEscape(String(item.overview).slice(0, 360)) + "</p>" : "";
+        listElements.push({
+          "@type": "ListItem",
+          position: listElements.length + 1,
+          name: String(item.title || ""),
+          url: "https://jetsam.of.to" + href,
+        });
+        return '<li><a href="' + seoEscape(href) + '">' + seoEscape(item.title) + year + '</a>' + overview + '</li>';
+      }).join("");
+      return '<section><h2>' + section.title + '</h2>' + (links ? "<ul>" + links + "</ul>" : "<p>Catalogue refreshing.</p>") + "</section>";
+    }).join("");
+    const body = '<header><h1>Jetsam: Movies, TV and Anime Index</h1>' +
+      '<p>Browse a searchable index of movies, television series and anime with metadata, episode guides and on-demand peer-assembled playback.</p></header>' +
+      '<nav><a href="/browse/movie">Browse movies</a> <a href="/browse/tv">Browse TV</a> <a href="/browse/anime">Browse anime</a></nav>' +
+      htmlSections;
+    const document = seoDocument({
+      title: "Jetsam: Movies, TV and Anime Index",
+      description: "Browse movies, TV shows and anime with metadata, episode guides and on-demand playback assembled from public peers.",
+      canonical: "https://jetsam.of.to/",
+      body,
+      robots: home.warming ? "noindex,follow" : "index,follow",
+      jsonLd: [
+        { "@context": "https://schema.org", "@type": "WebSite", name: "Jetsam", url: "https://jetsam.of.to/" },
+        { "@context": "https://schema.org", "@type": "ItemList", itemListElement: listElements },
+      ],
+    });
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=180, stale-while-revalidate=600");
+    if (home.warming) res.setHeader("Retry-After", "5");
+    res.status(home.warming ? 503 : 200).type("html").send(document);
+  } catch (error) {
+    const document = seoDocument({
+      title: "Jetsam catalogue is refreshing",
+      description: "The Jetsam catalogue is temporarily refreshing. Please retry shortly.",
+      canonical: "https://jetsam.of.to/",
+      body: '<h1>Jetsam catalogue is refreshing</h1><p>The catalogue is temporarily unavailable. Please retry shortly.</p><p><a href="/">Retry Jetsam</a></p>',
+      robots: "noindex,follow",
+    });
+    res.setHeader("Retry-After", "5");
+    res.status(503).type("html").send(document);
+  }
+});
+
+app.get("/api/seo-page/item/:publicId", async (req, res) => {
+  const publicId = String(req.params.publicId || "").trim();
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) {
+    return res.status(400).type("text/plain").send("Invalid item identifier.");
+  }
+  try {
+    const item = await catalog.getItemByPublicId(db, publicId);
+    if (!item) {
+      const missing = seoDocument({
+        title: "Title not found · Jetsam",
+        description: "This title is not present in the current Jetsam catalogue.",
+        canonical: "https://jetsam.of.to/",
+        body: '<h1>Title not found</h1><p>This title is not present in the current Jetsam catalogue.</p><p><a href="/">Browse Jetsam</a></p>',
+        robots: "noindex,follow",
+      });
+      return res.status(404).type("html").send(missing);
+    }
+    const pub = publicItem(item, false);
+    const path = pub.kind === "movie" ? "watch" : "show";
+    const canonical = "https://jetsam.of.to/" + path + "/" + encodeURIComponent(publicId);
+    const title = String(pub.title || "Title") + (pub.year ? " (" + pub.year + ")" : "") + " · Jetsam";
+    const description = String(pub.overview || "Browse details, episode information and playback sources for " + pub.title + " on Jetsam.").slice(0, 300);
+    const image = pub.poster ? "https://jetsam.of.to" + pub.poster : "";
+    const metadata = [pub.year, pub.kind ? pub.kind.toUpperCase() : "", ...(pub.genres || [])].filter(Boolean).map(seoEscape).join(" · ");
+    const episodes = (pub.episodeList || []).slice(0, 100).map(function (episode) {
+      return "<li>" + seoEscape(episode.label || episode.title || "Episode") + ": " + seoEscape(episode.title || "") + "</li>";
+    }).join("");
+    const body = '<article><h1>' + seoEscape(pub.title) + '</h1><p class="meta">' + metadata + '</p>' +
+      (image ? '<p><img class="poster" src="' + seoEscape(image) + '" alt="' + seoEscape(pub.title) + ' poster"></p>' : "") +
+      '<p>' + seoEscape(description) + '</p>' +
+      (episodes ? '<h2>Episodes</h2><ul>' + episodes + '</ul>' : "") +
+      '<p><a href="' + seoEscape("/" + path + "/" + encodeURIComponent(publicId)) + '">Open ' + seoEscape(pub.title) + ' on Jetsam</a></p></article>';
+    const document = seoDocument({
+      title,
+      description,
+      canonical,
+      image,
+      body,
+      jsonLd: {
+        "@context": "https://schema.org",
+        "@type": pub.kind === "movie" ? "Movie" : "TVSeries",
+        name: pub.title,
+        description: pub.overview || undefined,
+        image: image || undefined,
+        url: canonical,
+        genre: pub.genres && pub.genres.length ? pub.genres : undefined,
+        datePublished: pub.year ? String(pub.year) : undefined,
+      },
+    });
+    res.setHeader("Cache-Control", "public, max-age=300, s-maxage=600, stale-while-revalidate=3600");
+    res.type("html").send(document);
+  } catch (error) {
+    res.status(503).setHeader("Retry-After", "5");
+    res.type("text/plain").send("Catalogue temporarily unavailable.");
+  }
+});
+
+app.get("/api/seo/sitemap", async (req, res) => {
+  try {
+    const rows = await db.prepare(
+      "SELECT DISTINCT public_id, kind, updated_at FROM catalog_cache WHERE public_id IS NOT NULL AND public_id<>'' ORDER BY updated_at DESC LIMIT 5000",
+    ).all();
+    const seen = new Set();
+    const entries = [];
+    for (const row of rows) {
+      const id = String(row.public_id || "");
+      if (!/^[A-Za-z0-9_-]{16,80}$/.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      const path = row.kind === "movie" ? "watch" : "show";
+      const loc = "https://jetsam.of.to/" + path + "/" + encodeURIComponent(id);
+      const updated = Number(row.updated_at);
+      const lastmod = Number.isFinite(updated) && updated > 0
+        ? "<lastmod>" + new Date(updated).toISOString() + "</lastmod>" : "";
+      entries.push("<url><loc>" + seoEscape(loc) + "</loc>" + lastmod + "</url>");
+    }
+    const xml = '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+      '<url><loc>https://jetsam.of.to/</loc></url>' + entries.join("") + "</urlset>";
+    res.setHeader("Cache-Control", "public, max-age=300, s-maxage=900");
+    res.type("application/xml").send(xml);
+  } catch (error) {
+    res.status(503).type("text/plain").send("Sitemap temporarily unavailable.");
+  }
+});
+
+app.get("/api/catalog/home", async (req, res) => {
+  const deadline = setTimeout(() => {
+    if (res.headersSent) return;
+    res.setHeader("Retry-After", "5");
+    res.status(503).json({
+      error: "catalog warming",
+      warming: true,
+      movies: [],
+      genreRows: [],
+      tv: [],
+      anime: [],
+      generatedAt: Date.now(),
+    });
+  }, 8000);
+
+  const homeApiStarted = Date.now();
+  try {
+    const home = await catalog.getHome(db);
+    const homeDataReady = Date.now();
+    if (res.headersSent) return;
     // Deliberately do not forward upstream error strings: they can contain
     // internal/blocked host names. The client only needs the three rails.
-    res.json({ movies: publicItems(home.movies), tv: publicItems(home.tv), anime: publicItems(home.anime), generatedAt: home.generatedAt });
-    warmHomeImages(home);
+    const payload = {
+      // Home only needs a small trending strip plus bounded genre shelves.
+      // Full results stay available through the paginated browse endpoint.
+      movies: publicItems((home.movies || []).slice(0, 20)),
+      genreRows: buildHomeGenreRows(home.movies).map((row) => ({ genre: row.genre, items: publicItems(row.items) })),
+      tv: publicItems((home.tv || []).slice(0, 20)),
+      anime: publicItems((home.anime || []).slice(0, 20)),
+      generatedAt: home.generatedAt,
+      warming: !!home.warming,
+      stale: !!home.stale,
+    };
+    const homePayloadReady = Date.now();
+    res.once("finish", () => console.info(`[HomeAPI] getHome=${homeDataReady-homeApiStarted}ms map=${homePayloadReady-homeDataReady}ms finish=${Date.now()-homeApiStarted}ms bytes=${Buffer.byteLength(JSON.stringify(payload))} movies=${payload.movies.length} tv=${payload.tv.length} anime=${payload.anime.length}`));
+    res.once("close", () => { if (!res.writableFinished) console.warn(`[HomeAPI] client closed after ${Date.now()-homeApiStarted}ms`); });
+    res.json(payload);
+    // Poster warming spawns multiple FFmpeg WebP encoders. It must never run
+    // on the critical path of the public catalogue API. Keep it opt-in until
+    // a bounded background worker is implemented.
+    if (process.env.JETSAM_HOME_IMAGE_WARMING === "true") {
+      setTimeout(() => { void warmHomeImages(home); }, 15000).unref();
+    }
   } catch (e) {
-    res.status(502).json({ error: "catalog unavailable", movies: [], tv: [], anime: [] });
+    if (!res.headersSent) {
+      res.status(503).json({
+        error: "catalog unavailable",
+        warming: true,
+        movies: [],
+        tv: [],
+        anime: [],
+        generatedAt: Date.now(),
+      });
+    }
+  } finally {
+    clearTimeout(deadline);
   }
 });
 // Browse-all pages behind Home's "View all" links: one upstream page per call.
@@ -432,8 +725,8 @@ app.get("/api/search", async (req, res) => {
 });
 // Legacy-bookmark redirect helper: accepts an old internal key in the JSON
 // body (never in the URL) and returns only the opaque public ID.
-app.post("/api/item/resolve", (req, res) => {
-  const publicId = catalog.resolveKeyToPublicId(db, (req.body || {}).key || (req.body || {}).itemKey || "");
+app.post("/api/item/resolve", async (req, res) => {
+  const publicId = await catalog.resolveKeyToPublicId(db, (req.body || {}).key || (req.body || {}).itemKey || "");
   if (!publicId) return res.status(404).json({ error: "Title not found" });
   res.json({ publicId });
 });
@@ -643,7 +936,7 @@ app.get("/api/image", async (req, res) => {
   let pending = imageInFlight.get(key);
   if (!pending) {
     pending = (async () => {
-      const row = db.prepare("SELECT poster, meta FROM catalog_cache WHERE public_id=?").get(publicId);
+      const row = await db.prepare("SELECT poster, meta FROM catalog_cache WHERE public_id=?").get(publicId);
       let url = row && row.poster ? String(row.poster) : "";
       if (imageKind === "backdrop") {
         try {
@@ -696,8 +989,8 @@ app.get("/api/image", async (req, res) => {
 
 // ---------------------------------------------------------------------------
 // Reactions (like / dislike) and taste-based recommendations
-function reactionTotals(itemKey) {
-  const row = db.prepare("SELECT SUM(CASE WHEN value>0 THEN 1 ELSE 0 END) AS likes, SUM(CASE WHEN value<0 THEN 1 ELSE 0 END) AS dislikes FROM reactions WHERE item_key=?").get(itemKey) || {};
+async function reactionTotals(itemKey) {
+  const row = (await db.prepare("SELECT SUM(CASE WHEN value>0 THEN 1 ELSE 0 END) AS likes, SUM(CASE WHEN value<0 THEN 1 ELSE 0 END) AS dislikes FROM reactions WHERE item_key=?").get(itemKey)) || {};
   return { likes: Number(row.likes) || 0, dislikes: Number(row.dislikes) || 0 };
 }
 
@@ -706,14 +999,14 @@ function reactionTotals(itemKey) {
 // Rank cached titles by how much of the user's own genre/kind profile they
 // match. Seeds are explicit likes plus anything actually watched. Pure local
 // query: no upstream call, so the row renders instantly.
-function recommendIds(db, userId, limit = 24) {
+async function recommendIds(db, userId, limit = 24) {
   const liked = [], watched = [];
-  try { liked.push(...db.prepare("SELECT item_key FROM reactions WHERE user_id=? AND value>0").all(userId).map((r) => r.item_key)); } catch (_) {}
-  try { watched.push(...db.prepare("SELECT item_key FROM history WHERE user_id=? AND progress>=60 ORDER BY updated_at DESC LIMIT 60").all(userId).map((r) => r.item_key)); } catch (_) {}
+  try { liked.push(...(await db.prepare("SELECT item_key FROM reactions WHERE user_id=? AND value>0").all(userId)).map((r) => r.item_key)); } catch (_) {}
+  try { watched.push(...(await db.prepare("SELECT item_key FROM history WHERE user_id=? AND progress>=60 ORDER BY updated_at DESC LIMIT 60").all(userId)).map((r) => r.item_key)); } catch (_) {}
   if (!liked.length && !watched.length) return [];
   const seen = new Set([...liked, ...watched]);
   let rows = [];
-  try { rows = db.prepare("SELECT public_id,kind,genres,rating FROM catalog_cache WHERE public_id IS NOT NULL AND kind IN ('movie','tv','anime') AND source IN ('yts','show','anilist','nyaa-show')").all(); } catch (_) { return []; }
+  try { rows = await db.prepare("SELECT public_id,kind,genres,rating FROM catalog_cache WHERE public_id IS NOT NULL AND kind IN ('movie','tv','anime') AND source IN ('yts','show','anilist','nyaa-show')").all(); } catch (_) { return []; }
   const byId = new Map(rows.map((r) => [r.public_id, r]));
   const likedSet = new Set(liked);
   const genreWeight = new Map(), kindWeight = new Map();
@@ -745,27 +1038,34 @@ function recommendIds(db, userId, limit = 24) {
 // from the history heartbeat (clamped per call, catalogue items only), plus
 // the one-time history seed in db.js. The board is real accounts only — no
 // invented entries — the motivation comes from the gap to the person above.
-function addWatchSeconds(userId, seconds) {
+async function addWatchSeconds(userId, seconds) {
   const s = Math.max(0, Math.floor(Number(seconds) || 0));
   if (!userId || !s) return;
   try {
-    db.prepare(`INSERT INTO watch_stats(user_id,total_seconds,updated_at) VALUES(?,?,?)
+    await db.prepare(`INSERT INTO watch_stats(user_id,total_seconds,updated_at) VALUES(?,?,?)
       ON CONFLICT(user_id) DO UPDATE SET total_seconds=total_seconds+excluded.total_seconds, updated_at=excluded.updated_at`)
       .run(userId, s, Date.now());
   } catch (_) {}
 }
 // Per-account activity log: one row per meaningful action, rendered by the
 // client from (type, meta) so it localizes properly.
-function logActivity(userId, type, meta, req) {
+async function logActivity(userId, type, meta, req) {
   if (!userId || !type) return;
   try {
     let title = (meta && meta.title) || "";
     if (!title && meta && meta.itemKey) {
-      const r = db.prepare("SELECT title FROM catalog_cache WHERE public_id=?").get(meta.itemKey);
+      const r = await db.prepare("SELECT title FROM catalog_cache WHERE public_id=?").get(meta.itemKey);
       if (r) title = r.title || "";
     }
-    db.prepare("INSERT INTO activity_log(user_id,type,title,meta,ip,created_at) VALUES(?,?,?,?,?,?)")
-      .run(userId, type, title || null, JSON.stringify(meta || {}), req ? String(req.ip || "").slice(0, 64) : null, Date.now());
+    await db.prepare("INSERT INTO activity_log(user_id,type,title,meta,ip,created_at) VALUES(?,?,?,?,?,?)")
+      .run(
+      userId,
+      type,
+      title || null,
+      JSON.stringify(meta || {}),
+      req ? String(req.ip || "").slice(0, 64) : null,
+      Date.now()
+    );
   } catch (_) {}
 }
 
@@ -775,30 +1075,30 @@ function logActivity(userId, type, meta, req) {
 // Friends, title suggestions, and party invites (all registered-only)
 // A friendship is a single directed row flipped pending -> accepted; every
 // lookup checks both directions so a pair can never end up double-friended.
-function friendPair(a, b) {
-  return db.prepare("SELECT * FROM friendships WHERE (requester_id=? AND addressee_id=?) OR (requester_id=? AND addressee_id=?)")
-    .get(a, b, b, a) || null;
+async function friendPair(a, b) {
+  return (await db.prepare("SELECT * FROM friendships WHERE (requester_id=? AND addressee_id=?) OR (requester_id=? AND addressee_id=?)")
+    .get(a, b, b, a)) || null;
 }
-function areFriends(a, b) {
-  const r = friendPair(a, b);
+async function areFriends(a, b) {
+  const r = await friendPair(a, b);
   return !!(r && r.status === "accepted");
 }
-function friendPresence(userId) {
+async function friendPresence(userId) {
   const now = Date.now();
   try {
-    const watch = db.prepare("SELECT title FROM stream_sessions WHERE user_id=? AND status='active' AND last_seen>? ORDER BY last_seen DESC LIMIT 1")
+    const watch = await db.prepare("SELECT title FROM stream_sessions WHERE user_id=? AND status='active' AND last_seen>? ORDER BY last_seen DESC LIMIT 1")
       .get(userId, now - 90000);
     if (watch) return { online: true, watching: watch.title || null };
   } catch (_) {}
   try {
-    const party = db.prepare("SELECT title FROM party_participants pp JOIN parties p ON p.code=pp.code WHERE pp.user_id=? AND pp.last_seen>? AND p.status='active' LIMIT 1")
+    const party = await db.prepare("SELECT title FROM party_participants pp JOIN parties p ON p.code=pp.code WHERE pp.user_id=? AND pp.last_seen>? AND p.status='active' LIMIT 1")
       .get(userId, now - 25000);
     if (party) return { online: true, watching: party.title || null };
   } catch (_) {}
   return { online: false, watching: null };
 }
-function publicFriend(u) {
-  return { id: u.id, username: u.username, ...friendPresence(u.id) };
+async function publicFriend(u) {
+  return { id: u.id, username: u.username, ...(await friendPresence(u.id)) };
 }
 
 
@@ -810,9 +1110,9 @@ function publicFriend(u) {
 // Title suggestions between friends: pick a catalogue title, send it with an
 // optional note, the other person watches it if they want to. Nothing plays
 // automatically and nothing is stored beyond the suggestion row itself.
-function suggestionRow(r, mine) {
+async function suggestionRow(r, mine) {
   const otherId = mine ? r.to_user : r.from_user;
-  const other = db.prepare("SELECT username FROM users WHERE id=?").get(otherId);
+  const other = await db.prepare("SELECT username FROM users WHERE id=?").get(otherId);
   return {
     id: r.id, itemKey: r.item_key, kind: r.kind, title: r.title, poster: r.poster,
     note: r.note || "", status: r.status, createdAt: r.created_at,
@@ -854,18 +1154,18 @@ function partyGuestId(req) {
   const g = String(b.guestId || b.guest || q.guest || q.guestId || "").trim();
   return /^[A-Za-z0-9_-]{8,64}$/.test(g) ? g : "";
 }
-function partyViewer(req) {
-  const u = currentUser(req);
+async function partyViewer(req) {
+  const u = await currentUser(req);
   if (u) return { pid: "u:" + u.id, user: u };
   const g = partyGuestId(req);
   if (g) return { pid: "g:" + g, user: null, guest: g };
   return null;
 }
-function partyPayload(code, viewerPid) {
-  const party = db.prepare("SELECT * FROM parties WHERE code=? AND status='active'").get(code);
+async function partyPayload(code, viewerPid) {
+  const party = await db.prepare("SELECT * FROM parties WHERE code=? AND status='active'").get(code);
   if (!party) return null;
   const now = Date.now();
-  const participants = db.prepare("SELECT pid,user_id,name,role,joined_at,last_seen FROM party_participants WHERE code=? ORDER BY joined_at").all(code)
+  const participants = (await db.prepare("SELECT pid,user_id,name,role,joined_at,last_seen FROM party_participants WHERE code=? ORDER BY joined_at").all(code))
     .map((p) => ({
       pid: p.pid,
       userId: p.user_id,
@@ -873,7 +1173,7 @@ function partyPayload(code, viewerPid) {
       role: p.role,
       online: now - p.last_seen < PARTY_MEMBER_TIMEOUT,
     }));
-  const messages = db.prepare("SELECT id,pid,name,body,created_at FROM party_chat WHERE code=? ORDER BY id DESC LIMIT 60").all(code).reverse()
+  const messages = (await db.prepare("SELECT id,pid,name,body,created_at FROM party_chat WHERE code=? ORDER BY id DESC LIMIT 60").all(code)).reverse()
     .map((m) => ({ id: m.id, pid: m.pid, name: m.name, body: m.body, at: m.created_at }));
   const hostPid = party.host_pid || "u:" + party.host_id;
   const hostRow = participants.find((p) => p.pid === hostPid);
@@ -902,99 +1202,108 @@ function partyPayload(code, viewerPid) {
     you: viewerPid || null,
   };
 }
-function partyGet(code) {
-  return db.prepare("SELECT * FROM parties WHERE code=? AND status='active'").get(code);
+async function partyGet(code) {
+  return await db.prepare("SELECT * FROM parties WHERE code=? AND status='active'").get(code);
 }
-function partyTouch(code, pid) {
-  db.prepare("UPDATE party_participants SET last_seen=? WHERE code=? AND pid=?").run(Date.now(), code, pid);
+async function partyTouch(code, pid) {
+  await db.prepare("UPDATE party_participants SET last_seen=? WHERE code=? AND pid=?").run(Date.now(), code, pid);
 }
-function partyPostSystem(code, body) {
-  db.prepare("INSERT INTO party_chat(code,pid,name,body,created_at) VALUES(?,?,?,?,?)").run(code, "system", "Party", body, Date.now());
+async function partyPostSystem(code, body) {
+  await db.prepare("INSERT INTO party_chat(code,pid,name,body,created_at) VALUES(?,?,?,?,?)").run(code, "system", "Party", body, Date.now());
 }
-function partyJoin(code, viewer, name) {
-  const party = partyGet(code);
+async function partyJoin(code, viewer, name) {
+  const party = await partyGet(code);
   if (!party) return;
   const now = Date.now();
   const u = viewer.user;
   const pid = viewer.pid;
   const hostPid = party.host_pid || "u:" + party.host_id;
-  const existing = db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, pid);
+  const existing = await db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, pid);
   const clean = String(name || (u && u.username) || "Guest").replace(/\s+/g, " ").trim().slice(0, 40) || "Guest";
   const display = u ? u.username : clean;
   if (existing) {
-    db.prepare("UPDATE party_participants SET last_seen=?, name=?, user_id=? WHERE code=? AND pid=?")
-      .run(now, u ? u.username : (clean || existing.name), u ? u.id : existing.user_id, code, pid);
+    await db.prepare("UPDATE party_participants SET last_seen=?, name=?, user_id=? WHERE code=? AND pid=?")
+      .run(
+      now,
+      u ? u.username : (clean || existing.name),
+      u ? u.id : existing.user_id,
+      code,
+      pid
+    );
   } else {
     const role = pid === hostPid ? "host" : (u ? "member" : "guest");
-    db.prepare("INSERT INTO party_participants(code,pid,user_id,name,role,joined_at,last_seen) VALUES(?,?,?,?,?,?,?)")
+    await db.prepare("INSERT INTO party_participants(code,pid,user_id,name,role,joined_at,last_seen) VALUES(?,?,?,?,?,?,?)")
       .run(code, pid, u ? u.id : null, display, role, now, now);
-    if (role === "member") partyPostSystem(code, `${display} joined.`);
+    if (role === "member") await partyPostSystem(code, `${display} joined.`);
   }
-  if (pid === hostPid) db.prepare("UPDATE parties SET host_seen=? WHERE code=?").run(now, code);
+  if (pid === hostPid) await db.prepare("UPDATE parties SET host_seen=? WHERE code=?").run(now, code);
 }
-function partyBroadcast(code) {
+async function partyBroadcast(code) {
   const set = partyRooms.get(code);
   if (!set || !set.size) return;
-  for (const client of set) { try { client.sendParty(code); } catch (_) {} }
+  for (const client of set) {
+    try { await client.sendParty(code); }
+    catch (error) { console.error("Party broadcast failed:", error); }
+  }
 }
-function partyPromote(code, preferredUserId) {
-  const party = partyGet(code);
+async function partyPromote(code, preferredUserId) {
+  const party = await partyGet(code);
   if (!party) return false;
   const now = Date.now();
   let cand;
   if (preferredUserId) {
-    cand = db.prepare("SELECT pid,user_id,name FROM party_participants WHERE code=? AND user_id=? AND last_seen>?")
+    cand = await db.prepare("SELECT pid,user_id,name FROM party_participants WHERE code=? AND user_id=? AND last_seen>?")
       .get(code, preferredUserId, now - PARTY_MEMBER_TIMEOUT);
   }
   if (!cand) {
-    cand = db.prepare("SELECT pid,user_id,name FROM party_participants WHERE code=? AND user_id IS NOT NULL AND last_seen>? ORDER BY joined_at ASC LIMIT 1")
+    cand = await db.prepare("SELECT pid,user_id,name FROM party_participants WHERE code=? AND user_id IS NOT NULL AND last_seen>? ORDER BY joined_at ASC LIMIT 1")
       .get(code, now - PARTY_MEMBER_TIMEOUT);
   }
   if (!cand) return false;
-  db.prepare("UPDATE parties SET host_id=?, host_pid=?, host_seen=?, state_version=state_version+1, updated_at=? WHERE code=?")
+  await db.prepare("UPDATE parties SET host_id=?, host_pid=?, host_seen=?, state_version=state_version+1, updated_at=? WHERE code=?")
     .run(cand.user_id, cand.pid, now, now, code);
-  db.prepare("UPDATE party_participants SET role='host' WHERE code=? AND pid=?").run(code, cand.pid);
-  db.prepare("UPDATE party_participants SET role='member' WHERE code=? AND pid<>? AND role='host'").run(code, cand.pid);
-  partyPostSystem(code, `${cand.name} is now the host.`);
-  partyBroadcast(code);
+  await db.prepare("UPDATE party_participants SET role='host' WHERE code=? AND pid=?").run(code, cand.pid);
+  await db.prepare("UPDATE party_participants SET role='member' WHERE code=? AND pid<>? AND role='host'").run(code, cand.pid);
+  await partyPostSystem(code, `${cand.name} is now the host.`);
+  await partyBroadcast(code);
   return true;
 }
-function partyEnd(code) {
-  const party = partyGet(code);
+async function partyEnd(code) {
+  const party = await partyGet(code);
   // Drop the server-side source with the party: a ended custom party must not
   // keep a member's pasted magnet around, and catalogue parties resolve by key.
-  try { db.prepare("UPDATE parties SET status='ended', magnet=NULL, custom_id=NULL WHERE code=?").run(code); } catch (_) {}
+  try { await db.prepare("UPDATE parties SET status='ended', magnet=NULL, custom_id=NULL WHERE code=?").run(code); } catch (_) {}
   if (party && party.custom_id && typeof customSources !== "undefined") {
     try { customSources.delete(party.custom_id); } catch (_) {}
   }
-  db.prepare("DELETE FROM party_participants WHERE code=?").run(code);
-  db.prepare("DELETE FROM party_chat WHERE code=?").run(code);
+  await db.prepare("DELETE FROM party_participants WHERE code=?").run(code);
+  await db.prepare("DELETE FROM party_chat WHERE code=?").run(code);
   const set = partyRooms.get(code);
   if (set) {
     for (const client of set) { try { client.sendEnded(); } catch (_) {} }
   }
   partyRooms.delete(code);
 }
-function partySweep() {
+async function partySweep() {
   const now = Date.now();
-  const parties = db.prepare("SELECT * FROM parties WHERE status='active'").all();
+  const parties = await db.prepare("SELECT * FROM parties WHERE status='active'").all();
   for (const party of parties) {
     const code = party.code;
-    const participants = db.prepare("SELECT * FROM party_participants WHERE code=?").all(code);
+    const participants = await db.prepare("SELECT * FROM party_participants WHERE code=?").all(code);
     for (const p of participants) {
-      if (now - p.last_seen > 300000) db.prepare("DELETE FROM party_participants WHERE code=? AND pid=?").run(code, p.pid);
+      if (now - p.last_seen > 300000) await db.prepare("DELETE FROM party_participants WHERE code=? AND pid=?").run(code, p.pid);
     }
     const hostPid = party.host_pid || "u:" + party.host_id;
     const host = participants.find((p) => p.pid === hostPid);
     const hostAlive = host && now - host.last_seen < PARTY_HOST_TIMEOUT;
     if (hostAlive) {
-      db.prepare("UPDATE parties SET host_seen=? WHERE code=?").run(host.last_seen, code);
+      await db.prepare("UPDATE parties SET host_seen=? WHERE code=?").run(host.last_seen, code);
       continue;
     }
     // Host stopped pinging. Hand control to a present registered member, else
     // end the party (a party cannot outlive its last accountable host).
-    if (partyPromote(code)) continue;
-    partyEnd(code);
+    if (await partyPromote(code)) continue;
+    await partyEnd(code);
   }
 }
 
@@ -1041,9 +1350,9 @@ function customPublic(c) {
   return { id: c.id, title: c.title, kind: c.kind };
 }
 
-app.post("/api/custom", optionalAuth, (req, res) => {
-  if (getSetting("custom_torrents_open", "1") !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
-  if (!rateLimit("custom:" + req.ip, 12, 60000)) return res.status(429).json({ error: "Too many custom torrents" });
+app.post("/api/custom", optionalAuth, async (req, res) => {
+  if ((await getSetting("custom_torrents_open", "1")) !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
+  if (!(await rateLimit("custom:" + req.ip, 12, 60000))) return res.status(429).json({ error: "Too many custom torrents" });
   const magnet = String((req.body || {}).magnet || "").trim();
   if (!/^magnet:\?xt=urn:btih:[a-z0-9]{32,40}/i.test(magnet)) return res.status(400).json({ error: "invalid magnet link" });
   try {
@@ -1051,9 +1360,9 @@ app.post("/api/custom", optionalAuth, (req, res) => {
     res.status(201).json({ source: customPublic(c) });
   } catch (e) { res.status(500).json({ error: "could not accept torrent" }); }
 });
-app.post("/api/custom/torrent", optionalAuth, express.raw({ type: "*/*", limit: "10mb" }), (req, res) => {
-  if (getSetting("custom_torrents_open", "1") !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
-  if (!rateLimit("custom:" + req.ip, 12, 60000)) return res.status(429).json({ error: "Too many custom torrents" });
+app.post("/api/custom/torrent", optionalAuth, express.raw({ type: "*/*", limit: "10mb" }), async (req, res) => {
+  if ((await getSetting("custom_torrents_open", "1")) !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
+  if (!(await rateLimit("custom:" + req.ip, 12, 60000))) return res.status(429).json({ error: "Too many custom torrents" });
   const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
   if (!buf.length) return res.status(400).json({ error: "empty torrent file" });
   try {
@@ -1148,9 +1457,9 @@ function startTrailerJob(id) {
     job.status = "error"; job.error = "could not load trailer";
   }
 }
-app.post("/api/trailer", optionalAuth, (req, res) => {
-  if (getSetting("trailers_open", "1") !== "1") return res.status(403).json({ error: "Trailers are disabled" });
-  if (!rateLimit("trailer:" + (req.user ? "u" + req.user.id : req.ip), 24, 60000)) { res.setHeader("Retry-After", String(retryAfterSec("trailer:" + (req.user ? "u" + req.user.id : req.ip), 60000))); return res.status(429).json({ error: "Too many trailer requests" }); }
+app.post("/api/trailer", optionalAuth, async (req, res) => {
+  if ((await getSetting("trailers_open", "1")) !== "1") return res.status(403).json({ error: "Trailers are disabled" });
+  if (!(await rateLimit("trailer:" + (req.user ? "u" + req.user.id : req.ip), 24, 60000))) { res.setHeader("Retry-After", String(await retryAfterSec("trailer:" + (req.user ? "u" + req.user.id : req.ip), 60000))); return res.status(429).json({ error: "Too many trailer requests" }); }
   const raw = String((req.body || {}).id || (req.body || {}).url || "");
   const m = raw.match(/(?:[?&]v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{6,20})/) || raw.match(/^([A-Za-z0-9_-]{6,20})$/);
   const id = m ? m[1] : "";
@@ -1177,7 +1486,7 @@ app.get("/api/trailer/:id/file", (req, res) => {
 
 app.post("/api/stream", optionalAuth, async (req, res) => {
   const sk = streamRateKey(req);
-  if (!rateLimit(sk, 25, 60000)) { res.setHeader("Retry-After", String(retryAfterSec(sk, 60000))); return res.status(429).json({ error: "Too many stream starts" }); }
+  if (!(await rateLimit(sk, 25, 60000))) { res.setHeader("Retry-After", String(await retryAfterSec(sk, 60000))); return res.status(429).json({ error: "Too many stream starts" }); }
   try {
     const startPosition = Math.max(0, Number(req.body.startPosition ?? req.body.position) || 0);
     const durationSec = Math.max(0, Number(req.body.durationSec ?? req.body.duration) || 0);
@@ -1206,7 +1515,7 @@ app.post("/api/stream", optionalAuth, async (req, res) => {
       } catch (_) { magnet = ""; }
     }
     if (!magnet && !torrentBuffer) return res.status(404).json({ error: "no playable source for this title" });
-    const s = streams.createStream(db, {
+    const s = await streams.createStream(db, {
       magnet: magnet || undefined,
       torrentBuffer: torrentBuffer || undefined,
       title,
@@ -1228,13 +1537,13 @@ app.post("/api/stream", optionalAuth, async (req, res) => {
     });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
-app.post("/api/stream/torrent", optionalAuth, express.raw({ type: "*/*", limit: "5mb" }), (req, res) => {
+app.post("/api/stream/torrent", optionalAuth, express.raw({ type: "*/*", limit: "5mb" }), async (req, res) => {
   const sk = streamRateKey(req);
-  if (!rateLimit(sk, 25, 60000)) { res.setHeader("Retry-After", String(retryAfterSec(sk, 60000))); return res.status(429).json({ error: "Too many stream starts" }); }
+  if (!(await rateLimit(sk, 25, 60000))) { res.setHeader("Retry-After", String(await retryAfterSec(sk, 60000))); return res.status(429).json({ error: "Too many stream starts" }); }
   try {
     const startPosition = Math.max(0, Number(req.query.startPosition) || 0);
     const durationSec = Math.max(0, Number(req.query.durationSec) || 0);
-    const s = streams.createStream(db, {
+    const s = await streams.createStream(db, {
       torrentBuffer: req.body,
       title: req.query.title || "Uploaded torrent",
       userId: req.user ? req.user.id : null,
@@ -1255,59 +1564,59 @@ app.post("/api/stream/torrent", optionalAuth, express.raw({ type: "*/*", limit: 
 });
 
 function streamToken(req) { return String(req.query.t || req.headers["x-stream-token"] || ""); }
-function validateStream(req, res) {
-  const row = streams.validateToken(db, req.params.id, streamToken(req));
+async function validateStream(req, res) {
+  const row = await streams.validateToken(db, req.params.id, streamToken(req));
   if (!row) res.status(403).json({ error: "invalid or expired stream token" });
   return row;
 }
 
-app.get("/api/stream/:id/status", (req, res) => {
-  if (!validateStream(req, res)) return;
-  const st = streams.statusOf(db, req.params.id);
+app.get("/api/stream/:id/status", async (req, res) => {
+  if (!(await validateStream(req, res))) return;
+  const st = await streams.statusOf(db, req.params.id);
   if (!st) return res.status(404).json({ error: "stream not found" });
   res.json(st);
 });
-app.post("/api/stream/:id/heartbeat", (req, res) => {
-  if (!validateStream(req, res)) return;
+app.post("/api/stream/:id/heartbeat", async (req, res) => {
+  if (!(await validateStream(req, res))) return;
   const b = req.body || {};
   // Liveness-only ping from the background keepalive worker: proves the client
   // is still there so the 30s sweep does not kill a backgrounded tab's stream,
   // without regressing the saved position (position/duration stay owned by the
   // main thread and segment-serving).
   if (b.type === "alive") {
-    streams.touch(db, req.params.id);
+    await streams.touch(db, req.params.id);
     return res.json({ ok: true, serverTime: Date.now() });
   }
   const position = Math.max(0, Number(b.position ?? b.positionSeg) || 0);
   const duration = Math.max(0, Number(b.duration) || 0);
   const segmentIndex = b.segmentIndex !== undefined ? Math.max(0, Math.floor(Number(b.segmentIndex) || 0)) : Math.floor(position / streams.SEG_TIME);
-  streams.heartbeat(db, req.params.id, position, duration, segmentIndex, b.paused);
+  await streams.heartbeat(db, req.params.id, position, duration, segmentIndex, b.paused);
   res.json({ ok: true, serverTime: Date.now() });
 });
-app.post("/api/stream/:id/seek", (req, res) => {
-  if (!validateStream(req, res)) return;
+app.post("/api/stream/:id/seek", async (req, res) => {
+  if (!(await validateStream(req, res))) return;
   const b = req.body || {};
   const position = Math.max(0, Number(b.position) || 0);
-  streams.seek(db, req.params.id, position, b.paused);
-  res.json(streams.statusOf(db, req.params.id));
+  await streams.seek(db, req.params.id, position, b.paused);
+  res.json(await streams.statusOf(db, req.params.id));
 });
-app.get("/api/stream/:id/hls/playlist.m3u8", (req, res) => {
-  if (!validateStream(req, res)) return;
-  const st = streams.statusOf(db, req.params.id);
+app.get("/api/stream/:id/hls/playlist.m3u8", async (req, res) => {
+  if (!(await validateStream(req, res))) return;
+  const st = await streams.statusOf(db, req.params.id);
   if (st && st.status === "error") return res.status(503).json({ error: st.error || "stream failed" });
   const playlist = streams.buildPlaylist(db, req.params.id, streamToken(req));
   if (!playlist) return res.status(404).json({ error: "stream not found" });
   res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
   res.send(playlist);
 });
-app.get("/api/stream/:id/hls/key", (req, res) => {
-  if (!validateStream(req, res)) return;
+app.get("/api/stream/:id/hls/key", async (req, res) => {
+  if (!(await validateStream(req, res))) return;
   const keyPath = path.join(streams.TMP_ROOT, req.params.id, "key.bin");
   res.setHeader("Content-Type", "application/octet-stream");
   res.sendFile(keyPath, (err) => { if (err && !res.headersSent) res.status(404).json({ error: "key not ready" }); });
 });
 app.get("/api/stream/:id/seg/:name", async (req, res) => {
-  if (!validateStream(req, res)) return;
+  if (!(await validateStream(req, res))) return;
   if (!/^seg\d{5}\.ts$/.test(req.params.name)) return res.status(404).json({ error: "no such segment" });
   if (!streams.checkRate(req.params.id, "seg:" + sha256(streamToken(req)))) return res.status(429).json({ error: "rate limited" });
   const seq = parseInt(req.params.name.slice(3, 8), 10);
@@ -1322,14 +1631,14 @@ app.get("/api/stream/:id/seg/:name", async (req, res) => {
   }
   res.setHeader("Content-Type", "video/mp2t");
   res.setHeader("Content-Length", info.size);
-  res.sendFile(info.path, (err) => {
-    streams.noteSegmentServed(db, req.params.id, seq);
+  res.sendFile(info.path, async err => {
+    await streams.noteSegmentServed(db, req.params.id, seq);
     if (err && !res.headersSent) res.status(404).json({ error: "segment not ready" });
   });
 });
-app.delete("/api/stream/:id", (req, res) => {
-  if (!validateStream(req, res)) return;
-  streams.destroyStream(db, req.params.id);
+app.delete("/api/stream/:id", async (req, res) => {
+  if (!(await validateStream(req, res))) return;
+  await streams.destroyStream(db, req.params.id);
   res.json({ ok: true });
 });
 
@@ -1408,7 +1717,7 @@ function legacyGrid(title, rows) {
   });
   return `<h2>${legacyEsc(title)}</h2><table class="grid" role="presentation"><tr>${cells}</tr></table>`;
 }
-app.get("/legacy", (req, res) => {
+app.get("/legacy", async (req, res) => {
   const esc = legacyEsc;
   const q = String(req.query.q || "").trim().slice(0, 80);
   const kind = ["movie", "tv", "anime"].includes(String(req.query.kind || "")) ? String(req.query.kind) : "";
@@ -1418,12 +1727,12 @@ app.get("/legacy", (req, res) => {
   try {
     if (q) {
       const like = `%${q.replace(/[%_]/g, "")}%`;
-      const rows = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE public_id IS NOT NULL AND title LIKE ? ORDER BY updated_at DESC LIMIT 40`).all(like);
+      const rows = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE public_id IS NOT NULL AND title LIKE ? ORDER BY updated_at DESC LIMIT 40`).all(like);
       inner = `<h1>Results for &quot;${esc(q)}&quot;</h1><p>Text version of the catalogue for older browsers. Pick a title to watch.</p>` + legacyGrid("Titles", rows);
     } else if (kind) {
       const names = { movie: "Movies", tv: "TV Shows", anime: "Anime" };
       const where = kind === "tv" ? "kind='tv' AND source='show'" : `kind='${kind}'`;
-      const rows = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE ${where} AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 25 OFFSET ?`).all((page - 1) * 24);
+      const rows = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE ${where} AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 25 OFFSET ?`).all((page - 1) * 24);
       const hasNext = rows.length > 24;
       const shown = rows.slice(0, 24);
       let pager = "";
@@ -1431,9 +1740,9 @@ app.get("/legacy", (req, res) => {
       if (hasNext) pager += `<a href="/legacy?kind=${kind}&amp;page=${page + 1}">Older titles &rarr;</a>`;
       inner = `<h1>${names[kind]}</h1>` + legacyGrid(names[kind], shown) + (pager ? `<p class="box">${pager}</p>` : "");
     } else {
-      const movies = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='movie' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
-      const shows = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='tv' AND source='show' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
-      const anime = db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='anime' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
+      const movies = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='movie' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
+      const shows = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='tv' AND source='show' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
+      const anime = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='anime' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
       inner = `<h1>Catalogue</h1><p>Text version of Jetsam for older browsers (IE, game console browsers, text browsers). Video plays inline where the browser supports it; otherwise the MP4 file link opens it in your usual player.</p>`
         + legacyGrid("Movies", movies)
         + legacyGrid("TV Shows", shows)
@@ -1489,12 +1798,12 @@ app.get("/legacy/watch/:publicId", async (req, res) => {
   const start = Math.max(0, Math.floor(Number(req.query.start) || 0));
   const endSid = String(req.query.end || "");
   const endToken = String(req.query.endToken || "");
-  if (endSid && endToken && streams.validateToken(db, endSid, endToken)) {
-    streams.destroyStream(db, endSid);
+  if (endSid && endToken && (await streams.validateToken(db, endSid, endToken))) {
+    await streams.destroyStream(db, endSid);
   }
   let created = null;
   try {
-    created = streams.createStream(db, {
+    created = await streams.createStream(db, {
       magnet: magnet.magnet,
       title: pub.title,
       userId: null,
@@ -1506,7 +1815,7 @@ app.get("/legacy/watch/:publicId", async (req, res) => {
   }
   let st = null;
   for (let i = 0; i < 30; i++) {
-    st = streams.statusOf(db, created.id);
+    st = await streams.statusOf(db, created.id);
     if (!st || st.ready || st.status === "error") break;
     await new Promise((r) => setTimeout(r, 500));
   }
@@ -1725,7 +2034,7 @@ ${sourceLine}
 // like an HLS segment request does.
 async function serveLegacyChunk(req, res, idxRaw) {
   const token = String(req.query.t || req.headers["x-stream-token"] || "");
-  const row = streams.validateToken(db, req.params.id, token);
+  const row = await streams.validateToken(db, req.params.id, token);
   if (!row) return res.status(403).send("invalid or expired stream token");
   const idx = parseInt(String(idxRaw || ""), 10);
   try {
@@ -1739,13 +2048,13 @@ async function serveLegacyChunk(req, res, idxRaw) {
     res.status(e.status || 503).json({ error: e.code === "STREAM_CANCELLED" ? "stream ended" : "part not ready" });
   }
 }
-app.get("/legacy-stream/:id/part-:idx.mp4", (req, res) => serveLegacyChunk(req, res, req.params.idx));
+app.get("/legacy-stream/:id/part-:idx.mp4", async (req, res) => await serveLegacyChunk(req, res, req.params.idx));
 // Back-compat: the old single-file URL now serves the requested part
 // (?chunk=N, or the part containing ?start=seconds).
-app.get("/legacy-stream/:id/movie.mp4", (req, res) => {
+app.get("/legacy-stream/:id/movie.mp4", async (req, res) => {
   const start = Math.max(0, Number(req.query.start) || 0);
   const idx = req.query.chunk != null ? String(req.query.chunk) : String(Math.floor(start / streams.SEG_TIME));
-  serveLegacyChunk(req, res, idx);
+  await serveLegacyChunk(req, res, idx);
 });
 app.get("/api/subtitles/search", async (req, res) => {
   try {
@@ -1779,11 +2088,11 @@ app.get("/api/subtitles/:id.vtt", async (req, res) => {
 // Admin panel API. Every route requires an admin session over HTTPS.
 // THEMPGUY is the founding admin (users.is_admin, username fallback).
 const adminGuards = [requireHttpsForAuth, requireAuth, requireAdmin];
-function adminUserRow(id) { return db.prepare("SELECT * FROM users WHERE id=?").get(id); }
-function destroyUserStreams(userId) {
+async function adminUserRow(id) { return await db.prepare("SELECT * FROM users WHERE id=?").get(id); }
+async function destroyUserStreams(userId) {
   try {
     for (const rt of [...streams.runtime.values()]) {
-      if (rt.userId === userId) streams.destroyStream(db, rt.id);
+      if (rt.userId === userId) await streams.destroyStream(db, rt.id);
     }
   } catch (_) {}
 }
@@ -1804,16 +2113,16 @@ function adminPublicUser(u) {
 
 
 
-function adminSettingsPayload() {
+async function adminSettingsPayload() {
   return {
-    maintenance: getSetting("maintenance", "0") === "1",
-    registrationsOpen: getSetting("registrations_open", "1") === "1",
-    customTorrentsOpen: getSetting("custom_torrents_open", "1") === "1",
-    trailersOpen: getSetting("trailers_open", "1") === "1",
-    announcement: getSetting("announcement", ""),
-    maxSessions: parseInt(getSetting("max_sessions", "4"), 10) || 4,
-    maxEncodes: parseInt(getSetting("max_encodes", "2"), 10) || 2,
-    sessionDays: sessionDays(),
+    maintenance: (await getSetting("maintenance", "0")) === "1",
+    registrationsOpen: (await getSetting("registrations_open", "1")) === "1",
+    customTorrentsOpen: (await getSetting("custom_torrents_open", "1")) === "1",
+    trailersOpen: (await getSetting("trailers_open", "1")) === "1",
+    announcement: await getSetting("announcement", ""),
+    maxSessions: parseInt(await getSetting("max_sessions", "4"), 10) || 4,
+    maxEncodes: parseInt(await getSetting("max_encodes", "2"), 10) || 2,
+    sessionDays: await sessionDays(),
   };
 }
 
@@ -1839,11 +2148,12 @@ require("./routes")(app, routeContext);
 app.use((req, res) => res.status(404).json({ error: "not found" }));
 app.use((err, req, res, next) => { console.error(err); res.status(500).json({ error: "server error" }); });
 
-streams.cleanupOrphans(db);
-applyRuntimeSettings();
-setInterval(() => streams.sweep(db), 5000).unref();
-setInterval(() => partySweep(), 5000).unref();
-const httpServer = app.listen(PORT, HOST, () => console.log(`Jetsam backend listening on ${HOST}:${PORT}`));
+databaseReady.then(async () => {
+  await streams.cleanupOrphans(db);
+  await applyRuntimeSettings();
+  setInterval(() => { streams.sweep(db).catch((error) => console.error("Stream sweep failed:", error)); }, 5000).unref();
+  setInterval(() => { partySweep().catch((error) => console.error("Party sweep failed:", error)); }, 5000).unref();
+  const httpServer = app.listen(PORT, HOST, () => console.log(`Jetsam backend listening on ${HOST}:${PORT}`));
 
 // Real-time keepalive over the same HTTP server/origin. The browser tries
 // this first; if the socket drops it silently retries in the background while
@@ -1852,14 +2162,14 @@ const wss = new WebSocketServer({ noServer: true });
 // Separate server for watch-party state fan-out so the stream socket handler
 // stays untouched.
 const partyWss = new WebSocketServer({ noServer: true });
-httpServer.on("upgrade", (req, socket, head) => {
+httpServer.on("upgrade", wrapAsyncEvent(async (req, socket, head) => {
   let url;
   try { url = new URL(req.url, "http://localhost"); } catch (_) { socket.destroy(); return; }
   const pm = url.pathname.match(/^\/api\/party\/([^/]+)\/ws$/);
   if (pm) {
     const code = normalizePartyCode(decodeURIComponent(pm[1]));
-    if (!partyGet(code)) { socket.destroy(); return; }
-    const cookieUser = currentUser(req);
+    if (!(await partyGet(code))) { socket.destroy(); return; }
+    const cookieUser = await currentUser(req);
     let pid = null;
     if (cookieUser) pid = "u:" + cookieUser.id;
     else {
@@ -1874,67 +2184,81 @@ httpServer.on("upgrade", (req, socket, head) => {
   if (!m) { socket.destroy(); return; }
   const id = decodeURIComponent(m[1]);
   const token = url.searchParams.get("t") || url.searchParams.get("token") || req.headers["x-stream-token"] || "";
-  const row = streams.validateToken(db, id, String(token));
+  const row = await streams.validateToken(db, id, String(token));
   if (!row) { socket.destroy(); return; }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req, id));
-});
-partyWss.on("connection", (ws, req, ctx) => {
+}, "HTTP upgrade handler"));
+partyWss.on("connection", wrapAsyncEvent(async (ws, req, ctx) => {
   const { code, pid } = ctx;
   const send = (obj) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj)); };
   const client = {
-    sendParty(c) { const p = partyPayload(c, pid); if (p) send({ type: "party", party: p }); },
+    async sendParty(c) { const p = await partyPayload(c, pid); if (p) send({ type: "party", party: p }); },
     sendEnded() { send({ type: "ended" }); },
   };
   let set = partyRooms.get(code);
   if (!set) { set = new Set(); partyRooms.set(code, set); }
   set.add(client);
-  partyJoin(code, { pid, user: currentUser(req) }, null);
-  partyTouch(code, pid);
-  client.sendParty(code);
-  ws.on("message", (data) => {
+  await partyJoin(code, { pid, user: await currentUser(req) }, null);
+  await partyTouch(code, pid);
+  await client.sendParty(code);
+  ws.on("message", wrapAsyncEvent(async (data) => {
     try {
       const msg = JSON.parse(data.toString());
       if (msg.type === "ping") {
-        partyTouch(code, pid);
-        const party = partyGet(code);
+        await partyTouch(code, pid);
+        const party = await partyGet(code);
         const hostPid = party && (party.host_pid || "u:" + party.host_id);
         // Host can stream state over the socket without a separate HTTP sync.
         if (party && pid === hostPid && msg.position !== undefined) {
           const now = Date.now();
-          db.prepare("UPDATE parties SET position=?, playing=?, rate=?, updated_at=?, host_seen=?, state_version=state_version+1 WHERE code=?")
-            .run(Math.max(0, Number(msg.position) || 0), msg.playing ? 1 : 0, Number(msg.rate) || 1, now, now, code);
-          partyBroadcast(code);
+          await db.prepare("UPDATE parties SET position=?, playing=?, rate=?, updated_at=?, host_seen=?, state_version=state_version+1 WHERE code=?")
+            .run(
+            Math.max(0, Number(msg.position) || 0),
+            msg.playing ? 1 : 0,
+            Number(msg.rate) || 1,
+            now,
+            now,
+            code
+          );
+          await partyBroadcast(code);
         }
         send({ type: "pong", serverTime: Date.now() });
       } else if (msg.type === "sync") {
-        const party = partyGet(code);
+        const party = await partyGet(code);
         const hostPid = party && (party.host_pid || "u:" + party.host_id);
         if (party && pid === hostPid) {
           const now = Date.now();
-          db.prepare("UPDATE parties SET position=?, playing=?, rate=?, updated_at=?, host_seen=?, state_version=state_version+1 WHERE code=?")
-            .run(Math.max(0, Number(msg.position) || 0), msg.playing ? 1 : 0, Number(msg.rate) || 1, now, now, code);
-          partyBroadcast(code);
+          await db.prepare("UPDATE parties SET position=?, playing=?, rate=?, updated_at=?, host_seen=?, state_version=state_version+1 WHERE code=?")
+            .run(
+            Math.max(0, Number(msg.position) || 0),
+            msg.playing ? 1 : 0,
+            Number(msg.rate) || 1,
+            now,
+            now,
+            code
+          );
+          await partyBroadcast(code);
         }
       } else if (msg.type === "chat") {
-        const member = db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, pid);
+        const member = await db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, pid);
         const body = String(msg.body || "").trim().slice(0, 500);
         if (member && body) {
-          db.prepare("INSERT INTO party_chat(code,pid,name,body,created_at) VALUES(?,?,?,?,?)").run(code, pid, member.name, body, Date.now());
-          partyBroadcast(code);
+          await db.prepare("INSERT INTO party_chat(code,pid,name,body,created_at) VALUES(?,?,?,?,?)").run(code, pid, member.name, body, Date.now());
+          await partyBroadcast(code);
         }
       }
     } catch (_) {}
-  });
+  }, "Party WebSocket message"));
   ws.on("close", () => {
     set.delete(client);
     if (!set.size) partyRooms.delete(code);
   });
-});
+}, "Party WebSocket connection"));
 partyWss.on("error", (error) => console.error("Party WebSocket server error:", error));
-wss.on("connection", (ws, req, id) => {
+wss.on("connection", wrapAsyncEvent(async (ws, req, id) => {
   const send = (obj) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj)); };
   send({ type: "pong", timestamp: Date.now() });
-  ws.on("message", (data) => {
+  ws.on("message", wrapAsyncEvent(async (data) => {
     try {
       const msg = JSON.parse(data.toString());
       if (msg.type !== "ping") return;
@@ -1943,8 +2267,8 @@ wss.on("connection", (ws, req, id) => {
       const segmentIndex = msg.segmentIndex !== undefined
         ? Math.max(0, Math.floor(Number(msg.segmentIndex) || 0))
         : Math.floor(position / streams.SEG_TIME);
-      streams.heartbeat(db, id, position, duration, segmentIndex, msg.paused);
-      const st = streams.statusOf(db, id);
+      await streams.heartbeat(db, id, position, duration, segmentIndex, msg.paused);
+      const st = await streams.statusOf(db, id);
       send({
         type: "pong",
         timestamp: Date.now(),
@@ -1954,6 +2278,10 @@ wss.on("connection", (ws, req, id) => {
         segmentCount: st ? st.segmentCount : 0,
       });
     } catch (_) {}
-  });
-});
+  }, "Stream WebSocket message"));
+}, "Stream WebSocket connection"));
 wss.on("error", (error) => console.error("WebSocket server error:", error));
+}).catch((error) => {
+  console.error("Jetsam failed to start because database initialization failed:", error);
+  process.exitCode = 1;
+});
