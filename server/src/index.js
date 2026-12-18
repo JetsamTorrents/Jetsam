@@ -237,14 +237,12 @@ function publicItem(item, includeMagnets = true) {
     } : null,
     rangeFrom: item.rangeFrom != null && Number.isFinite(Number(item.rangeFrom)) ? Math.floor(Number(item.rangeFrom)) : null,
     rangeTo: item.rangeTo != null && Number.isFinite(Number(item.rangeTo)) ? Math.floor(Number(item.rangeTo)) : null,
-    // Only display metadata crosses the wire, ordered best-first server-side
-    // (by seed health, which itself never leaves the server). The source id
-    // is the index into the server's own magnet list, resolved at play time.
+    // Stable source fingerprints only. Release quality, sizes, seed counts,
+    // provider internals and magnet links never cross the public API.
     sources: (item.magnets || [])
-      .map((m, i) => (m && m.magnet ? { m, i } : null))
-      .filter(Boolean)
-      .sort((a, b) => (Number(b.m.seeds) || 0) - (Number(a.m.seeds) || 0))
-      .map(({ m, i }) => catalog.sourceEntry(m, i)),
+      .filter((m) => m && /^magnet:\?/i.test(String(m.magnet || "")))
+      .sort((a, b) => (Number(b.seeds) || 0) - (Number(a.seeds) || 0))
+      .map((m, index) => catalog.sourceEntry(m, index)),
   };
 }
 async function resolvePublicItemKey(value) {
@@ -1512,7 +1510,11 @@ app.post("/api/stream", optionalAuth, async (req, res) => {
         magnet = info.magnet || "";
         wantedEpisode = info.wantedEpisode || 0;
         wantedSeason = info.wantedSeason || 0;
-      } catch (_) { magnet = ""; }
+      } catch (error) {
+        if (error && error.status === 409) return res.status(409).json({ error: error.message });
+        console.error("Stream source resolution failed:", error && error.message ? error.message : error);
+        return res.status(500).json({ error: "Could not resolve the selected source" });
+      }
     }
     if (!magnet && !torrentBuffer) return res.status(404).json({ error: "no playable source for this title" });
     const s = await streams.createStream(db, {

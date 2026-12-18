@@ -96,15 +96,20 @@
         <div class="w-player" v-if="playing" ref="playerWrap" tabindex="0" @keydown="onPlayerKeys" @pointermove="pokeControls" @pointerdown="pokeControls" @touchstart="pokeControls" :class="{ 'subs-open': subsOpen, 'controls-hidden': !controlsVisible }">
           <video ref="video" playsinline preload="auto" class="player-el" />
           <div v-if="activeCueText" class="sub-overlay" :style="subOverlayStyle">{{ activeCueText }}</div>
-          <button v-if="isPaused && !streamError" type="button" class="center-play" @click="togglePlay" aria-label="Play"><i class="fa-solid fa-play"></i></button>
-          <div class="player-status" :class="{ 'is-error': streamError }" v-if="streamState">
-            <div class="spinner" v-if="!streamError"></div>
-            <div v-if="!streamError" class="load-bar" aria-hidden="true"><span></span></div>
-            <span class="status-text">{{ streamState }}</span>
+          <button v-if="skipIntroVisible" type="button" class="skip-intro-btn" @click.stop="skipIntro"><i class="fa-solid fa-forward-step" aria-hidden="true"></i> Skip intro</button>
+          <button v-if="isPaused && !streamError && !streamState" type="button" class="center-play" @click="togglePlay" aria-label="Play"><i class="fa-solid fa-play"></i></button>
+          <div class="player-status" :class="{ 'is-error': streamError }" v-if="streamState" aria-live="polite" role="status">
+            <div v-if="!streamError" class="loading-orbit" aria-hidden="true"><span></span><i></i></div>
+            <div v-if="!streamError" class="loading-copy">
+              <span class="loading-eyebrow">JETSAM PLAYER</span>
+              <strong>{{ streamState }}</strong>
+              <span class="loading-source">Trying {{ sourceName(activeServer) }}</span>
+            </div>
+            <span v-else class="status-text">{{ streamState }}</span>
             <div v-if="streamError" class="status-actions">
-              <button type="button" class="status-btn" @click.stop="retryCurrentServer"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Retry server {{ activeServer + 1 }}</button>
-              <button v-if="servers.length > 1" type="button" class="status-btn status-btn-primary" @click.stop="failoverToNextServer(true)"><i class="fa-solid fa-server" aria-hidden="true"></i> Try another server</button>
-              <button type="button" class="status-btn" @click.stop="openServerPanelFromError"><i class="fa-solid fa-list" aria-hidden="true"></i> Choose server</button>
+              <button type="button" class="status-btn" @click.stop="retryCurrentServer"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Retry {{ sourceName(activeServer) }}</button>
+              <button v-if="servers.length > 1" type="button" class="status-btn status-btn-primary" @click.stop="failoverToNextServer()"><i class="fa-solid fa-server" aria-hidden="true"></i> Try another source</button>
+              <button type="button" class="status-btn" @click.stop="openServerPanelFromError"><i class="fa-solid fa-list" aria-hidden="true"></i> Choose source</button>
             </div>
           </div>
 
@@ -166,9 +171,8 @@
               <button type="button" :disabled="startingServer === i" @click="pickServer(i)">
                 <span v-if="startingServer === i" class="s-spin" aria-hidden="true"></span>
                 <i v-else-if="i === activeServer" class="fa-solid fa-check"></i>
-                <span class="sub-lang">{{ t("serverWord") }} {{ i + 1 }}</span>
-                <span v-if="serverQuality(m)" class="s-q">{{ serverQuality(m) }}</span>
-                <span v-if="m.label" class="sub-source">{{ m.label }}</span>
+                <span class="sub-lang">{{ m.name || sourceName(i) }}</span>
+                <span v-if="i === activeServer && !startingServer" class="sub-source">Current</span>
               </button>
             </div>
             <p v-if="!servers.length" class="subs-note">{{ t("noSources") }}</p>
@@ -286,7 +290,7 @@
           <img v-if="item.poster" :src="item.poster" :alt="item.title" />
           <div class="ph-scrim"></div>
           <button class="big-play" :disabled="!servers.length || startingServer >= 0" @click="switchServer(activeServer)" aria-label="Play"><i class="fa-solid fa-play"></i></button>
-          <p class="ph-hint" v-if="servers.length">{{ t("clickStart") }} · {{ t("serverWord") }} {{ activeServer + 1 }}</p>
+          <p class="ph-hint" v-if="servers.length">{{ t("clickStart") }} · {{ sourceName(activeServer) }}</p>
         </div>
 
         <p class="w-none" v-if="!servers.length && !loading && !error">{{ t("noSources") }}</p>
@@ -349,6 +353,14 @@ const session = ref(null);
 const streamState = ref("");
 const spoilerRevealed = ref(false);
 const streamError = ref(false);
+const introSegment = ref(null);
+let introRequestController = null;
+const skipIntroVisible = computed(() => {
+  const segment = introSegment.value;
+  if (!segment || !playing.value || isPaused.value) return false;
+  const now = playTime.value;
+  return now >= segment.start && now < segment.end && segment.end - now >= 2;
+});
 let pollStartedAt = 0;
 function setStreamError(msg) {
   streamError.value = true;
@@ -500,8 +512,13 @@ let controlsTimer = null;
 let subTrackObj = null;
 let subRenderTimer = null;
 let hls = null;
+let videoEventsController = null;
 let pollTimer = null;
 let stallWatchTimer = null;
+let sourceStartupTimer = null;
+let sourceRetryTimer = null;
+let sourceRequestController = null;
+let playbackGeneration = 0;
 let keepAliveTimer = null;
 let ws = null;
 let wsRetryTimer = null;
@@ -530,7 +547,7 @@ function routePublicId() {
 
 const servers = computed(() => {
   // A custom torrent has no catalogue item, just the id the upload returned.
-  if (customId.value) return customMeta.value ? [{ id: "custom", label: customMeta.value.title || "Custom torrent", quality: "" }] : [];
+  if (customId.value) return customMeta.value ? [{ id: "custom", name: "Custom upload" }] : [];
   // Server orders sources best-first; keep that order (seed health is
   // server-side only and no longer sent to the client).
   return [...(item.value?.sources || [])];
@@ -1017,7 +1034,7 @@ function toggleServerPanel() {
 }
 async function pickServer(i) {
   serverPanelOpen.value = false;
-  failedServers.delete(i); // manual choice earns another chance
+  failedServers.delete(sourceKey(i)); // manual choice earns another chance
   await switchServer(i);
 }
 function openParty() {
@@ -1409,31 +1426,39 @@ let retried429 = false;
 // the others: on failure we mark it and move on, cycling through every
 // source before giving up (bounded by the number of servers).
 const failedServers = new Set();
+function sourceKey(index) {
+  return String(servers.value[index]?.id || `source-${index}`);
+}
+function sourceName(index) {
+  return servers.value[index]?.name || `Source ${index + 1}`;
+}
 function nextUntriedServer(fromIdx) {
   const n = servers.value.length;
   for (let k = 1; k <= n; k++) {
     const j = (fromIdx + k) % n;
-    if (!failedServers.has(j)) return j;
+    if (!failedServers.has(sourceKey(j))) return j;
   }
   return -1;
 }
 function failoverToNextServer() {
-  failedServers.add(activeServer.value);
-  const nxt = nextUntriedServer(activeServer.value);
-  if (nxt < 0) {
-    setStreamError("Playback failed on every server. Try again later.");
+  const failedName = sourceName(activeServer.value);
+  failedServers.add(sourceKey(activeServer.value));
+  const next = nextUntriedServer(activeServer.value);
+  if (next < 0) {
+    setStreamError("Playback failed on every source. Try again later.");
     return false;
   }
-  showToast(`Server ${activeServer.value + 1} failed. Trying server ${nxt + 1}…`);
+  showToast(`${failedName} failed. Trying ${sourceName(next)}…`);
   recreateAttempts = 0;
-  switchServer(nxt).catch(() => {});
+  switchServer(next).catch(() => {});
   return true;
 }
 function retryCurrentServer() {
-  failedServers.delete(activeServer.value);
+  failedServers.delete(sourceKey(activeServer.value));
   recreateAttempts = 0;
   switchServer(activeServer.value).catch(() => {});
 }
+
 function openServerPanelFromError() {
   controlsVisible.value = true;
   if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
@@ -1458,14 +1483,19 @@ function recreateStreamSoon() {
   switchServer(activeServer.value).catch(() => {});
 }
 async function switchServer(i) {
-  if (startingServer.value >= 0) return;
+  if (!servers.value[i]) return;
   retried429 = false;
   const pos = currentPosition();
   if (pos > 0) resumeTime.value = pos;
-  // Persist the exact timestamp before tearing the old stream down, then
-  // start the new server at that same position.
   if (session.value && playing.value) sendKeepAlive();
-  await startServer(i, pos);
+  // Every source change replaces the previous in-flight request. A late
+  // response from the previous source can never attach to the new player.
+  const generation = ++playbackGeneration;
+  if (sourceRequestController) {
+    try { sourceRequestController.abort(); } catch (_) {}
+    sourceRequestController = null;
+  }
+  await startServer(i, pos, generation);
 }
 
 function fmtRuntime(min) {
@@ -1486,12 +1516,53 @@ const expectedDurationSec = computed(() => {
   const minutes = Number(i.runtime || i.duration || 0);
   return minutes > 0 ? minutes * 60 : 0;
 });
-function serverQuality(m) {
-  if (m.quality) return m.quality;
-  const mm = (item.value?.title || "").match(/\b(2160p|1080p|720p|480p|4K)\b/i);
-  return mm ? mm[1].toUpperCase() : "";
+function clearIntroSegment() {
+  if (introRequestController) {
+    try { introRequestController.abort(); } catch (_) {}
+    introRequestController = null;
+  }
+  introSegment.value = null;
 }
-
+async function loadIntroSegment() {
+  clearIntroSegment();
+  const media = item.value;
+  const imdbId = String(media?.imdbId || "").trim();
+  const season = Math.floor(Number(media?.season) || 0);
+  const episode = Math.floor(Number(media?.episode) || 0);
+  if (!/^tt\d{7,8}$/.test(imdbId) || !season || !episode || !["tv", "anime"].includes(media?.kind)) return;
+  const controller = new AbortController();
+  introRequestController = controller;
+  const params = new URLSearchParams({ imdb_id: imdbId, season: String(season), episode: String(episode) });
+  try {
+    const response = await fetch(`https://api.introdb.app/segments?${params}`, { signal: controller.signal, cache: "no-store" });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (controller.signal.aborted || item.value?.publicId !== media.publicId) return;
+    const segment = data && data.intro;
+    if (!segment) return;
+    const start = segment.start_ms == null ? Math.round((Number(segment.start_sec) || 0) * 1000) : Number(segment.start_ms);
+    const end = segment.end_ms == null ? Math.round((Number(segment.end_sec) || 0) * 1000) : Number(segment.end_ms);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end - start < 5000 || end - start > 300000) return;
+    introSegment.value = { start: start / 1000, end: end / 1000 };
+  } catch (error) {
+    if (error?.name !== "AbortError") console.warn("Intro segment lookup unavailable:", error?.message || error);
+  } finally {
+    if (introRequestController === controller) introRequestController = null;
+  }
+}
+function skipIntro() {
+  const segment = introSegment.value;
+  const player = video.value;
+  if (!segment || !player || player.readyState < 1) return;
+  try {
+    player.currentTime = segment.end;
+    playTime.value = segment.end;
+    resumeTime.value = segment.end;
+    sendKeepAlive();
+  } catch (_) {}
+  introSegment.value = null;
+  showToast("Intro skipped");
+}
 async function loadCustom() {
   loading.value = true; error.value = ""; revealed.value = false; activeServer.value = 0; resumeTime.value = 0;
   stop();
@@ -1562,6 +1633,7 @@ async function loadItem() {
     const j = await r.json();
     if (!r.ok || !j.item) throw new Error(j.error || "item not found");
     item.value = j.item;
+    void loadIntroSegment();
     // Resume position is only available to signed-in users. Anonymous
     // viewers simply start at the beginning and no history is written.
     try {
@@ -1761,8 +1833,11 @@ function teardown() {
   document.removeEventListener("visibilitychange", onVisibilityChange);
   window.removeEventListener("pagehide", onPageHide);
   if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
+  if (videoEventsController) { videoEventsController.abort(); videoEventsController = null; }
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   if (stallWatchTimer) { clearInterval(stallWatchTimer); stallWatchTimer = null; }
+  if (sourceStartupTimer) { clearTimeout(sourceStartupTimer); sourceStartupTimer = null; }
+  if (sourceRetryTimer) { clearTimeout(sourceRetryTimer); sourceRetryTimer = null; }
   if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
   lastSentSegment = -1;
   lastPlayPos = null;
@@ -1800,6 +1875,12 @@ function teardown() {
   streamState.value = "";
 }
 function stop() {
+  playbackGeneration++;
+  clearIntroSegment();
+  if (sourceRequestController) {
+    try { sourceRequestController.abort(); } catch (_) {}
+    sourceRequestController = null;
+  }
   teardown();
   playing.value = false;
   const v = video.value;
@@ -1812,21 +1893,61 @@ function stop() {
   }
 }
 
-async function startServer(i, startAt) {
+function startSourceWatchdogs(index, generation, startPosition) {
+  if (sourceStartupTimer) clearTimeout(sourceStartupTimer);
+  sourceStartupTimer = setTimeout(() => {
+    sourceStartupTimer = null;
+    if (generation !== playbackGeneration || !playing.value) return;
+    const v = video.value;
+    if (v && (v.readyState >= 2 || (!v.paused && v.currentTime > startPosition + 0.5))) return;
+    failedServers.add(sourceKey(index));
+    if (!failoverToNextServer()) setStreamError(`${sourceName(index)} did not start. Try another source.`);
+  }, 45000);
+
+  if (stallWatchTimer) clearInterval(stallWatchTimer);
+  let lastTime = Number(startPosition) || 0;
+  let lastAdvanceAt = Date.now();
+  stallWatchTimer = setInterval(() => {
+    if (generation !== playbackGeneration || !playing.value) return;
+    const v = video.value;
+    if (!v || v.paused || isPaused.value) {
+      if (v) lastTime = Number(v.currentTime) || lastTime;
+      lastAdvanceAt = Date.now();
+      return;
+    }
+    const now = Number(v.currentTime) || 0;
+    if (now > lastTime + 0.35) {
+      lastTime = now;
+      lastAdvanceAt = Date.now();
+      return;
+    }
+    if (Date.now() - lastAdvanceAt >= 35000) {
+      clearInterval(stallWatchTimer);
+      stallWatchTimer = null;
+      failedServers.add(sourceKey(index));
+      if (!failoverToNextServer()) setStreamError(`${sourceName(index)} stopped responding. Try another source.`);
+    }
+  }, 5000);
+}
+
+async function startServer(i, startAt, generation = playbackGeneration) {
   const m = servers.value[i];
-  if (!m || startingServer.value >= 0) return;
+  if (!m || generation !== playbackGeneration) return;
   autoAdvanceDone = false;
   startingServer.value = i;
   activeServer.value = i;
+  const controller = new AbortController();
+  sourceRequestController = controller;
   const capturedPosition = startAt !== undefined ? Math.max(0, Number(startAt) || 0) : currentPosition();
   if (capturedPosition > 0) resumeTime.value = capturedPosition;
   if (!playing.value) {
     playing.value = true;
-    await nextTick(); // mount the <video>
+    await nextTick();
+    if (generation !== playbackGeneration) return;
   }
-  teardown();            // clear any previous stream (keeps player visible on switch)
+  teardown();
   wsIntentionalClose = false;
-  clearStreamState(); streamState.value = "Loading…"; pollStartedAt = Date.now();
+  clearStreamState(); streamState.value = "Finding a playable source…"; pollStartedAt = Date.now();
   try {
     const startPosition = capturedPosition;
     const body = {
@@ -1834,12 +1955,9 @@ async function startServer(i, startAt) {
       startPosition,
       durationSec: expectedDurationSec.value,
     };
-    // Custom torrent: opaque id only.
     if (customId.value) {
       body.customId = customId.value;
     } else if (item.value?.publicId) {
-      // Catalogue item: item key + chosen source id. If we're in a party the
-      // party code is sent too so the server can prefer the host's source.
       body.itemKey = item.value.publicId;
       if (m.id) body.sourceId = m.id;
       if (fileEpisode.value) body.fileEpisode = fileEpisode.value;
@@ -1850,6 +1968,7 @@ async function startServer(i, startAt) {
       headers: { "Content-Type": "application/json" },
       credentials: "include",
       cache: "no-store",
+      signal: controller.signal,
       body: JSON.stringify(body),
     });
     const j = await r.json().catch(() => ({}));
@@ -1859,8 +1978,7 @@ async function startServer(i, startAt) {
       err.retryAfter = Number(r.headers.get("retry-after")) || 0;
       throw err;
     }
-    if (!playing.value) {
-      // User pressed Stop while this request was in flight.
+    if (!playing.value || generation !== playbackGeneration || controller.signal.aborted) {
       fetch(`/api/stream/${j.sessionId}`, {
         method: "DELETE",
         headers: { "x-stream-token": j.token },
@@ -1870,47 +1988,47 @@ async function startServer(i, startAt) {
       return;
     }
     session.value = j;
-    failedServers.delete(i);
+    failedServers.delete(sourceKey(i));
     attachHls(j.playlistUrl, startPosition);
     pollStatus(j.statusUrl);
+    startSourceWatchdogs(i, generation, startPosition);
 
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pagehide", onPageHide);
-
-    // The 10s HTTP timer is the safety net. sendKeepAlive prefers the
-    // WebSocket when it is open and only uses HTTP when it is not, while
-    // connectKeepAliveSocket silently retries the socket in the background.
     if (keepAliveTimer) clearInterval(keepAliveTimer);
     keepAliveTimer = setInterval(sendKeepAlive, 10000);
     setTimeout(sendKeepAlive, 100);
     connectKeepAliveSocket();
     startKeepaliveWorker();
   } catch (e) {
+    if (generation !== playbackGeneration || (e && e.name === "AbortError")) return;
     startingServer.value = -1;
     if (e && e.status === 429 && !retried429) {
-      // Server busy / start rate-limit: wait out the server's Retry-After
-      // once instead of failing the playback outright.
       retried429 = true;
       const waitMs = Math.min(8000, Math.max(1500, (Number(e.retryAfter) || 3) * 1000));
       streamError.value = false;
-      streamState.value = "Server busy. Retrying…";
-      setTimeout(() => {
-        if (playing.value) startServer(i, capturedPosition).catch(() => {});
+      streamState.value = `${sourceName(i)} is busy. Retrying…`;
+      if (sourceRetryTimer) clearTimeout(sourceRetryTimer);
+      sourceRetryTimer = setTimeout(() => {
+        sourceRetryTimer = null;
+        if (playing.value && generation === playbackGeneration) switchServer(i).catch(() => {});
       }, waitMs);
       return;
     }
-    failedServers.add(i);
-    if (!failoverToNextServer()) setStreamError("Playback failed. Try another server.");
+    failedServers.add(sourceKey(i));
+    if (!failoverToNextServer()) setStreamError(`Playback failed on ${sourceName(i)}. Try another source.`);
   } finally {
-    // A failover may already have started the next server; only clear the
-    // marker if it still belongs to this attempt.
-    if (startingServer.value === i) startingServer.value = -1;
+    if (generation === playbackGeneration && startingServer.value === i) startingServer.value = -1;
+    if (sourceRequestController === controller) sourceRequestController = null;
   }
 }
 
 function attachHls(url, startPosition = 0) {
   const v = video.value;
   if (!v) return;
+  if (videoEventsController) videoEventsController.abort();
+  videoEventsController = new AbortController();
+  const eventOptions = { signal: videoEventsController.signal };
   const segmentTime = Number(session.value?.segmentTime) || 2;
 
   const ensureAudible = () => {
@@ -1967,13 +2085,17 @@ function attachHls(url, startPosition = 0) {
     // Fallback end detection (some browsers/HLS combos are shy with 'ended').
     if (playDuration.value > 0 && playTime.value >= playDuration.value - 1.5) maybeAutoNext();
   };
-  v.addEventListener("play", onPlayPause);
-  v.addEventListener("pause", onPlayPause);
-  v.addEventListener("seeking", onSeeking);
-  v.addEventListener("seeked", onSeeking);
-  v.addEventListener("timeupdate", onTimeUpdate);
-  v.addEventListener("ended", maybeAutoNext);
-  v.addEventListener("loadedmetadata", () => syncPlayerState());
+  v.addEventListener("play", onPlayPause, eventOptions);
+  v.addEventListener("pause", onPlayPause, eventOptions);
+  v.addEventListener("playing", () => {
+    if (sourceStartupTimer) { clearTimeout(sourceStartupTimer); sourceStartupTimer = null; }
+    streamState.value = "";
+  }, eventOptions);
+  v.addEventListener("seeking", onSeeking, eventOptions);
+  v.addEventListener("seeked", onSeeking, eventOptions);
+  v.addEventListener("timeupdate", onTimeUpdate, eventOptions);
+  v.addEventListener("ended", maybeAutoNext, eventOptions);
+  v.addEventListener("loadedmetadata", () => syncPlayerState(), eventOptions);
   // Clicking the video surface toggles playback. Starting playback always
   // forces audible output; pausing from the surface does not mute anything.
   v.addEventListener("pointerdown", () => {
@@ -1983,7 +2105,7 @@ function attachHls(url, startPosition = 0) {
     } else {
       v.pause();
     }
-  });
+  }, eventOptions);
 
   if (Hls.isSupported()) {
     let netRecoveries = 0;
@@ -2026,8 +2148,9 @@ function attachHls(url, startPosition = 0) {
         // that is still encoding, so repeated retries do not pile up ffmpeg
         // processes; they just wait on the same job.
         netRecoveries += 1;
-        if (netRecoveries > 12) {
-          recreateStreamSoon();
+        if (netRecoveries >= 3) {
+          failedServers.add(sourceKey(activeServer.value));
+          if (!failoverToNextServer()) setStreamError(`${sourceName(activeServer.value)} could not load the stream.`);
           return;
         }
         streamState.value = "Loading…";
@@ -2036,8 +2159,8 @@ function attachHls(url, startPosition = 0) {
         streamState.value = "Loading…";
         hls.recoverMediaError();
       } else {
-        failedServers.add(activeServer.value);
-        if (!failoverToNextServer()) setStreamError("Playback failed. Try another server.");
+        failedServers.add(sourceKey(activeServer.value));
+        if (!failoverToNextServer()) setStreamError(`Playback failed on ${sourceName(activeServer.value)}. Try another source.`);
       }
     });
     // Watchdog: if playback is meant to be running but the clock has not
@@ -2046,8 +2169,8 @@ function attachHls(url, startPosition = 0) {
     let lastProgressAt = Date.now();
     let lastProgressTime = 0;
     const onProgress = () => { lastProgressAt = Date.now(); lastProgressTime = v.currentTime || 0; };
-    v.addEventListener("timeupdate", onProgress);
-    v.addEventListener("playing", onProgress);
+    v.addEventListener("timeupdate", onProgress, eventOptions);
+    v.addEventListener("playing", onProgress, eventOptions);
     // No startLoad watchdog: hls.js already times out a fragment request
     // itself (fragLoadingTimeOut) and our ERROR handler retries/fails
     // over. Calling startLoad() here aborted the still-pending segment
@@ -2060,7 +2183,7 @@ function attachHls(url, startPosition = 0) {
       v.addEventListener("loadedmetadata", () => {
         ensureAudible();
         try { v.currentTime = startPosition; } catch (_) {}
-      }, { once: true });
+      }, { once: true, signal: videoEventsController.signal });
     }
     tryPlay();
   } else {
@@ -2077,8 +2200,8 @@ function pollStatus(url) {
       if (j.status === "ready" || j.status === "ended") { clearStreamState(); recreateAttempts = 0; failedServers.clear(); retried429 = false; }
       else if (j.status === "error") {
         if (startingServer.value < 0) {
-          failedServers.add(activeServer.value);
-          if (!failoverToNextServer()) setStreamError("Playback failed. Try another server.");
+          failedServers.add(sourceKey(activeServer.value));
+          if (!failoverToNextServer()) setStreamError(`Playback failed on ${sourceName(activeServer.value)}. Try another source.`);
         }
       }
       else streamState.value = (pollStartedAt && Date.now() - pollStartedAt > 8000) ? t("stillLoading") : t("homeLoading");
@@ -2185,7 +2308,6 @@ onBeforeUnmount(() => {
 .server.busy { border-color: #05d9e8; cursor: progress; }
 .server:disabled { opacity: 0.75; cursor: progress; }
 .s-spin { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.2); border-top-color: #05d9e8; border-radius: 50%; animation: jetsam-spin 0.8s linear infinite; flex: 0 0 auto; }
-.s-q { font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #05d9e8; background: rgba(5,217,232,0.12); padding: 2px 7px; border-radius: 6px; }
 .w-none { color: rgba(255,255,255,0.6); margin-top: 22px; }
 .ep-more { margin-top: 12px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); color: #fff; font: inherit; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 10px 18px; min-height: 44px; cursor: pointer; }
 .ep-more:hover { border-color: #05d9e8; color: #05d9e8; }
@@ -2198,17 +2320,28 @@ onBeforeUnmount(() => {
 ::cue { background: rgba(0,0,0,0.75); color: #fff; font-size: 1.05em; line-height: 1.35; }
 .center-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 76px; height: 76px; border-radius: 50%; border: none; background: rgba(255,255,255,0.94); color: #000; font-size: 28px; cursor: pointer; z-index: 6; box-shadow: 0 10px 36px rgba(0,0,0,0.55); }
 .center-play:hover { transform: translate(-50%, -50%) scale(1.06); }
-.player-status { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(0,0,0,0.8); z-index: 4; }
-/* On error the overlay must never swallow clicks meant for the controls
-   under it (servers button included): only its own action buttons take
-   pointer events. */
+.skip-intro-btn { position: absolute; right: 22px; bottom: 82px; z-index: 8; display: inline-flex; align-items: center; gap: 9px; min-height: 42px; padding: 0 16px; border: 1px solid rgba(255,255,255,0.22); border-radius: 999px; background: rgba(12,10,20,0.88); color: #fff; font: inherit; font-size: 13px; font-weight: 850; cursor: pointer; box-shadow: 0 10px 32px rgba(0,0,0,0.4); backdrop-filter: blur(10px); animation: skipIntroIn .18s ease both; }
+.skip-intro-btn i { color: #05d9e8; }
+.skip-intro-btn:hover { border-color: #05d9e8; background: rgba(5,217,232,0.16); }
+@keyframes skipIntroIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+.player-status { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; background: radial-gradient(ellipse at 50% 42%, rgba(181,23,158,0.16), transparent 48%), linear-gradient(145deg, rgba(11,9,19,0.94), rgba(3,6,13,0.96)); z-index: 4; pointer-events: none; }
 .player-status.is-error { pointer-events: none; }
+.loading-orbit { position: relative; display: grid; place-items: center; width: 78px; height: 78px; border: 1px solid rgba(255,255,255,0.12); border-radius: 50%; box-shadow: 0 0 45px rgba(181,23,158,0.16), inset 0 0 28px rgba(5,217,232,0.07); }
+.loading-orbit::before, .loading-orbit::after { content: ""; position: absolute; inset: 7px; border: 2px solid transparent; border-top-color: #ff2a6e; border-right-color: rgba(5,217,232,0.8); border-radius: 50%; animation: jetsamOrbit 1.35s linear infinite; }
+.loading-orbit::after { inset: 16px; border-top-color: #05d9e8; border-right-color: rgba(181,23,158,0.65); animation-duration: 1.9s; animation-direction: reverse; }
+.loading-orbit span { width: 9px; height: 9px; border-radius: 50%; background: #fff; box-shadow: 0 0 16px #05d9e8, 0 0 28px rgba(255,42,110,0.8); }
+.loading-orbit i { position: absolute; width: 4px; height: 4px; top: 6px; left: 36px; border-radius: 50%; background: #05d9e8; box-shadow: 0 0 12px #05d9e8; }
+@keyframes jetsamOrbit { to { transform: rotate(360deg); } }
+.loading-copy { display: flex; flex-direction: column; align-items: center; gap: 7px; text-align: center; }
+.loading-eyebrow { color: rgba(255,255,255,0.43); font-size: 9px; font-weight: 900; letter-spacing: 2.8px; }
+.loading-copy strong { color: #fff; font-size: clamp(16px,2vw,20px); font-weight: 800; letter-spacing: -.3px; }
+.loading-source { color: rgba(255,255,255,0.58); font-size: 12px; }
 .status-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; pointer-events: auto; padding: 0 12px; }
 .status-btn { display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.25); color: #fff; font: inherit; font-size: 13px; font-weight: 800; border-radius: 999px; padding: 10px 16px; cursor: pointer; min-height: 44px; }
 .status-btn:hover { border-color: #05d9e8; color: #05d9e8; }
 .status-btn-primary { background: #ff2a6e; border-color: #ff2a6e; color: #fff; }
 .status-btn-primary:hover { color: #fff; filter: brightness(1.12); }
-.status-text { color: rgba(255,255,255,0.75); font-size: 14px; }
+.status-text { color: rgba(255,255,255,0.82); font-size: 14px; font-weight: 650; text-align: center; max-width: 520px; }
 .load-bar { width: min(340px, 72%); height: 5px; border-radius: 999px; background: rgba(255,255,255,0.16); overflow: hidden; }
 .load-bar span { display: block; height: 100%; width: 38%; border-radius: inherit; background: linear-gradient(90deg, #ff2a6e, #05d9e8); animation: loadSlide 1.1s ease-in-out infinite alternate; }
 @keyframes loadSlide { from { transform: translateX(-70%); } to { transform: translateX(230%); } }
@@ -2262,6 +2395,7 @@ onBeforeUnmount(() => {
 .sub-item button, .server-item button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #fff; border-radius: 10px; padding: 9px 10px; margin-top: 6px; cursor: pointer; font: inherit; font-size: 12px; }
 .sub-item.active button, .server-item.active button { border-color: #05d9e8; background: rgba(5,217,232,0.14); }
 .server-item button:disabled { opacity: 0.75; cursor: progress; }
+.server-item .sub-lang { color: rgba(255,255,255,0.94); font-size: 13px; text-transform: none; letter-spacing: 0; }
 .sub-seeds { color: rgba(255,255,255,0.55); font-size: 11px; margin-left: auto; flex: 0 0 auto; }
 .party-code { font-size: 26px; font-weight: 900; letter-spacing: 6px; text-align: center; background: rgba(255,255,255,0.07); border: 1px dashed rgba(255,255,255,0.3); border-radius: 12px; padding: 14px 8px; margin: 6px 0 12px; }
 .party-copy { width: 100%; background: #fff; color: #000; border: none; font: inherit; font-size: 13px; font-weight: 800; border-radius: 10px; padding: 11px 14px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
@@ -2320,6 +2454,7 @@ onBeforeUnmount(() => {
   .w-player, .w-placeholder { margin-top: 18px; border-radius: 10px; }
   .big-play { width: 68px; height: 68px; font-size: 24px; }
   .center-play { width: 62px; height: 62px; font-size: 22px; }
+  .skip-intro-btn { right: 12px; bottom: 66px; min-height: 40px; }
   .controls { gap: 6px; padding: 8px 8px 10px; }
   .ctl-btn { min-width: 36px; height: 36px; padding: 0 8px; font-size: 12px; }
   .ctime { font-size: 11px; }
