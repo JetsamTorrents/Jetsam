@@ -247,6 +247,16 @@ function filterKidsItems(list, req) {
 function kidsModeAllowsPublicId(req, publicId) {
   return !kidsModeEnabled(req) || isKidsSafePublicId(publicId);
 }
+function isKidsSafeTrailer(publicId, trailerId) {
+  try {
+    const row = db.prepare("SELECT kind,meta FROM catalog_cache WHERE public_id=?").get(String(publicId || ""));
+    if (!row) return false;
+    const meta = JSON.parse(row.meta || "{}");
+    if (!isKidsSafeItem({ kind: row.kind, ageRating: meta.ageRating })) return false;
+    const match = String(meta.trailerUrl || "").match(/[?&]v=([A-Za-z0-9_-]{6,20})/) || String(meta.trailerUrl || "").match(/youtu\\.be\\/([A-Za-z0-9_-]{6,20})/);
+    return !!match && match[1] === String(trailerId || "");
+  } catch (_) { return false; }
+}
 
 function currentUser(req) {
   const token = parseCookies(req).jetsam_session;
@@ -1200,14 +1210,20 @@ app.post("/api/trailer", optionalAuth, (req, res) => {
   const m = raw.match(/(?:[?&]v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{6,20})/) || raw.match(/^([A-Za-z0-9_-]{6,20})$/);
   const id = m ? m[1] : "";
   if (!id) return res.status(400).json({ error: "bad trailer id" });
-  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file` });
+  const publicId = String((req.body || {}).publicId || "");
+  if (kidsModeEnabled(req) && !isKidsSafeTrailer(publicId, id)) return res.status(403).json({ error: "Trailer unavailable in Kids Mode" });
+  const fileUrl = `/api/trailer/${id}/file${publicId ? `?publicId=${encodeURIComponent(publicId)}` : ""}`;
+  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: fileUrl });
   startTrailerJob(id);
-  res.status(202).json({ id, status: "downloading" });
+  res.status(202).json({ id, status: "downloading", url: fileUrl });
 });
 app.get("/api/trailer/:id/status", (req, res) => {
   const id = String(req.params.id || "");
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) return res.status(400).json({ error: "bad trailer id" });
-  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file` });
+  const publicId = String(req.query.publicId || "");
+  if (kidsModeEnabled(req) && !isKidsSafeTrailer(publicId, id)) return res.status(404).json({ error: "Trailer not found" });
+  const fileUrl = `/api/trailer/${id}/file${publicId ? `?publicId=${encodeURIComponent(publicId)}` : ""}`;
+  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: fileUrl });
   const job = trailerJobs.get(id);
   if (job) return res.json({ id, status: job.status, error: job.error || null });
   return res.json({ id, status: "idle" });
@@ -1215,6 +1231,7 @@ app.get("/api/trailer/:id/status", (req, res) => {
 app.get("/api/trailer/:id/file", (req, res) => {
   const id = String(req.params.id || "");
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) return res.status(400).json({ error: "bad trailer id" });
+  if (kidsModeEnabled(req) && !isKidsSafeTrailer(String(req.query.publicId || ""), id)) return res.status(404).end();
   const file = trailerFilePath(id);
   if (!file) return res.status(404).json({ error: "trailer not ready" });
   res.sendFile(file, { headers: { "Cache-Control": "public, max-age=3600" } });
