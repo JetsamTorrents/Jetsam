@@ -2079,6 +2079,10 @@ async function serveLegacyChunk(req, res, idxRaw) {
   const token = String(req.query.t || req.headers["x-stream-token"] || "");
   const row = await streams.validateToken(db, req.params.id, token);
   if (!row) return res.status(403).send("invalid or expired stream token");
+  if (await kidsModeEnabled(req) && (!row.item_key || !(await isKidsSafePublicId(row.item_key)))) {
+    await streams.destroyStream(db, req.params.id);
+    return res.status(403).send("stream unavailable in Kids Mode");
+  }
   const idx = parseInt(String(idxRaw || ""), 10);
   try {
     const info = await streams.ensureLegacyChunk(db, req.params.id, idx);
@@ -2212,7 +2216,9 @@ httpServer.on("upgrade", wrapAsyncEvent(async (req, socket, head) => {
   const pm = url.pathname.match(/^\/api\/party\/([^/]+)\/ws$/);
   if (pm) {
     const code = normalizePartyCode(decodeURIComponent(pm[1]));
-    if (!(await partyGet(code))) { socket.destroy(); return; }
+    const party = await partyGet(code);
+    if (!party) { socket.destroy(); return; }
+    if (await kidsModeEnabled(req) && (party.custom_id || !party.item_key || !(await isKidsSafePublicId(party.item_key)))) { socket.destroy(); return; }
     const cookieUser = await currentUser(req);
     let pid = null;
     if (cookieUser) pid = "u:" + cookieUser.id;
@@ -2230,6 +2236,11 @@ httpServer.on("upgrade", wrapAsyncEvent(async (req, socket, head) => {
   const token = url.searchParams.get("t") || url.searchParams.get("token") || req.headers["x-stream-token"] || "";
   const row = await streams.validateToken(db, id, String(token));
   if (!row) { socket.destroy(); return; }
+  if (await kidsModeEnabled(req) && (!row.item_key || !(await isKidsSafePublicId(row.item_key)))) {
+    await streams.destroyStream(db, id);
+    socket.destroy();
+    return;
+  }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req, id));
 }, "HTTP upgrade handler"));
 partyWss.on("connection", wrapAsyncEvent(async (ws, req, ctx) => {
