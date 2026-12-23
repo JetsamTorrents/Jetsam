@@ -86,7 +86,7 @@
       <p class="s-error">{{ error }}</p>
       <button class="btn-ghost" @click="loadShow">Retry</button>
     </div>
-    <TrailerModal v-model:open="trailerOpen" :trailer-url="item?.trailerUrl" :title="item?.title" />
+    <TrailerModal v-model:open="trailerOpen" :trailer-url="item?.trailerUrl" :title="item?.title" :public-id="item?.publicId" />
   </div>
 </template>
 
