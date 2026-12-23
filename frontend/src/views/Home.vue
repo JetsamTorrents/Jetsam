@@ -17,7 +17,7 @@
 
     <template v-else>
       <!-- featured hero banner (Netflix-style, pinned left) -->
-      <section class="hero featured" v-if="featured" @mouseenter="pauseAuto" @mouseleave="resumeAuto">
+      <section class="hero featured" v-if="featured" @mouseenter="pauseAuto" @mouseleave="resumeAuto" @touchstart.passive="onHeroTouchStart" @touchend.passive="onHeroTouchEnd" @touchcancel="cancelHeroTouch">
         <!-- All featured backdrops mount once and crossfade by opacity.
              Swapping a single keyed div every rotation aborted the
              previous backdrop's still-pending load (NS_BINDING_ABORTED
@@ -140,6 +140,7 @@ const broken = reactive({});
 const featuredIndex = ref(0);
 let heroTimer = null;
 let warmRefreshTimer = null;
+let heroTouchStart = null;
 
 // Personal rails (signed-in only): plan-to-watch, continue watching,
 // friend suggestions and recommendations.
@@ -247,6 +248,27 @@ function goSlide(i) {
   featuredIndex.value = i;
   startAuto();
 }
+function onHeroTouchStart(event) {
+  if (event.touches.length !== 1 || event.target.closest("a, button")) {
+    heroTouchStart = null;
+    return;
+  }
+  const touch = event.touches[0];
+  heroTouchStart = { x: touch.clientX, y: touch.clientY };
+}
+function onHeroTouchEnd(event) {
+  if (!heroTouchStart || !event.changedTouches.length) return;
+  const start = heroTouchStart;
+  heroTouchStart = null;
+  const touch = event.changedTouches[0];
+  const dx = touch.clientX - start.x;
+  const dy = touch.clientY - start.y;
+  if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
+  const count = featuredItems.value.length;
+  if (count < 2) return;
+  goSlide((featuredIndex.value + (dx < 0 ? 1 : -1) + count) % count);
+}
+function cancelHeroTouch() { heroTouchStart = null; }
 function pauseAuto() { stopAuto(); }
 function resumeAuto() { startAuto(); }
 
@@ -462,6 +484,7 @@ onUnmounted(() => {
 });
 </script>
 <style scoped>
+.hero.featured { touch-action: pan-y; }
 .home-error { color: #ff5a7a; }
 .hero-rate { color: #ffd24a; font-weight: 700; }
 .row-more { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; color: rgba(255,255,255,0.7); text-decoration: none; padding: 8px 4px; margin-bottom: 14px; white-space: nowrap; }
