@@ -39,6 +39,7 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
     if (req && req.user) stateCache.delete("user:" + String(req.user.id));
     if (req) {
       const cookies = parseCookies(req);
+      stateCache.delete("guest:" + (cookies.jetsam_kids_mode === "1" ? "1" : "0"));
       if (cookies.jetsam_session) {
         const hash = crypto.createHash("sha256").update(String(cookies.jetsam_session)).digest("hex");
         stateCache.delete("session:" + hash);
