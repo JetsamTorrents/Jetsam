@@ -85,7 +85,6 @@ html.theatre-mode .nav, html.theatre-mode .site-footer { display: none !importan
 .player-wrap { width: 100%; max-height: 72vh; background: #000; position: relative; }
 .player { width: 100%; height: 100%; display: block; }
 .player-status { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #000; z-index: 2; color: rgba(255,255,255,0.7); font-size: 14px; }
-.spinner { width: 42px; height: 42px; border: 3px solid rgba(255,255,255,0.15); border-top-color: #05d9e8; border-radius: 50%; animation: spin 0.9s linear infinite; }
 .watch-info { padding: 24px 32px 60px; max-width: 1200px; margin: 0 auto; width: 100%; }
 .watch-head { display: flex; gap: 28px; align-items: flex-start; margin-bottom: 8px; }
 .watch-head img.watch-poster { width: 180px; aspect-ratio: 2/3; border-radius: 12px; object-fit: cover; flex: 0 0 auto; }
@@ -110,8 +109,39 @@ html.theatre-mode .nav, html.theatre-mode .site-footer { display: none !importan
 /* SHARED STATUS / SPINNER */
 .center-status { min-height: 60vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; color: rgba(255,255,255,0.6); padding: 20px; }
 .center-status p { margin: 0; font-size: 15px; }
-.spinner { width: 40px; height: 40px; border: 3px solid rgba(255,255,255,0.15); border-top-color: #05d9e8; border-radius: 50%; animation: jetsam-spin 0.9s linear infinite; }
-@keyframes jetsam-spin { to { transform: rotate(360deg); } }
+.spinner {
+  position: relative;
+  display: inline-flex;
+  width: 40px;
+  height: 44px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: #05d9e8;
+  border: 0;
+  border-radius: 0;
+  animation: jetsam-hourglass-turn 2.4s linear infinite;
+}
+.spinner::before {
+  content: "\f251";
+  font-family: "Font Awesome 6 Free";
+  font-size: 38px;
+  font-weight: 900;
+  line-height: 1;
+  animation: jetsam-hourglass-sand 2.4s steps(1, end) infinite;
+}
+@keyframes jetsam-hourglass-turn {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes jetsam-hourglass-sand {
+  0%, 100% { content: "\f251"; }
+  25%, 75% { content: "\f252"; }
+  50% { content: "\f253"; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .spinner::before { animation: none; }
+}
 
 /* AUTH */
 .auth-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 120%, #1b0f3b, #000); }
@@ -168,7 +198,6 @@ html.light .row-title, html.light .card-name { color: #14161c !important; }
 html.light .card-meta { color: rgba(20,22,28,0.62) !important; }
 html.light .card-poster { background: #e3e8f2 !important; }
 html.light .center-status { color: rgba(20,22,28,0.65) !important; }
-html.light .spinner { border-color: rgba(20,22,28,0.15) !important; border-top-color: #05d9e8 !important; }
 html.light .site-footer { color: rgba(20,22,28,0.62) !important; border-top-color: rgba(20,22,28,0.12) !important; }
 html.light .site-footer a { color: rgba(20,22,28,0.68) !important; }
 html.light .site-footer span { color: #14161c !important; }
