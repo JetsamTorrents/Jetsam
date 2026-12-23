@@ -8,6 +8,7 @@ const config = require("./config");
 const { db, ready: databaseReady } = require("./database");
 const { parseCookies } = require("./utils/cookies");
 const catalog = require("./services/catalog");
+const { createKidsMode } = require("./services/kidsMode");
 const streams = require("./services/streamManager");
 const subtitles = require("./services/subtitles");
 
@@ -316,6 +317,17 @@ async function getSetting(key, fallback) {
 async function setSetting(key, value) {
   await db.prepare("INSERT INTO site_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, String(value ?? ""));
 }
+
+const kidsMode = createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAgeRating });
+const {
+  enabled: kidsModeEnabled,
+  safePublicId: isKidsSafePublicId,
+  allowsPublicId: kidsModeAllowsPublicId,
+  filterRows: filterKidsRows,
+  filterItems: filterKidsItems,
+  safeTrailer: isKidsSafeTrailer,
+  middleware: kidsModeGuard,
+} = kidsMode;
 function ipMatchesBlock(ip, value) {
   const clean = (s) => String(s || "").replace(/^::ffff:/, "").trim();
   const v = clean(value);
@@ -2121,6 +2133,7 @@ async function adminSettingsPayload() {
     registrationsOpen: (await getSetting("registrations_open", "1")) === "1",
     customTorrentsOpen: (await getSetting("custom_torrents_open", "1")) === "1",
     trailersOpen: (await getSetting("trailers_open", "1")) === "1",
+    kidsModeEnforced: (await getSetting("kids_mode_enforced", "0")) === "1",
     announcement: await getSetting("announcement", ""),
     maxSessions: parseInt(await getSetting("max_sessions", "4"), 10) || 4,
     maxEncodes: parseInt(await getSetting("max_encodes", "2"), 10) || 2,
@@ -2144,7 +2157,7 @@ async function adminSettingsPayload() {
 
 
 
-const routeContext = { IMG_DIR, config, subtitles, PARTY_HOST_TIMEOUT, addWatchSeconds, adminGuards, adminPublicUser, adminSettingsPayload, adminUserRow, applyRuntimeSettings, areFriends, base32Encode, catalog, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, customSources, db, destroyUserStreams, friendPair, getSetting, hashPassword, ipMatchesBlock, isAdminUser, isBannedUser, logActivity, loginChallenges, makeRecoveryCodes, makeSession, normalizePartyCode, optionalAuth, parseCookies, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, publicItems, publicUser, rateLimit, reactionTotals, recommendIds, requireAuth, requireHttpsForAuth, resolvePublicItemKey, sessionDays, setSessionCookie, setSetting, sha256, storeRecoveryCodes, streamToken, streams, suggestionRow, verifyPassword, verifyTotp };
+const routeContext = { IMG_DIR, config, subtitles, PARTY_HOST_TIMEOUT, addWatchSeconds, kidsModeEnabled, kidsModeAllowsPublicId, filterKidsRows, filterKidsItems, isKidsSafePublicId, isKidsSafeTrailer, adminGuards, adminPublicUser, adminSettingsPayload, adminUserRow, applyRuntimeSettings, areFriends, base32Encode, catalog, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, customSources, db, destroyUserStreams, friendPair, getSetting, hashPassword, ipMatchesBlock, isAdminUser, isBannedUser, logActivity, loginChallenges, makeRecoveryCodes, makeSession, normalizePartyCode, optionalAuth, parseCookies, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, publicItems, publicUser, rateLimit, reactionTotals, recommendIds, requireAuth, requireHttpsForAuth, resolvePublicItemKey, sessionDays, setSessionCookie, setSetting, sha256, storeRecoveryCodes, streamToken, streams, suggestionRow, verifyPassword, verifyTotp };
 require("./routes")(app, routeContext);
 
 app.use((req, res) => res.status(404).json({ error: "not found" }));
