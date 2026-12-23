@@ -2,7 +2,7 @@
 "use strict";
 
 module.exports = function registerSocialRoutes(app, context) {
-  const { PARTY_HOST_TIMEOUT, areFriends, catalog, crypto, customSources, db, filterKidsRows, kidsModeGuard, kidsModeAllowsPublicId, logActivity, normalizePartyCode, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, rateLimit, requireAuth, resolvePublicKeyToPublicId, resolvePublicItemKey, suggestionRow } = context;
+  const { PARTY_HOST_TIMEOUT, areFriends, catalog, crypto, customSources, db, filterKidsRows, kidsModeGuard, kidsModeAllowsPublicId, logActivity, normalizePartyCode, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, rateLimit, requireAuth, resolvePublicItemKey, suggestionRow } = context;
 
   async function partyAllowed(req, party) {
     if (!req.kidsModeEnabled) return true;
@@ -134,7 +134,7 @@ app.post("/api/suggestions", requireAuth, kidsModeGuard, async (req, res) => {
 app.post("/api/suggestions/:id/respond", requireAuth, kidsModeGuard, async (req, res) => {
   const id = Math.floor(Number(req.params.id) || 0);
   const row = await db.prepare("SELECT * FROM suggestions WHERE id=?").get(id);
-  if (!row) return res.status(404).json({ error: "Suggestion not found" });
+  if (!row || (req.kidsModeEnabled && !(await kidsModeAllowsPublicId(req, row.item_key)))) return res.status(404).json({ error: "Suggestion not found" });
   const action = String((req.body || {}).action || "");
   if (row.to_user === req.user.id) {
     if (!["accept", "decline", "watched"].includes(action)) return res.status(400).json({ error: "action accept|decline|watched required" });
@@ -248,7 +248,7 @@ app.get("/api/party/:code", kidsModeGuard, async (req, res) => {
 app.post("/api/party/:code/join", kidsModeGuard, async (req, res) => {
   const code = normalizePartyCode(req.params.code);
   const party = await partyGet(code);
-  if (!(await partyAllowed(req, party))) return res.status(404).json({ error: "Party not found" });
+  if (!party || !(await partyAllowed(req, party))) return res.status(404).json({ error: "Party not found" });
   const viewer = await partyViewer(req);
   if (!viewer) return res.status(400).json({ error: "guestId required" });
   await partyJoin(code, viewer, req.body && req.body.name);
@@ -290,7 +290,7 @@ app.post("/api/party/:code/sync", kidsModeGuard, async (req, res) => {
 app.post("/api/party/:code/chat", kidsModeGuard, async (req, res) => {
   const code = normalizePartyCode(req.params.code);
   const party = await partyGet(code);
-  if (!(await partyAllowed(req, party))) return res.status(404).json({ error: "Party not found" });
+  if (!party || !(await partyAllowed(req, party))) return res.status(404).json({ error: "Party not found" });
   const viewer = await partyViewer(req);
   if (!viewer) return res.status(400).json({ error: "identity required" });
   const member = await db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, viewer.pid);
@@ -320,7 +320,7 @@ app.post("/api/party/:code/ping", kidsModeGuard, async (req, res) => {
 app.post("/api/party/:code/claim", requireAuth, kidsModeGuard, async (req, res) => {
   const code = normalizePartyCode(req.params.code);
   const party = await partyGet(code);
-  if (!party) return res.status(404).json({ error: "Party not found" });
+  if (!party || !(await partyAllowed(req, party))) return res.status(404).json({ error: "Party not found" });
   const pid = "u:" + req.user.id;
   const member = await db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, pid);
   if (!member) return res.status(403).json({ error: "Join the party first" });
