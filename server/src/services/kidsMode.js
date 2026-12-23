@@ -87,7 +87,8 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
   async function middleware(req, res, next) {
     try {
       req.kidsModeEnabled = await enabled(req);
-      if (req.kidsModeEnabled) {
+      const safeImageRequest = req.path === "/api/image" && String(req.query && req.query.kids || "") === "1";
+      if (req.kidsModeEnabled || safeImageRequest) {
         const originalSetHeader = res.setHeader.bind(res);
         originalSetHeader("Cache-Control", "private, no-store");
         originalSetHeader("Vary", "Cookie");
@@ -102,8 +103,10 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
           }
           return originalSetHeader(name, value);
         };
-        const originalJson = res.json.bind(res);
-        res.json = (body) => originalJson(addKidsImageKey(body));
+        if (req.kidsModeEnabled) {
+          const originalJson = res.json.bind(res);
+          res.json = (body) => originalJson(addKidsImageKey(body));
+        }
       }
       next();
     } catch (error) {
