@@ -112,32 +112,32 @@ html.theatre-mode .nav, html.theatre-mode .site-footer { display: none !importan
 .spinner {
   position: relative;
   display: inline-flex;
-  width: 40px;
-  height: 44px;
+  width: 44px;
+  height: 48px;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  color: #05d9e8;
   border: 0;
   border-radius: 0;
-  animation: jetsam-hourglass-turn 2.4s linear infinite;
+  animation: jetsam-hourglass-flip 3s ease-in-out infinite;
 }
 .spinner::before {
-  content: "\f251";
-  font-family: "Font Awesome 6 Free";
+  content: "⏳";
+  font-family: system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
   font-size: 38px;
-  font-weight: 900;
+  font-weight: 400;
   line-height: 1;
-  animation: jetsam-hourglass-sand 2.4s steps(1, end) infinite;
+  animation: jetsam-hourglass-sand 3s steps(1, end) infinite;
 }
-@keyframes jetsam-hourglass-turn {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+/* Let the sand fall while upright, flip clockwise once, then hold.
+   The next cycle starts in the visually equivalent upright state. */
+@keyframes jetsam-hourglass-flip {
+  0%, 42% { transform: rotate(0deg); }
+  55%, 100% { transform: rotate(180deg); }
 }
 @keyframes jetsam-hourglass-sand {
-  0%, 100% { content: "\f251"; }
-  25%, 75% { content: "\f252"; }
-  50% { content: "\f253"; }
+  0%, 42% { content: "⏳"; }
+  43%, 100% { content: "⌛"; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spinner, .spinner::before { animation: none; }

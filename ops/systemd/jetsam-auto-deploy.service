@@ -1,0 +1,12 @@
+[Unit]
+Description=Deploy Jetsam from GitHub main after validation
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/sbin/jetsam-auto-deploy
+TimeoutStartSec=20min
+Nice=10
+IOSchedulingClass=best-effort

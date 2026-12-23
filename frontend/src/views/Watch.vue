@@ -524,6 +524,8 @@ let playbackGeneration = 0;
 let keepAliveTimer = null;
 let ws = null;
 let wsRetryTimer = null;
+let wsRetryAttempts = 0;
+let httpHeartbeatInFlight = false;
 let wsIntentionalClose = false;
 let lastSeekSentAt = 0;
 let lastSentSegment = -1;
@@ -1737,22 +1739,37 @@ function sendKeepAlive() {
     try { ws.close(); } catch (_) {}
     ws = null;
   }
+  let sentOverWs = false;
   if (wsAlive) {
     try {
       ws.send(JSON.stringify({ type: "ping", position, duration, segmentIndex, paused }));
-    } catch (_) {}
-  } else if (session.value.sessionId) {
-    // Silent HTTP fallback. This also runs while a background WebSocket
-    // reconnect is being attempted, so a dropped socket never kills the
-    // stream by itself. The server only stops the stream after a full
-    // 30 seconds with neither a WebSocket ping nor an HTTP heartbeat.
+      sentOverWs = true;
+    } catch (_) {
+      try { ws.close(); } catch (_) {}
+      ws = null;
+    }
+  }
+  if (!sentOverWs && session.value.sessionId && !httpHeartbeatInFlight) {
+    // HTTP(S) is the independent keepalive fallback when WSS is unavailable,
+    // blocked by a network, or half-open. Bound each request so one hung
+    // heartbeat cannot suppress all later attempts.
+    httpHeartbeatInFlight = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
     fetch(`/api/stream/${session.value.sessionId}/heartbeat`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-stream-token": streamToken },
       credentials: "include",
       cache: "no-store",
+      signal: controller.signal,
       body: JSON.stringify({ position, duration, segmentIndex, paused }),
-    }).then((r) => { if (r.ok) lastHttpOkAt = Date.now(); else if (r.status === 403) recreateStreamSoon(); }).catch(() => {});
+    }).then((r) => {
+      if (r.ok) lastHttpOkAt = Date.now();
+      else if (r.status === 403) recreateStreamSoon();
+    }).catch(() => {}).finally(() => {
+      clearTimeout(timeout);
+      httpHeartbeatInFlight = false;
+    });
   }
 
   // History is deliberately only written for signed-in users. Anonymous
@@ -1805,6 +1822,9 @@ function connectKeepAliveSocket() {
       const data = JSON.parse(event.data);
       if (data.type === "pong") {
         lastPongAt = Date.now();
+        // The initial connection greeting is not proof of a round-trip. Reset
+        // backoff only after the server answers an actual client heartbeat.
+        if (data.serverTime) wsRetryAttempts = 0;
       }
     } catch (_) {}
   };
@@ -1817,10 +1837,11 @@ function connectKeepAliveSocket() {
 
 function scheduleSocketRetry() {
   if (wsRetryTimer || wsIntentionalClose || !playing.value || !session.value) return;
+  const delayMs = Math.min(30000, 1500 * (2 ** Math.min(wsRetryAttempts++, 5)));
   wsRetryTimer = setTimeout(() => {
     wsRetryTimer = null;
     connectKeepAliveSocket();
-  }, 30000);
+  }, delayMs);
   if (wsRetryTimer.unref) wsRetryTimer.unref();
 }
 
@@ -1855,6 +1876,9 @@ function teardown() {
   watchAccum = 0;
   lastSeekSentAt = 0;
   lastPongAt = 0;
+  lastHttpOkAt = 0;
+  httpHeartbeatInFlight = false;
+  wsRetryAttempts = 0;
   isPaused.value = true;
   playTime.value = 0;
   playDuration.value = 0;
@@ -1913,7 +1937,7 @@ function startSourceWatchdogs(index, generation, startPosition) {
     if (v && (v.readyState >= 2 || (!v.paused && v.currentTime > startPosition + 0.5))) return;
     failedServers.add(sourceKey(index));
     if (!failoverToNextServer()) setStreamError(`${sourceName(index)} did not start. Try another source.`);
-  }, 45000);
+  }, 75000);
 
   if (stallWatchTimer) clearInterval(stallWatchTimer);
   let lastTime = Number(startPosition) || 0;
@@ -1932,7 +1956,7 @@ function startSourceWatchdogs(index, generation, startPosition) {
       lastAdvanceAt = Date.now();
       return;
     }
-    if (Date.now() - lastAdvanceAt >= 35000) {
+    if (Date.now() - lastAdvanceAt >= 75000) {
       clearInterval(stallWatchTimer);
       stallWatchTimer = null;
       failedServers.add(sourceKey(index));
@@ -2146,12 +2170,16 @@ function attachHls(url, startPosition = 0) {
     hls.loadSource(url);
     hls.attachMedia(v);
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      netRecoveries = 0;
       ensureAudible();
       if (startPosition > 5) {
         try { v.currentTime = startPosition; } catch (_) {}
       }
       tryPlay();
     });
+    // Treat network recovery as consecutive failures, not a lifetime
+    // counter: a source that has successfully delivered media has recovered.
+    hls.on(Hls.Events.FRAG_LOADED, () => { netRecoveries = 0; });
     hls.on(Hls.Events.ERROR, (_ev, d) => {
       if (!d.fatal) return;
       if (d.type === Hls.ErrorTypes.NETWORK_ERROR) {
@@ -2159,7 +2187,7 @@ function attachHls(url, startPosition = 0) {
         // that is still encoding, so repeated retries do not pile up ffmpeg
         // processes; they just wait on the same job.
         netRecoveries += 1;
-        if (netRecoveries >= 3) {
+        if (netRecoveries >= 4) {
           failedServers.add(sourceKey(activeServer.value));
           if (!failoverToNextServer()) setStreamError(`${sourceName(activeServer.value)} could not load the stream.`);
           return;

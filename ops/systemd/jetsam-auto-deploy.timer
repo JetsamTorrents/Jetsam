@@ -1,0 +1,13 @@
+[Unit]
+Description=Check Jetsam GitHub main for production updates
+
+[Timer]
+OnBootSec=2min
+OnActiveSec=2min
+OnUnitActiveSec=2min
+RandomizedDelaySec=15s
+Persistent=true
+Unit=jetsam-auto-deploy.service
+
+[Install]
+WantedBy=timers.target
