@@ -1603,6 +1603,7 @@ async function refreshHome(db) {
 }
 
 let homeRefreshPromise = null;
+let homeCacheReadPromise = null;
 
 function startHomeRefresh(db) {
   if (!homeRefreshPromise) {
@@ -1617,48 +1618,52 @@ function startHomeRefresh(db) {
 }
 
 async function getHome(db) {
-  // Serve fresh in-process data first.
   if (homeMemo.data && Date.now() - homeMemo.at < 60000) return homeMemo.data;
+  if (homeCacheReadPromise) return homeCacheReadPromise;
 
-  // MariaDB cache is the page's fast path. Never make a visitor wait for
-  // YTS/AniList/EZTV when usable catalogue rows already exist.
-  const [movies, tv, anime] = await Promise.all([
-    cachedByKind(db, "movie"),
-    cachedByKind(db, "tv"),
-    cachedByKind(db, "anime"),
-  ]);
-  const hasCachedItems = movies.length + tv.length + anime.length > 0;
+  const pending = (async () => {
+    // Coalesce cold-cache reads so concurrent visitors do not each fan out
+    // three identical MariaDB queries when the process cache expires.
+    const [movies, tv, anime] = await Promise.all([
+      cachedByKind(db, "movie"),
+      cachedByKind(db, "tv"),
+      cachedByKind(db, "anime"),
+    ]);
+    const hasCachedItems = movies.length + tv.length + anime.length > 0;
 
-  if (hasCachedItems) {
-    const result = {
-      movies: await filterSuppressed(db, movies),
-      tv: await filterSuppressed(db, tv),
-      anime: await filterSuppressed(db, groupAnimeItems(anime)),
+    if (hasCachedItems) {
+      const result = {
+        movies: await filterSuppressed(db, movies),
+        tv: await filterSuppressed(db, tv),
+        anime: await filterSuppressed(db, groupAnimeItems(anime)),
+        generatedAt: Date.now(),
+        warming: false,
+        stale: true,
+        errors: { movies: null, tv: null, anime: null },
+      };
+      homeMemo = { at: Date.now(), data: result };
+      void startHomeRefresh(db);
+      return result;
+    }
+
+    void startHomeRefresh(db);
+    return {
+      movies: [],
+      tv: [],
+      anime: [],
       generatedAt: Date.now(),
-      warming: false,
-      stale: true,
+      warming: true,
       errors: { movies: null, tv: null, anime: null },
     };
-    homeMemo = { at: Date.now(), data: result };
-    // Refresh after returning the cached rows; never leave the request waiting
-    // on an upstream catalogue.
-    void startHomeRefresh(db);
-    return result;
+  })();
+
+  homeCacheReadPromise = pending;
+  try {
+    return await pending;
+  } finally {
+    if (homeCacheReadPromise === pending) homeCacheReadPromise = null;
   }
-
-  // Brand-new or empty catalogue: return a useful, crawlable JSON state now.
-  // The frontend polls while the background refresh fills MariaDB.
-  void startHomeRefresh(db);
-  return {
-    movies: [],
-    tv: [],
-    anime: [],
-    generatedAt: Date.now(),
-    warming: true,
-    errors: { movies: null, tv: null, anime: null },
-  };
 }
-
 async function searchAll(db, q, kind) {
   const want = !kind || kind === "all" ? ["movie", "tv", "anime"] : [kind];
   const jobs = [];
