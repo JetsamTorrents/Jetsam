@@ -1386,9 +1386,8 @@ async function browseCatalog(db, kind, page, limit) {
     const visible = await filterSuppressed(db, k === "anime" ? groupAnimeItems(cached) : cached);
     return { kind: k, page: pg, limit: lim, hasMore: cached.length === lim, items: visible };
   }
-  // An empty later page means the local catalogue is exhausted. Never call
-  // an upstream API for a page that cannot exist in the local cache.
-  if (pg > 1) return { kind: k, page: pg, limit: lim, hasMore: false, items: [] };
+  // A cache miss can still occur on a fresh install or before that page
+  // has been ingested. Preserve the provider fallback for that case.
 
   let items = [];
   if (k === "movie") {
