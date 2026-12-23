@@ -928,12 +928,19 @@ function clearSubtitles() {
   activeSubtitleId.value = "";
   subsError.value = "";
 }
+function subtitleTrackUrl(s) {
+  const raw = String(s?.trackUrl || "");
+  if (!raw.startsWith("/api/subtitles/") || !item.value?.publicId) return raw;
+  const url = new URL(raw, window.location.origin);
+  url.searchParams.set("publicId", item.value.publicId);
+  return url.pathname + url.search;
+}
 async function loadSubtitle(s) {
   const v = video.value;
   if (!v || !s) return false;
   subsError.value = "";
   try {
-    const r = await fetch(s.trackUrl, { credentials: "include", cache: "no-store" });
+    const r = await fetch(subtitleTrackUrl(s), { credentials: "include", cache: "no-store" });
     const text = await r.text();
     if (!r.ok || !/-->/.test(text)) {
       subsError.value = "That subtitle could not be downloaded from its source. Try another result.";
@@ -949,7 +956,7 @@ async function loadSubtitle(s) {
   tr.kind = "subtitles";
   tr.label = s.language || "Subtitle";
   tr.srclang = normalizeLang(s.language);
-  tr.src = s.trackUrl;
+  tr.src = subtitleTrackUrl(s);
   tr.default = true;
   v.appendChild(tr);
   activeSubtitleId.value = s.id;
