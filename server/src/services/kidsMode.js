@@ -71,7 +71,7 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
       status.set(id, status.has(id) ? status.get(id) && safe : safe);
     }
     return (items || []).filter((item) => {
-      const id = String(item && (item.publicId || item.key) || "");
+      const id = String(item && item.publicId || "");
       return !!id && status.get(id) === true;
     });
   }
