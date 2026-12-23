@@ -1494,7 +1494,7 @@ app.get("/api/trailer/:id/status", kidsModeGuard, async (req, res) => {
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) return res.status(400).json({ error: "bad trailer id" });
   const publicId = String(req.query.publicId || "");
   if (req.kidsModeEnabled && !(await isKidsSafeTrailer(publicId, id))) return res.status(404).json({ error: "Trailer not found" });
-  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file` });
+  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file${publicId ? `?publicId=${encodeURIComponent(publicId)}` : ""}` });
   const job = trailerJobs.get(id);
   if (job) return res.json({ id, status: job.status, error: job.error || null });
   return res.json({ id, status: "idle" });
@@ -2103,7 +2103,8 @@ app.get("/legacy-stream/:id/movie.mp4", async (req, res) => {
   const idx = req.query.chunk != null ? String(req.query.chunk) : String(Math.floor(start / streams.SEG_TIME));
   await serveLegacyChunk(req, res, idx);
 });
-app.get("/api/subtitles/search", async (req, res) => {
+app.get("/api/subtitles/search", kidsModeGuard, async (req, res) => {
+  if (req.kidsModeEnabled && !(await kidsModeAllowsPublicId(req, String(req.query.publicId || "")))) return res.status(403).json({ error: "Subtitles unavailable in Kids Mode", results: [] });
   try {
     const results = await subtitles.searchSubtitles({
       title: String(req.query.title || ""),
@@ -2120,7 +2121,8 @@ app.get("/api/subtitles/search", async (req, res) => {
     res.status(502).json({ error: "subtitle search unavailable", results: [] });
   }
 });
-app.get("/api/subtitles/:id.vtt", async (req, res) => {
+app.get("/api/subtitles/:id.vtt", kidsModeGuard, async (req, res) => {
+  if (req.kidsModeEnabled && !(await kidsModeAllowsPublicId(req, String(req.query.publicId || "")))) return res.status(404).end();
   try {
     const vtt = await subtitles.getSubtitleVtt(req.params.id);
     res.setHeader("Content-Type", "text/vtt; charset=utf-8");
