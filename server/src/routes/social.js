@@ -9,6 +9,12 @@ module.exports = function registerSocialRoutes(app, context) {
     return !!party && !party.custom_id && !!party.item_key && await kidsModeAllowsPublicId(req, party.item_key);
   }
 
+  async function safePartyPayload(code, viewerPid, req) {
+    const payload = await partyPayload(code, viewerPid);
+    if (payload && req.kidsModeEnabled) payload.messages = [];
+    return payload;
+  }
+
 app.get("/api/users", requireAuth, async (req, res) => {
   const q = String(req.query.q || "").trim();
   if (q.length < 2) return res.json({ users: [] });
@@ -232,7 +238,7 @@ app.post("/api/party", requireAuth, kidsModeGuard, async (req, res) => {
   await db.prepare("INSERT INTO party_participants(code,pid,user_id,name,role,joined_at,last_seen) VALUES(?,?,?,?, 'host', ?, ?)")
     .run(code, hostPid, req.user.id, req.user.username, now, now);
   await logActivity(req.user.id, "party.create", { title: b.title || "Watch party", itemKey: itemKey || "" }, req);
-  res.status(201).json({ party: await partyPayload(code, hostPid), you: hostPid });
+  res.status(201).json({ party: await safePartyPayload(code, hostPid, req), you: hostPid });
 });
 
 app.get("/api/party/:code", kidsModeGuard, async (req, res) => {
@@ -240,7 +246,7 @@ app.get("/api/party/:code", kidsModeGuard, async (req, res) => {
   const viewer = await partyViewer(req);
   const party = await partyGet(code);
   if (!(await partyAllowed(req, party))) return res.status(404).json({ error: "Party not found" });
-  const p = await partyPayload(code, viewer && viewer.pid);
+  const p = await safePartyPayload(code, viewer && viewer.pid, req);
   if (!p) return res.status(404).json({ error: "Party not found" });
   res.json({ party: p });
 });
@@ -259,7 +265,7 @@ app.post("/api/party/:code/join", kidsModeGuard, async (req, res) => {
     req
   );
   await partyBroadcast(code);
-  res.json({ party: await partyPayload(code, viewer.pid), you: viewer.pid });
+  res.json({ party: await safePartyPayload(code, viewer.pid, req), you: viewer.pid });
 });
 
 app.post("/api/party/:code/sync", kidsModeGuard, async (req, res) => {
@@ -284,11 +290,12 @@ app.post("/api/party/:code/sync", kidsModeGuard, async (req, res) => {
   );
   await partyTouch(code, viewer.pid);
   await partyBroadcast(code);
-  res.json({ ok: true, party: await partyPayload(code, viewer.pid) });
+  res.json({ ok: true, party: await safePartyPayload(code, viewer.pid, req) });
 });
 
 app.post("/api/party/:code/chat", kidsModeGuard, async (req, res) => {
   const code = normalizePartyCode(req.params.code);
+  if (req.kidsModeEnabled) return res.status(403).json({ error: "Party chat is unavailable in Kids Mode" });
   const party = await partyGet(code);
   if (!party || !(await partyAllowed(req, party))) return res.status(404).json({ error: "Party not found" });
   const viewer = await partyViewer(req);
@@ -330,7 +337,7 @@ app.post("/api/party/:code/claim", requireAuth, kidsModeGuard, async (req, res) 
     return res.status(409).json({ error: "The host is still here" });
   }
   if (!(await partyPromote(code, req.user.id))) return res.status(409).json({ error: "Nothing to claim" });
-  res.json({ party: await partyPayload(code, pid), you: pid });
+  res.json({ party: await safePartyPayload(code, pid, req), you: pid });
 });
 
 app.post("/api/party/:code/invite", requireAuth, kidsModeGuard, async (req, res) => {
