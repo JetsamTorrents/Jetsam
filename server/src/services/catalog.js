@@ -1376,6 +1376,19 @@ async function browseCatalog(db, kind, page, limit) {
   const pg = Math.max(1, Math.floor(Number(page) || 1));
   const lim = Math.min(60, Math.max(1, Math.floor(Number(limit) || 48)));
   const offset = (pg - 1) * lim;
+
+  // Browsing must not wait on YTS/AniList. Jetsam already persists catalogue
+  // records in MariaDB; serve that page immediately and let Home's background
+  // refresh keep the shared cache warm. cachedSlice uses a stable title order
+  // so updated_at writes cannot move records between offset-based pages.
+  const cached = await cachedSlice(db, k, offset, lim);
+  if (cached.length) {
+    const visible = await filterSuppressed(db, k === "anime" ? groupAnimeItems(cached) : cached);
+    return { kind: k, page: pg, limit: lim, hasMore: cached.length === lim, items: visible };
+  }
+  // A cache miss can still occur on a fresh install or before that page
+  // has been ingested. Preserve the provider fallback for that case.
+
   let items = [];
   if (k === "movie") {
     try {

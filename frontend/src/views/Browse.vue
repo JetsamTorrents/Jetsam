@@ -69,6 +69,8 @@ const page = ref(0);
 const broken = reactive({});
 const sentinel = ref(null);
 let observer = null;
+let requestGeneration = 0;
+let activeController = null;
 
 const kind = computed(() => {
   const k = String(route.params.kind || "movie").toLowerCase();
@@ -118,22 +120,40 @@ async function loadMore(force = false) {
   loading.value = true;
   error.value = "";
   const next = page.value + 1;
+  const generation = requestGeneration;
+  const controller = new AbortController();
+  activeController = controller;
+  const timeout = setTimeout(() => controller.abort(), 20000);
   try {
-    const r = await fetch(`/api/catalog/browse?kind=${encodeURIComponent(kind.value)}&page=${next}&limit=48`, { credentials: "include", cache: "no-store" });
+    const r = await fetch(`/api/catalog/browse?kind=${encodeURIComponent(kind.value)}&page=${next}&limit=48`, {
+      credentials: "include",
+      cache: "no-store",
+      signal: controller.signal,
+    });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || "catalog error");
+    if (generation !== requestGeneration) return;
     const seen = new Set(items.value.map((i) => i.publicId));
     for (const it of j.items || []) {
       if (it.publicId && !seen.has(it.publicId)) { seen.add(it.publicId); items.value.push(it); }
     }
     page.value = next;
-    hasMore.value = !!j.hasMore && (j.items || []).length >= 48;
-    // A page that added only duplicates (upstream reshuffle) still advances;
-    // hasMore stays true so scrolling keeps pulling fresh pages.
+    // Trust the server's raw-page flag. Kids Mode and suppression can remove
+    // entries, so a visible page may contain fewer than 48 while more pages
+    // still exist.
+    hasMore.value = !!j.hasMore;
   } catch (e) {
-    error.value = e.message || "Failed to load";
+    if (generation === requestGeneration) {
+      error.value = e.name === "AbortError"
+        ? "The catalogue request timed out. Please retry."
+        : (e.message || "Failed to load");
+    }
   } finally {
-    loading.value = false;
+    clearTimeout(timeout);
+    if (generation === requestGeneration) {
+      if (activeController === controller) activeController = null;
+      loading.value = false;
+    }
   }
 }
 
@@ -147,6 +167,9 @@ function observeSentinel() {
 }
 
 function reset() {
+  requestGeneration += 1;
+  if (activeController) activeController.abort();
+  activeController = null;
   items.value = [];
   page.value = 0;
   hasMore.value = true;
@@ -158,7 +181,8 @@ function reset() {
     url: window.location.href,
     robots: "noindex,follow",
   });
-  loadMore(true).then(observeSentinel);
+  const generation = requestGeneration;
+  loadMore(true).then(() => { if (generation === requestGeneration) observeSentinel(); });
 }
 
 watch(() => route.params.kind, reset);
