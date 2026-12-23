@@ -259,7 +259,7 @@ app.get("/api/auth/export", requireHttpsForAuth, requireAuth, kidsModeGuard, asy
     });
     const safeRows = await filterKidsRows(parsed.filter((x) => x.item_key), req);
     const safeKeys = new Set(safeRows.map((x) => x.item_key));
-    data.activity = parsed.filter((x) => !x.item_key || safeKeys.has(x.item_key)).map((x) => x.row);
+    data.activity = parsed.filter((x) => x.item_key ? safeKeys.has(x.item_key) : !String(x.row.type || "").startsWith("party.")).map((x) => x.row);
   }
   await logActivity(req.user.id, "auth.export", {}, req);
   res.setHeader("Content-Type", "application/json");
