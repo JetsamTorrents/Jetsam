@@ -2,7 +2,7 @@
 "use strict";
 
 module.exports = function registerKidsModeRoutes(app, context) {
-  const { db, getSetting, optionalAuth, requireHttpsForAuth, parseCookies } = context;
+  const { db, getSetting, invalidateKidsMode, optionalAuth, requireHttpsForAuth, parseCookies } = context;
   const COOKIE = "jetsam_kids_mode";
   const COOKIE_AGE = 31536000;
 
@@ -49,9 +49,11 @@ module.exports = function registerKidsModeRoutes(app, context) {
       await db.prepare("INSERT INTO user_preferences(user_id,kids_mode,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET kids_mode=excluded.kids_mode,updated_at=excluded.updated_at")
         .run(req.user.id, enabled ? 1 : 0, Date.now());
       clearGuestPreference(req, res);
+      if (invalidateKidsMode) invalidateKidsMode(req);
     } else {
       setGuestPreference(req, res, enabled);
     }
+    if (invalidateKidsMode) invalidateKidsMode(req);
     res.json({ enabled, enforced: false, accountSaved: !!req.user });
   });
 };
