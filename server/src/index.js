@@ -327,6 +327,8 @@ const {
   filterItems: filterKidsItems,
   safeTrailer: isKidsSafeTrailer,
   middleware: kidsModeGuard,
+  invalidate: invalidateKidsMode,
+  invalidateAll: invalidateAllKidsMode,
 } = kidsMode;
 function ipMatchesBlock(ip, value) {
   const clean = (s) => String(s || "").replace(/^::ffff:/, "").trim();
@@ -2193,7 +2195,7 @@ async function adminSettingsPayload() {
 
 
 
-const routeContext = { IMG_DIR, config, subtitles, PARTY_HOST_TIMEOUT, addWatchSeconds, kidsModeGuard, kidsModeEnabled, kidsModeAllowsPublicId, filterKidsRows, filterKidsItems, isKidsSafePublicId, isKidsSafeTrailer, adminGuards, adminPublicUser, adminSettingsPayload, adminUserRow, applyRuntimeSettings, areFriends, base32Encode, catalog, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, customSources, db, destroyUserStreams, friendPair, getSetting, hashPassword, ipMatchesBlock, isAdminUser, isBannedUser, logActivity, loginChallenges, makeRecoveryCodes, makeSession, normalizePartyCode, optionalAuth, parseCookies, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, publicItems, publicUser, rateLimit, reactionTotals, recommendIds, requireAuth, requireHttpsForAuth, resolvePublicItemKey, sessionDays, setSessionCookie, setSetting, sha256, storeRecoveryCodes, streamToken, streams, suggestionRow, verifyPassword, verifyTotp };
+const routeContext = { IMG_DIR, config, subtitles, PARTY_HOST_TIMEOUT, addWatchSeconds, kidsModeGuard, kidsModeEnabled, invalidateKidsMode, invalidateAllKidsMode, kidsModeAllowsPublicId, filterKidsRows, filterKidsItems, isKidsSafePublicId, isKidsSafeTrailer, adminGuards, adminPublicUser, adminSettingsPayload, adminUserRow, applyRuntimeSettings, areFriends, base32Encode, catalog, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, customSources, db, destroyUserStreams, friendPair, getSetting, hashPassword, ipMatchesBlock, isAdminUser, isBannedUser, logActivity, loginChallenges, makeRecoveryCodes, makeSession, normalizePartyCode, optionalAuth, parseCookies, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, publicItems, publicUser, rateLimit, reactionTotals, recommendIds, requireAuth, requireHttpsForAuth, resolvePublicItemKey, sessionDays, setSessionCookie, setSetting, sha256, storeRecoveryCodes, streamToken, streams, suggestionRow, verifyPassword, verifyTotp };
 require("./routes")(app, routeContext);
 
 app.use((req, res) => res.status(404).json({ error: "not found" }));
