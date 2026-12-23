@@ -8,7 +8,7 @@ const config = require("./config");
 const { db, ready: databaseReady } = require("./database");
 const { parseCookies } = require("./utils/cookies");
 const catalog = require("./services/catalog");
-const { createKidsMode } = require("./services/kidsMode");
+const { createKidsMode, isKidsSafeItem } = require("./services/kidsMode");
 const streams = require("./services/streamManager");
 const subtitles = require("./services/subtitles");
 
@@ -724,7 +724,7 @@ app.get("/api/catalog/browse", kidsModeGuard, async (req, res) => {
   try {
     const r = await catalog.browseCatalog(db, kind, req.query.page, req.query.limit);
     const items = filterKidsItems(r.items, req);
-    res.json({ kind: r.kind, page: r.page, hasMore: req.kidsModeEnabled ? items.length === Number(req.query.limit || 24) && r.hasMore : r.hasMore, items: publicItems(items) });
+    res.json({ kind: r.kind, page: r.page, hasMore: r.hasMore, items: publicItems(items) });
   } catch (e) {
     res.status(502).json({ error: "catalog unavailable", items: [], hasMore: false });
   }
@@ -774,7 +774,7 @@ app.get("/api/item/:publicId", kidsModeGuard, async (req, res) => {
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) return res.status(400).json({ error: "invalid item id" });
   try {
     const item = await catalog.getItemByPublicId(db, publicId, Math.floor(Number(req.query.ep) || 0) || undefined);
-    if (!item) return res.status(404).json({ error: "Title not found" });
+    if (!item || (req.kidsModeEnabled && !isKidsSafeItem(item, normalizeAgeRating))) return res.status(404).json({ error: "Title not found" });
     let out = item;
     // Grouped anime: merge sibling season entries into one detail page,
     // with episodes tagged by their season (Season 1 / Season 2 parts).
