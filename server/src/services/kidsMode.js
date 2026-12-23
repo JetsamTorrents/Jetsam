@@ -89,6 +89,8 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
       req.kidsModeEnabled = await enabled(req);
       if (req.kidsModeEnabled) {
         const originalSetHeader = res.setHeader.bind(res);
+        originalSetHeader("Cache-Control", "private, no-store");
+        originalSetHeader("Vary", "Cookie");
         res.setHeader = (name, value) => {
           const key = String(name).toLowerCase();
           if (key === "cache-control") value = "private, no-store";
