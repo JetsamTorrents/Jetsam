@@ -85,6 +85,41 @@ test("guest cookie enables Kids Mode and unknown catalogue ratings fail closed",
   assert.equal(await kids.safePublicId("unknown-public-id-001"), false);
 });
 
+test("concurrent requests share one Kids Mode state lookup", async () => {
+  const db = makeDb();
+  let settingReads = 0;
+  let userReads = 0;
+  const kids = createKidsMode({
+    db,
+    getSetting: async (_key, fallback) => {
+      settingReads += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return fallback;
+    },
+    currentUser: async () => {
+      userReads += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return null;
+    },
+    parseCookies: (req) => req.cookies || {},
+    normalizeAgeRating,
+  });
+  const req = { cookies: {} };
+  const results = await Promise.all(Array.from({ length: 32 }, () => kids.enabled(req)));
+  assert.deepEqual(results, Array(32).fill(false));
+  assert.equal(settingReads, 1);
+  assert.equal(userReads, 1);
+
+  await kids.enabled(req);
+  assert.equal(settingReads, 1);
+  assert.equal(userReads, 1);
+
+  kids.invalidate(req);
+  await kids.enabled(req);
+  assert.equal(settingReads, 2);
+  assert.equal(userReads, 2);
+});
+
 test("guest opt-in migrates to a signed-in account without overriding an existing preference", async () => {
   const db = makeDb();
   const kids = createKidsMode({
