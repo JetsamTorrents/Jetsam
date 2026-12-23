@@ -123,7 +123,7 @@ html.theatre-mode .nav, html.theatre-mode .site-footer { display: none !importan
   animation: jetsam-hourglass-turn 2.4s linear infinite;
 }
 .spinner::before {
-  content: "\\f254";
+  content: "\f254";
   font-family: "Font Awesome 6 Free";
   font-size: 38px;
   font-weight: 900;
