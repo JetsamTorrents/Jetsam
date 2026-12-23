@@ -8,7 +8,7 @@ const config = require("./config");
 const { db, ready: databaseReady } = require("./database");
 const { parseCookies } = require("./utils/cookies");
 const catalog = require("./services/catalog");
-const { createKidsMode, isKidsSafeItem } = require("./services/kidsMode");
+const { createKidsMode } = require("./services/kidsMode");
 const streams = require("./services/streamManager");
 const subtitles = require("./services/subtitles");
 
@@ -576,7 +576,7 @@ app.get("/api/seo-page/item/:publicId", kidsModeGuard, async (req, res) => {
   }
   try {
     const item = await catalog.getItemByPublicId(db, publicId);
-    if (!item || (req.kidsModeEnabled && !isKidsSafeItem(item, normalizeAgeRating))) {
+    if (!item || (req.kidsModeEnabled && !(await isKidsSafePublicId(publicId)))) {
       const missing = seoDocument({
         title: "Title not found · Jetsam",
         description: "This title is not present in the current Jetsam catalogue.",
