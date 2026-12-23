@@ -80,7 +80,7 @@ app.get("/api/favorites", requireAuth, kidsModeGuard, async (req, res) => {
   const lookup = db.prepare("SELECT kind,title,poster FROM catalog_cache WHERE public_id=?");
   for (const r of rows) {
     try {
-      const c = lookup.get(r.item_key);
+      const c = await lookup.get(r.item_key);
       if (c) { r.kind = c.kind || r.kind; r.title = c.title || r.title; r.poster = c.poster ? `/api/image?id=${encodeURIComponent(r.item_key)}` : (r.poster && String(r.poster).includes("/api/image?") ? r.poster : null); }
     } catch (_) {}
   }
@@ -161,9 +161,11 @@ app.get("/api/reactions", optionalAuth, kidsModeGuard, async (req, res) => {
   const mine = {};
   if (req.user) {
     try {
-      for (const r of await db.prepare("SELECT item_key,value FROM reactions WHERE user_id=?").all(req.user.id)) mine[r.item_key] = r.value;
+      const rows = await filterKidsRows(await db.prepare("SELECT item_key,value FROM reactions WHERE user_id=?").all(req.user.id), req);
+      for (const r of rows) mine[r.item_key] = r.value;
     } catch (_) {}
   }
+  if (req.kidsModeEnabled && itemKey && !(await kidsModeAllowsPublicId(req, itemKey))) return res.json({ mine, itemKey, totals: {}, you: 0 });
   if (!itemKey) return res.json({ mine, totals: {} });
   res.json({ mine, itemKey, totals: await reactionTotals(itemKey), you: mine[itemKey] || 0 });
 });
