@@ -231,7 +231,7 @@ app.post("/api/party", requireAuth, kidsModeGuard, async (req, res) => {
   );
   await db.prepare("INSERT INTO party_participants(code,pid,user_id,name,role,joined_at,last_seen) VALUES(?,?,?,?, 'host', ?, ?)")
     .run(code, hostPid, req.user.id, req.user.username, now, now);
-  await logActivity(req.user.id, "party.create", { title: b.title || "Watch party" }, req);
+  await logActivity(req.user.id, "party.create", { title: b.title || "Watch party", itemKey: itemKey || "" }, req);
   res.status(201).json({ party: await partyPayload(code, hostPid), you: hostPid });
 });
 
