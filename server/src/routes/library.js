@@ -16,6 +16,13 @@ app.get("/api/history", requireAuth, kidsModeGuard, async (req, res) => {
     } catch (_) {}
   }
   await catalog.enrichHistory(db, rows);
+  if (req.kidsModeEnabled) {
+    for (const row of rows) {
+      if (row.showId && !(await kidsModeAllowsPublicId(req, row.showId))) {
+        row.showId = null; row.showTitle = null; row.showPoster = null;
+      }
+    }
+  }
   res.json({ history: rows });
 });
 
