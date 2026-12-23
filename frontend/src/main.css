@@ -123,37 +123,24 @@ html.theatre-mode .nav, html.theatre-mode .site-footer { display: none !importan
   animation: jetsam-hourglass-turn 2.4s linear infinite;
 }
 .spinner::before {
-  content: "\f254";
+  content: "\f251";
   font-family: "Font Awesome 6 Free";
   font-size: 38px;
   font-weight: 900;
   line-height: 1;
-}
-.spinner::after {
-  content: "";
-  position: absolute;
-  top: 42%;
-  left: 50%;
-  width: 2px;
-  height: 0;
-  border-radius: 2px;
-  background: currentColor;
-  opacity: 0;
-  transform: translateX(-50%);
-  animation: jetsam-sand-fall 0.8s ease-in-out infinite;
+  animation: jetsam-hourglass-sand 2.4s steps(1, end) infinite;
 }
 @keyframes jetsam-hourglass-turn {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
-@keyframes jetsam-sand-fall {
-  0%, 15% { top: 42%; height: 0; opacity: 0; }
-  30%, 75% { top: 46%; height: 8px; opacity: 1; }
-  100% { top: 58%; height: 0; opacity: 0; }
+@keyframes jetsam-hourglass-sand {
+  0%, 100% { content: "\f251"; }
+  25%, 75% { content: "\f252"; }
+  50% { content: "\f253"; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spinner, .spinner::after { animation: none; }
-  .spinner::after { top: 50%; height: 6px; opacity: 1; }
+  .spinner, .spinner::before { animation: none; }
 }
 
 /* AUTH */
