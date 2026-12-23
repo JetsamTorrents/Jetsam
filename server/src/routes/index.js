@@ -2,6 +2,7 @@
 "use strict";
 
 const registerSystemRoutes = require("./system");
+const registerKidsModeRoutes = require("./kids-mode");
 const registerAuthRoutes = require("./auth");
 const registerLibraryRoutes = require("./library");
 const registerSocialRoutes = require("./social");
@@ -10,6 +11,7 @@ const registerAdminSystemRoutes = require("./admin-system");
 
 module.exports = function registerRoutes(app, context) {
   registerSystemRoutes(app, context);
+  registerKidsModeRoutes(app, context);
   registerAuthRoutes(app, context);
   registerLibraryRoutes(app, context);
   registerSocialRoutes(app, context);

@@ -211,7 +211,7 @@
                 </ul>
               </div>
 
-              <div class="party-chat">
+              <div v-if="!kidsMode.enabled" class="party-chat">
                 <div class="party-chat-log" ref="partyChatLog">
                   <p v-for="m in partyMessages" :key="m.id" :class="{ sys: m.pid === 'system' }">
                     <strong v-if="m.pid !== 'system'">{{ m.name }}</strong> {{ m.body }}
@@ -312,7 +312,7 @@
       <p class="home-error">{{ error }}</p>
       <button class="btn-ghost" @click="loadItem">Retry</button>
     </div>
-    <TrailerModal v-model:open="trailerOpen" :trailer-url="item?.trailerUrl" :title="item?.title" />
+    <TrailerModal v-model:open="trailerOpen" :trailer-url="item?.trailerUrl" :title="item?.title" :public-id="item?.publicId" />
   </div>
 </template>
 <script setup>
@@ -320,6 +320,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from "vue"
 import { useRoute, useRouter } from "vue-router";
 import Hls from "hls.js";
 import { useAuth } from "../stores/auth";
+import { useKidsMode } from "../stores/kidsMode";
 import { setPageMeta, itemJsonLd, absoluteUrl, formatRating, formatEpisodeCount } from "../utils/meta";
 import { flagSvg, LANG_NATIVE } from "../utils/flags";
 import { t } from "../utils/i18n";
@@ -341,6 +342,7 @@ import {
 const route = useRoute();
 const router = useRouter();
 const auth = useAuth();
+const kidsMode = useKidsMode();
 const video = ref(null);
 const item = ref(null);
 const customMeta = ref(null);
@@ -928,12 +930,19 @@ function clearSubtitles() {
   activeSubtitleId.value = "";
   subsError.value = "";
 }
+function subtitleTrackUrl(s) {
+  const raw = String(s?.trackUrl || "");
+  if (!raw.startsWith("/api/subtitles/") || !item.value?.publicId) return raw;
+  const url = new URL(raw, window.location.origin);
+  url.searchParams.set("publicId", item.value.publicId);
+  return url.pathname + url.search;
+}
 async function loadSubtitle(s) {
   const v = video.value;
   if (!v || !s) return false;
   subsError.value = "";
   try {
-    const r = await fetch(s.trackUrl, { credentials: "include", cache: "no-store" });
+    const r = await fetch(subtitleTrackUrl(s), { credentials: "include", cache: "no-store" });
     const text = await r.text();
     if (!r.ok || !/-->/.test(text)) {
       subsError.value = "That subtitle could not be downloaded from its source. Try another result.";
@@ -949,7 +958,7 @@ async function loadSubtitle(s) {
   tr.kind = "subtitles";
   tr.label = s.language || "Subtitle";
   tr.srclang = normalizeLang(s.language);
-  tr.src = s.trackUrl;
+  tr.src = subtitleTrackUrl(s);
   tr.default = true;
   v.appendChild(tr);
   activeSubtitleId.value = s.id;
@@ -988,6 +997,7 @@ async function searchSubtitles() {
   subsError.value = "";
   try {
     const qs = new URLSearchParams({ title: item.value.title || "", lang: subLang.value, pref: preferredLang2 });
+    if (item.value.publicId) qs.set("publicId", item.value.publicId);
     if (item.value.imdbId) qs.set("imdb", item.value.imdbId);
     if (item.value.year) qs.set("year", String(item.value.year));
     if (item.value.season) qs.set("season", String(item.value.season));
@@ -1209,6 +1219,7 @@ function stopParty(destroyStream) {
   if (destroyStream) { /* stream stays; leaving party does not stop watching */ }
 }
 async function sendPartyChat() {
+  if (kidsMode.enabled) return;
   const text = partyChatInput.value.trim();
   if (!text || !partyCode.value) return;
   partyChatInput.value = "";

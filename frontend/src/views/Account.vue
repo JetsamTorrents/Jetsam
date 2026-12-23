@@ -12,6 +12,15 @@
       <template v-else>
         <p v-if="msg" class="acc-msg" role="status">{{ msg }}</p>
         <p v-if="err" class="acc-error">{{ err }}</p>
+        <section class="acc-card">
+          <h2>{{ t("kidsMode") }}</h2>
+          <p class="acc-hint">{{ t("kidsModeDesc") }}</p>
+          <p class="acc-hint" v-if="kidsMode.enforced">{{ t("kidsModeEnforced") }}</p>
+          <button type="button" class="acc-btn" :class="{ ghost: !kidsMode.enabled }" :disabled="kidsMode.busy || kidsMode.enforced" @click="kidsMode.setEnabled(!kidsMode.enabled)">
+            {{ kidsMode.enabled ? t("kidsModeTurnOff") : t("kidsModeTurnOn") }}
+          </button>
+          <p v-if="kidsMode.accountSaved" class="acc-hint">{{ t("kidsModeAccountSaved") }}</p>
+        </section>
 
         <section class="acc-card">
           <h2>{{ t("profileSection") }}</h2>
@@ -117,10 +126,12 @@
 import { ref, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { useAuth } from "../stores/auth";
+import { useKidsMode } from "../stores/kidsMode";
 import QRCode from "qrcode";
 import { t } from "../utils/i18n";
 
 const auth = useAuth();
+const kidsMode = useKidsMode();
 const router = useRouter();
 const msg = ref("");
 const err = ref("");
@@ -322,6 +333,7 @@ async function deleteAccount() {
 }
 onMounted(async () => {
   try { await auth.fetchMe(); } catch (_) {}
+  await kidsMode.fetchState();
   if (auth.user) { loadSessions(); loadActivity(); load2faStatus(); }
 });
 </script>

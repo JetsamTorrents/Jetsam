@@ -2,7 +2,7 @@
 "use strict";
 
 module.exports = function registerAuthRoutes(app, context) {
-  const { base32Encode, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, db, getSetting, hashPassword, isBannedUser, logActivity, loginChallenges, makeRecoveryCodes, makeSession, parseCookies, publicUser, rateLimit, requireAuth, requireHttpsForAuth, setSessionCookie, sha256, storeRecoveryCodes, verifyPassword, verifyTotp } = context;
+  const { base32Encode, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, db, filterKidsRows, getSetting, hashPassword, isBannedUser, kidsModeGuard, logActivity, loginChallenges, makeRecoveryCodes, makeSession, parseCookies, publicUser, rateLimit, requireAuth, requireHttpsForAuth, setSessionCookie, sha256, storeRecoveryCodes, verifyPassword, verifyTotp } = context;
 
 app.post("/api/auth/register", requireHttpsForAuth, async (req, res) => {
   if ((await getSetting("registrations_open", "1")) !== "1") return res.status(403).json({ error: "Registrations are closed" });
@@ -211,7 +211,7 @@ app.post("/api/auth/change-username", requireHttpsForAuth, requireAuth, async (r
   res.json({ ok: true, user: publicUser(await db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id)) });
 });
 
-app.get("/api/auth/export", requireHttpsForAuth, requireAuth, async (req, res) => {
+app.get("/api/auth/export", requireHttpsForAuth, requireAuth, kidsModeGuard, async (req, res) => {
   const user = await db.prepare("SELECT id,username,email,created_at FROM users WHERE id=?").get(req.user.id);
   const get = async (sql, ...args) => { try { return await db.prepare(sql).all(...args); } catch (_) { return []; } };
   const data = {
@@ -248,6 +248,19 @@ app.get("/api/auth/export", requireHttpsForAuth, requireAuth, async (req, res) =
       req.user.id
     ),
   };
+  if (req.kidsModeEnabled) {
+    data.history = await filterKidsRows(data.history, req);
+    data.favorites = await filterKidsRows(data.favorites, req);
+    data.watchlist = await filterKidsRows(data.watchlist, req);
+    data.reactions = await filterKidsRows(data.reactions, req);
+    const parsed = data.activity.map((row) => {
+      try { return { row, item_key: JSON.parse(row.meta || "{}").itemKey || "" }; }
+      catch (_) { return { row, item_key: "" }; }
+    });
+    const safeRows = await filterKidsRows(parsed.filter((x) => x.item_key), req);
+    const safeKeys = new Set(safeRows.map((x) => x.item_key));
+    data.activity = parsed.filter((x) => x.item_key ? safeKeys.has(x.item_key) : !x.row.title).map((x) => x.row);
+  }
   await logActivity(req.user.id, "auth.export", {}, req);
   res.setHeader("Content-Type", "application/json");
   res.setHeader("Content-Disposition", 'attachment; filename="jetsam-export.json"');

@@ -176,6 +176,8 @@
           <label class="acc-check"><input v-model="settingsForm.registrationsOpen" type="checkbox" /> {{ t("adminRegistrations") }}</label>
           <label class="acc-check"><input v-model="settingsForm.customTorrentsOpen" type="checkbox" /> {{ t("adminCustomTorrents") }}</label>
           <label class="acc-check"><input v-model="settingsForm.trailersOpen" type="checkbox" /> {{ t("adminTrailers") }}</label>
+          <label class="acc-check"><input v-model="settingsForm.kidsModeEnforced" type="checkbox" /> {{ t("adminKidsModeEnforced") }}</label>
+          <p class="user-meta">{{ t("adminKidsModeEnforcedDesc") }}</p>
           <div class="settings-grid">
             <div>
               <label class="acc-label" for="maxSessions">{{ t("adminMaxSessions") }}</label>
@@ -321,7 +323,7 @@ const catalogQuery = ref("");
 const catalogItems = ref([]);
 const catalogArm = ref(null);
 const purgeArm = ref(false);
-const settingsForm = ref({ maintenance: false, registrationsOpen: true, customTorrentsOpen: true, trailersOpen: true, announcement: "", maxSessions: 4, maxEncodes: 2, sessionDays: 30 });
+const settingsForm = ref({ maintenance: false, registrationsOpen: true, customTorrentsOpen: true, trailersOpen: true, kidsModeEnforced: false, announcement: "", maxSessions: 4, maxEncodes: 2, sessionDays: 30 });
 const streams = ref([]);
 const killAllArm = ref(false);
 const parties = ref([]);
@@ -396,6 +398,7 @@ async function loadSettings() {
     registrationsOpen: !!s.registrationsOpen,
     customTorrentsOpen: s.customTorrentsOpen !== false,
     trailersOpen: s.trailersOpen !== false,
+    kidsModeEnforced: !!s.kidsModeEnforced,
     announcement: s.announcement || "",
     maxSessions: s.maxSessions ?? 4,
     maxEncodes: s.maxEncodes ?? 2,

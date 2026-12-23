@@ -37,6 +37,7 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   trailerUrl: { type: String, default: "" },
   title: { type: String, default: "" },
+  publicId: { type: String, default: "" },
 });
 const emit = defineEmits(["update:open"]);
 const state = ref("idle"); // idle | preparing | ready | error
@@ -65,12 +66,12 @@ function close() {
 function onKey(e) { if (e.key === "Escape") close(); }
 async function pollOnce(id) {
   try {
-    const r = await fetch(`/api/trailer/${encodeURIComponent(id)}/status`, { credentials: "include", cache: "no-store" });
+    const r = await fetch(`/api/trailer/${encodeURIComponent(id)}/status?publicId=${encodeURIComponent(props.publicId)}`, { credentials: "include", cache: "no-store" });
     const j = await r.json();
     if (!props.open) return;
     if (j.status === "ready") {
       stopPoll();
-      fileUrl.value = j.url || `/api/trailer/${encodeURIComponent(id)}/file`;
+      fileUrl.value = j.url || `/api/trailer/${encodeURIComponent(id)}/file?publicId=${encodeURIComponent(props.publicId)}`;
       state.value = "ready";
     } else if (j.status === "error") {
       stopPoll();
@@ -92,12 +93,12 @@ async function startLoad() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id, publicId: props.publicId }),
     });
     const j = await r.json().catch(() => ({}));
     if (!props.open) return;
     if (j.status === "ready") {
-      fileUrl.value = j.url || `/api/trailer/${encodeURIComponent(id)}/file`;
+      fileUrl.value = j.url || `/api/trailer/${encodeURIComponent(id)}/file?publicId=${encodeURIComponent(props.publicId)}`;
       state.value = "ready";
       return;
     }

@@ -301,6 +301,7 @@ async function initialize() {
 
   await ensureColumn("stream_sessions", "position", "REAL NOT NULL DEFAULT 0");
   await ensureColumn("stream_sessions", "duration", "REAL NOT NULL DEFAULT 0");
+  await ensureColumn("stream_sessions", "item_key", provider === "mysql" || provider === "mariadb" ? "VARCHAR(191)" : "TEXT");
 
   await ensureColumn("parties", "host_pid", provider === "mysql" || provider === "mariadb" ? "VARCHAR(191)" : "TEXT");
   await ensureColumn("parties", "host_seen", "INTEGER NOT NULL DEFAULT 0");
