@@ -73,7 +73,7 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
 
   function addKidsImageKey(value) {
     if (typeof value === "string") {
-      return value.replace(/\\/api\\/image\\?[^"'\\s]+/g, (url) => url.includes("kids=1") ? url : url + "&kids=1");
+      return value.replace(/\/api\/image\?[^"'\s]+/g, (url) => url.includes("kids=1") ? url : url + "&kids=1");
     }
     if (Array.isArray(value)) return value.map(addKidsImageKey);
     if (value && typeof value === "object") {
