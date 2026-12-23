@@ -119,28 +119,28 @@ html.theatre-mode .nav, html.theatre-mode .site-footer { display: none !importan
   justify-content: center;
   border: 0;
   border-radius: 0;
-  animation: jetsam-hourglass-flip 3s ease-in-out infinite;
 }
 .spinner::before {
-  content: "⏳";
-  font-family: system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
-  font-size: 38px;
-  font-weight: 400;
+  /* Font Awesome 6 Free: fa-hourglass-start / fa-hourglass-end. */
+  content: "\f251";
+  font-family: "Font Awesome 6 Free";
+  font-size: 36px;
+  font-weight: 900;
   line-height: 1;
-  animation: jetsam-hourglass-sand 3s steps(1, end) infinite;
+  color: #fff;
+  text-shadow: 0 0 14px rgba(255,42,110,0.5);
+  transform-origin: center;
+  animation: jetsam-hourglass-cycle 2.6s ease-in-out infinite;
 }
-/* Let the sand fall while upright, flip clockwise once, then hold.
-   The next cycle starts in the visually equivalent upright state. */
-@keyframes jetsam-hourglass-flip {
-  0%, 42% { transform: rotate(0deg); }
-  55%, 100% { transform: rotate(180deg); }
-}
-@keyframes jetsam-hourglass-sand {
-  0%, 42% { content: "⏳"; }
-  43%, 100% { content: "⌛"; }
+/* Hold upright, flip to the inverted/sand-finished glyph, then rotate back
+   upright. This is a deliberate two-way flip, not a continuous spin. */
+@keyframes jetsam-hourglass-cycle {
+  0%, 18% { content: "\f251"; transform: rotate(0deg); }
+  42%, 58% { content: "\f253"; transform: rotate(180deg); }
+  82%, 100% { content: "\f251"; transform: rotate(0deg); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spinner, .spinner::before { animation: none; }
+  .spinner::before { animation: none; }
 }
 
 /* AUTH */

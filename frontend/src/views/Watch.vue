@@ -167,6 +167,15 @@
               <button type="button" @click="serverPanelOpen = false" aria-label="Close servers">×</button>
             </div>
             <p class="subs-note">{{ t("switchingNote") }}</p>
+            <div class="transport-row">
+              <label for="playback-transport">Playback transport <span class="transport-active">Active: {{ activeTransport.toUpperCase() }}</span></label>
+              <select id="playback-transport" v-model="transportPreference" aria-label="Playback transport">
+                <option value="auto">Auto (HLS → WSS)</option>
+                <option value="hls">HLS</option>
+                <option value="wss">WSS / MSE</option>
+                <option value="webrtc" :disabled="!webrtcAvailable">WebRTC{{ webrtcAvailable ? "" : " (not available on this VPS)" }}</option>
+              </select>
+            </div>
             <div v-for="(m, i) in servers" :key="i" class="sub-item server-item" :class="{ active: i === activeServer }">
               <button type="button" :disabled="startingServer === i" @click="pickServer(i)">
                 <span v-if="startingServer === i" class="s-spin" aria-hidden="true"></span>
@@ -378,6 +387,14 @@ function clearStreamState() {
 }
 const resumeTime = ref(0);
 const startingServer = ref(-1);
+const transportPreference = ref((() => {
+  try {
+    const saved = localStorage.getItem("jetsam-playback-transport");
+    return ["auto", "hls", "wss"].includes(saved) ? saved : "auto";
+  } catch (_) { return "auto"; }
+})());
+const activeTransport = ref("hls");
+const webrtcAvailable = ref(false);
 const playerWrap = ref(null);
 const progressBar = ref(null);
 const isPaused = ref(true);
@@ -514,6 +531,9 @@ let controlsTimer = null;
 let subTrackObj = null;
 let subRenderTimer = null;
 let hls = null;
+let mpegtsPlayer = null;
+let mpegtsModulePromise = null;
+let wssFallbackTried = false;
 let videoEventsController = null;
 let pollTimer = null;
 let stallWatchTimer = null;
@@ -1423,6 +1443,30 @@ function currentPosition() {
   if (v && Number.isFinite(v.currentTime) && v.currentTime > 0) return v.currentTime;
   return Math.max(0, Number(resumeTime.value) || 0);
 }
+watch(transportPreference, (next) => {
+  try { localStorage.setItem("jetsam-playback-transport", next); } catch (_) {}
+  if (!playing.value || !session.value) return;
+  const position = currentPosition();
+  if (next === "wss") {
+    switchToWss(position).then((attached) => {
+      if (!attached && session.value) {
+        showToast("WSS/MSE is unavailable here. Using HLS.");
+        attachHls(session.value.playlistUrl, position);
+      }
+    }).catch(() => {
+      if (session.value && playing.value) {
+        showToast("WSS/MSE failed to start. Using HLS.");
+        attachHls(session.value.playlistUrl, position);
+      }
+    });
+  } else if (next === "webrtc" && !webrtcAvailable.value) {
+    transportPreference.value = "auto";
+    showToast("WebRTC is not enabled on this server yet.");
+  } else {
+    attachHls(session.value.playlistUrl, position);
+    activeTransport.value = "hls";
+  }
+});
 function goPlay() {
   const first = sortedEpisodes.value[0];
   if (first) {
@@ -1855,8 +1899,25 @@ function onPageHide() {
   sendKeepAlive();
 }
 
+function detachCurrentMediaTransport() {
+  if (videoEventsController) { videoEventsController.abort(); videoEventsController = null; }
+  if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
+  if (mpegtsPlayer) {
+    try { mpegtsPlayer.pause(); } catch (_) {}
+    try { mpegtsPlayer.unload(); } catch (_) {}
+    try { mpegtsPlayer.detachMediaElement(); } catch (_) {}
+    try { mpegtsPlayer.destroy(); } catch (_) {}
+    mpegtsPlayer = null;
+  }
+  const v = video.value;
+  if (v) {
+    try { v.pause(); } catch (_) {}
+    try { v.removeAttribute("src"); } catch (_) {}
+  }
+}
 function teardown() {
   wsIntentionalClose = true;
+  detachCurrentMediaTransport();
   stopKeepaliveWorker();
   releaseWakeLock();
   try { document.documentElement.removeAttribute("data-popout"); } catch (_) {}
@@ -1928,6 +1989,21 @@ function stop() {
   }
 }
 
+function attemptWssFallback(index, generation, position, failureMessage) {
+  if (transportPreference.value !== "auto" || wssFallbackTried || !session.value) return false;
+  wssFallbackTried = true;
+  switchToWss(position, generation).then((attached) => {
+    if (!attached && generation === playbackGeneration) {
+      failedServers.add(sourceKey(index));
+      if (!failoverToNextServer()) setStreamError(failureMessage);
+    }
+  }).catch(() => {
+    if (generation !== playbackGeneration) return;
+    failedServers.add(sourceKey(index));
+    if (!failoverToNextServer()) setStreamError(failureMessage);
+  });
+  return true;
+}
 function startSourceWatchdogs(index, generation, startPosition) {
   if (sourceStartupTimer) clearTimeout(sourceStartupTimer);
   sourceStartupTimer = setTimeout(() => {
@@ -1935,8 +2011,10 @@ function startSourceWatchdogs(index, generation, startPosition) {
     if (generation !== playbackGeneration || !playing.value) return;
     const v = video.value;
     if (v && (v.readyState >= 2 || (!v.paused && v.currentTime > startPosition + 0.5))) return;
+    const message = `${sourceName(index)} did not start. Try another source.`;
+    if (attemptWssFallback(index, generation, currentPosition(), message)) return;
     failedServers.add(sourceKey(index));
-    if (!failoverToNextServer()) setStreamError(`${sourceName(index)} did not start. Try another source.`);
+    if (!failoverToNextServer()) setStreamError(message);
   }, 75000);
 
   if (stallWatchTimer) clearInterval(stallWatchTimer);
@@ -1959,8 +2037,10 @@ function startSourceWatchdogs(index, generation, startPosition) {
     if (Date.now() - lastAdvanceAt >= 75000) {
       clearInterval(stallWatchTimer);
       stallWatchTimer = null;
+      const message = `${sourceName(index)} stopped responding. Try another source.`;
+      if (attemptWssFallback(index, generation, currentPosition(), message)) return;
       failedServers.add(sourceKey(index));
-      if (!failoverToNextServer()) setStreamError(`${sourceName(index)} stopped responding. Try another source.`);
+      if (!failoverToNextServer()) setStreamError(message);
     }
   }, 5000);
 }
@@ -2024,7 +2104,17 @@ async function startServer(i, startAt, generation = playbackGeneration) {
     }
     session.value = j;
     failedServers.delete(sourceKey(i));
-    attachHls(j.playlistUrl, startPosition);
+    wssFallbackTried = false;
+    webrtcAvailable.value = !!j.webrtcUrl;
+    if (transportPreference.value === "wss") {
+      const attached = await switchToWss(startPosition, generation);
+      if (!attached) {
+        showToast("WSS/MSE is unavailable here. Using HLS.");
+        attachHls(j.playlistUrl, startPosition);
+      }
+    } else {
+      attachHls(j.playlistUrl, startPosition);
+    }
     pollStatus(j.statusUrl);
     startSourceWatchdogs(i, generation, startPosition);
 
@@ -2058,13 +2148,159 @@ async function startServer(i, startAt, generation = playbackGeneration) {
   }
 }
 
+async function switchToWss(startPosition = currentPosition(), generation = playbackGeneration) {
+  const activeSession = session.value;
+  const v = video.value;
+  if (!activeSession || !v) return false;
+
+  let mpegts;
+  try {
+    if (!mpegtsModulePromise) mpegtsModulePromise = import("mpegts.js");
+    const imported = await mpegtsModulePromise;
+    mpegts = imported.default || imported;
+  } catch (_) {
+    mpegtsModulePromise = null;
+    return false;
+  }
+  if (generation !== playbackGeneration || !playing.value || !mpegts || !mpegts.isSupported()) return false;
+
+  detachCurrentMediaTransport();
+  activeTransport.value = "wss";
+  videoEventsController = new AbortController();
+  const eventOptions = { signal: videoEventsController.signal };
+  const segmentTime = Number(activeSession.segmentTime) || 2;
+  const startAt = Math.floor(Math.max(0, Number(startPosition) || 0) / segmentTime) * segmentTime;
+  const mediaUrl = new URL("/api/stream/" + encodeURIComponent(activeSession.sessionId) + "/media-ws", window.location.href);
+  mediaUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  mediaUrl.searchParams.set("t", activeSession.token);
+  mediaUrl.searchParams.set("start", String(startAt));
+
+  let player;
+  try {
+    player = mpegts.createPlayer({
+      type: "mpegts",
+      isLive: false,
+      hasAudio: true,
+      hasVideo: true,
+      url: mediaUrl.toString(),
+    }, {
+      enableWorker: true,
+      enableStashBuffer: true,
+      stashInitialSize: 128 * 1024,
+      lazyLoad: false,
+    });
+  } catch (_) {
+    detachCurrentMediaTransport();
+    return false;
+  }
+  mpegtsPlayer = player;
+
+  const ensureAudible = () => {
+    try {
+      v.muted = false;
+      v.defaultMuted = false;
+      v.volume = volume.value || 1;
+    } catch (_) {}
+  };
+  const tryPlay = () => {
+    ensureAudible();
+    const result = v.play();
+    if (result && typeof result.then === "function") result.then(ensureAudible).catch(() => {});
+  };
+  let fallbackStarted = false;
+  const fallbackToHls = () => {
+    if (fallbackStarted || generation !== playbackGeneration || mpegtsPlayer !== player) return;
+    if (v.ended || (playDuration.value > 0 && currentPosition() >= playDuration.value - 1.5)) {
+      maybeAutoNext();
+      return;
+    }
+    fallbackStarted = true;
+    const position = currentPosition();
+    detachCurrentMediaTransport();
+    if (session.value && playing.value) {
+      showToast("WSS playback failed. Switching to HLS.");
+      attachHls(session.value.playlistUrl, position);
+    }
+  };
+  player.on(mpegts.Events.ERROR, fallbackToHls);
+  try { player.attachMediaElement(v); } catch (_) {
+    try { player.destroy(); } catch (_) {}
+    mpegtsPlayer = null;
+    detachCurrentMediaTransport();
+    return false;
+  }
+
+  const onPlayPause = (event) => {
+    if (event.type === "play") { ensureAudible(); acquireWakeLock(); }
+    if (event.type === "pause") releaseWakeLock();
+    syncPlayerState();
+    if (event.type === "play") pokeControls();
+    if (event.type === "pause") {
+      controlsVisible.value = true;
+      if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
+    }
+    sendKeepAlive();
+    if (partyIsHost.value) pushPartyState(true);
+  };
+  const onTimeUpdate = () => {
+    syncPlayerState();
+    updateActiveCue();
+    if (!v.paused && Number.isFinite(v.currentTime)) {
+      const kaFresh = Date.now() - Math.max(lastPongAt || 0, lastHttpOkAt || 0) < 20000;
+      const actuallyWatching = kaFresh && document.visibilityState === "visible" && (v.readyState == null || v.readyState >= 2);
+      if (lastPlayPos != null && actuallyWatching) {
+        const delta = v.currentTime - lastPlayPos;
+        if (delta > 0 && delta <= 2) watchAccum += delta;
+      }
+      lastPlayPos = v.currentTime;
+    } else {
+      lastPlayPos = null;
+    }
+    const segment = Math.floor((Number(v.currentTime) || 0) / segmentTime);
+    if (segment !== lastSentSegment) sendKeepAlive();
+    if (playDuration.value > 0 && playTime.value >= playDuration.value - 1.5) maybeAutoNext();
+  };
+  v.addEventListener("play", onPlayPause, eventOptions);
+  v.addEventListener("pause", onPlayPause, eventOptions);
+  v.addEventListener("playing", () => {
+    if (sourceStartupTimer) { clearTimeout(sourceStartupTimer); sourceStartupTimer = null; }
+    streamState.value = "";
+  }, eventOptions);
+  v.addEventListener("seeking", () => {
+    sendKeepAlive();
+    if (partyIsHost.value) pushPartyState(true);
+  }, eventOptions);
+  v.addEventListener("seeked", () => {
+    sendKeepAlive();
+    if (partyIsHost.value) pushPartyState(true);
+  }, eventOptions);
+  v.addEventListener("timeupdate", onTimeUpdate, eventOptions);
+  v.addEventListener("ended", maybeAutoNext, eventOptions);
+  v.addEventListener("loadedmetadata", () => {
+    syncPlayerState();
+    if (startPosition > 0.5) {
+      try { v.currentTime = startPosition; } catch (_) {}
+    }
+    tryPlay();
+  }, { once: true, signal: videoEventsController.signal });
+  v.addEventListener("pointerdown", () => {
+    if (v.paused) tryPlay();
+    else v.pause();
+  }, eventOptions);
+  try { player.load(); } catch (_) { fallbackToHls(); }
+  return true;
+}
+
 function attachHls(url, startPosition = 0) {
+  detachCurrentMediaTransport();
+  activeTransport.value = "hls";
   const v = video.value;
   if (!v) return;
   if (videoEventsController) videoEventsController.abort();
   videoEventsController = new AbortController();
   const eventOptions = { signal: videoEventsController.signal };
   const segmentTime = Number(session.value?.segmentTime) || 2;
+  const generation = playbackGeneration;
 
   const ensureAudible = () => {
     try {
@@ -2144,6 +2380,7 @@ function attachHls(url, startPosition = 0) {
 
   if (Hls.isSupported()) {
     let netRecoveries = 0;
+    let mediaRecoveries = 0;
     hls = new Hls({
       enableWorker: true,
       // Keep the client-side buffer small. The server generates/retains
@@ -2179,7 +2416,7 @@ function attachHls(url, startPosition = 0) {
     });
     // Treat network recovery as consecutive failures, not a lifetime
     // counter: a source that has successfully delivered media has recovered.
-    hls.on(Hls.Events.FRAG_LOADED, () => { netRecoveries = 0; });
+    hls.on(Hls.Events.FRAG_LOADED, () => { netRecoveries = 0; mediaRecoveries = 0; });
     hls.on(Hls.Events.ERROR, (_ev, d) => {
       if (!d.fatal) return;
       if (d.type === Hls.ErrorTypes.NETWORK_ERROR) {
@@ -2188,6 +2425,12 @@ function attachHls(url, startPosition = 0) {
         // processes; they just wait on the same job.
         netRecoveries += 1;
         if (netRecoveries >= 4) {
+          if (attemptWssFallback(
+            activeServer.value,
+            generation,
+            currentPosition(),
+            `${sourceName(activeServer.value)} could not load the stream.`
+          )) return;
           failedServers.add(sourceKey(activeServer.value));
           if (!failoverToNextServer()) setStreamError(`${sourceName(activeServer.value)} could not load the stream.`);
           return;
@@ -2195,6 +2438,13 @@ function attachHls(url, startPosition = 0) {
         streamState.value = "Loading…";
         try { hls.startLoad(); } catch (_) {}
       } else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) {
+        mediaRecoveries += 1;
+        if (mediaRecoveries >= 3 && attemptWssFallback(
+          activeServer.value,
+          generation,
+          currentPosition(),
+          `${sourceName(activeServer.value)} could not decode the stream.`
+        )) return;
         streamState.value = "Loading…";
         hls.recoverMediaError();
       } else {
@@ -2410,6 +2660,11 @@ onBeforeUnmount(() => {
 .subs-head { display: flex; align-items: center; justify-content: space-between; font-weight: 800; font-size: 14px; margin-bottom: 10px; }
 .subs-head button { background: transparent; border: none; color: #fff; font-size: 22px; line-height: 1; cursor: pointer; padding: 4px 8px; }
 .subs-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.transport-row { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 14px; }
+.transport-row label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: rgba(255,255,255,0.72); font-size: 11px; font-weight: 800; letter-spacing: .4px; }
+.transport-active { color: #ff7aa0; font-size: 10px; letter-spacing: .7px; }
+.transport-row select { width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; background: rgba(255,255,255,0.08); color: #fff; font: inherit; font-size: 13px; }
+.transport-row select option { color: #111; }
 .langdd { position: relative; flex: 1; min-width: 0; }
 .langdd-btn { width: 100%; display: flex; align-items: center; gap: 9px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); color: #fff; border-radius: 8px; padding: 9px 11px; font: inherit; font-size: 13.5px; font-weight: 700; min-height: 44px; cursor: pointer; text-align: left; }
 .langdd-btn:hover, .langdd.open .langdd-btn { border-color: #05d9e8; }
