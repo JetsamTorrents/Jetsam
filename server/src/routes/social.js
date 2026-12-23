@@ -336,7 +336,7 @@ app.post("/api/party/:code/claim", requireAuth, kidsModeGuard, async (req, res) 
 app.post("/api/party/:code/invite", requireAuth, kidsModeGuard, async (req, res) => {
   const code = normalizePartyCode(req.params.code);
   const party = await partyGet(code);
-  if (!party) return res.status(404).json({ error: "Party not found" });
+  if (!party || !(await partyAllowed(req, party))) return res.status(404).json({ error: "Party not found" });
   const pid = "u:" + req.user.id;
   const member = await db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, pid);
   if (!member) return res.status(403).json({ error: "Join the party first" });
