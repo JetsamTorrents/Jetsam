@@ -1,0 +1,86 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+"use strict";
+
+const ALLOWED_RATINGS = new Set(["G", "PG", "TV-G", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-PG"]);
+
+function isKidsSafeItem(item, normalizeAgeRating) {
+  const rating = normalizeAgeRating(item && item.ageRating, item && item.kind);
+  return !!rating && ALLOWED_RATINGS.has(String(rating).toUpperCase());
+}
+
+function rowIsSafe(row, normalizeAgeRating) {
+  if (!row) return false;
+  let meta = {};
+  try {
+    meta = typeof row.meta === "string" ? JSON.parse(row.meta || "{}") : (row.meta || {});
+  } catch (_) {
+    return false;
+  }
+  return isKidsSafeItem({ kind: row.kind, ageRating: meta.ageRating }, normalizeAgeRating);
+}
+
+function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAgeRating }) {
+  async function enabled(req) {
+    if ((await getSetting("kids_mode_enforced", "0")) === "1") return true;
+    const user = req.user || await currentUser(req);
+    if (!user) return parseCookies(req).jetsam_kids_mode === "1";
+
+    let pref = await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
+    if (!pref && parseCookies(req).jetsam_kids_mode === "1") {
+      await db.prepare("INSERT INTO user_preferences(user_id,kids_mode,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO NOTHING")
+        .run(user.id, 1, Date.now());
+      pref = await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
+    }
+    return Number(pref && pref.kids_mode) === 1;
+  }
+
+  async function safePublicId(publicId) {
+    const id = String(publicId || "").trim();
+    if (!/^[A-Za-z0-9_-]{16,80}$/.test(id)) return false;
+    const row = await db.prepare("SELECT kind,meta FROM catalog_cache WHERE public_id=?").get(id);
+    return rowIsSafe(row, normalizeAgeRating);
+  }
+
+  async function allowsPublicId(req, publicId) {
+    return !req.kidsModeEnabled || await safePublicId(publicId);
+  }
+
+  async function filterRows(rows, req, field = "item_key") {
+    if (!req.kidsModeEnabled || !Array.isArray(rows) || !rows.length) return rows || [];
+    const ids = [...new Set(rows.map((row) => String(row[field] || "")).filter(Boolean))];
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => "?").join(",");
+    const catalogRows = await db.prepare("SELECT public_id,kind,meta FROM catalog_cache WHERE public_id IN (" + placeholders + ")").all(...ids);
+    const safe = new Set(catalogRows.filter((row) => rowIsSafe(row, normalizeAgeRating)).map((row) => row.public_id));
+    return rows.filter((row) => safe.has(String(row[field] || "")));
+  }
+
+  function filterItems(items, req) {
+    return req.kidsModeEnabled ? (items || []).filter((item) => isKidsSafeItem(item, normalizeAgeRating)) : (items || []);
+  }
+
+  async function safeTrailer(publicId, trailerId) {
+    const id = String(trailerId || "");
+    if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) return false;
+    const row = await db.prepare("SELECT kind,meta FROM catalog_cache WHERE public_id=?").get(String(publicId || ""));
+    if (!rowIsSafe(row, normalizeAgeRating)) return false;
+    let meta = {};
+    try { meta = typeof row.meta === "string" ? JSON.parse(row.meta || "{}") : (row.meta || {}); } catch (_) { return false; }
+    const match = String(meta.trailerUrl || "").match(/[?&]v=([A-Za-z0-9_-]{6,20})/) ||
+      String(meta.trailerUrl || "").match(/youtu[.]be[/]([A-Za-z0-9_-]{6,20})/);
+    return !!match && match[1] === id;
+  }
+
+  async function middleware(req, res, next) {
+    try {
+      req.kidsModeEnabled = await enabled(req);
+      next();
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  return { enabled, safePublicId, allowsPublicId, filterRows, filterItems, safeTrailer, middleware };
+}
+
+module.exports = { ALLOWED_RATINGS, isKidsSafeItem, rowIsSafe, createKidsMode };
