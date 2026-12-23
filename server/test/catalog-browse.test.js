@@ -75,3 +75,52 @@ test('an uncached page retains the upstream fallback on a fresh or partial cache
     global.fetch = originalFetch;
   }
 });
+
+test('anime season grouping preserves the raw-page hasMore flag', async () => {
+  const rows = [];
+  for (let series = 1; series <= 24; series += 1) {
+    for (let season = 1; season <= 2; season += 1) {
+      const id = (series * 10 + season).toString().padStart(8, '0');
+      rows.push({
+        key: `anime:anilist:${id}`,
+        public_id: `public-anime-id-${id}`,
+        kind: 'anime',
+        source: 'anilist',
+        source_id: id,
+        title: `Series ${String(series).padStart(2, '0')} Season ${season}`,
+        year: 2024,
+        poster: null,
+        overview: '',
+        rating: 7,
+        genres: '[]',
+        meta: '{}',
+        updated_at: Date.now(),
+      });
+    }
+  }
+  const db = {
+    prepare(sql) {
+      return {
+        async all(...args) {
+          if (sql.includes('FROM dmca_suppressions')) return [];
+          if (sql.includes("FROM catalog_cache") && sql.includes("source='anilist'")) {
+            const [kind, limit, offset] = args;
+            assert.equal(kind, 'anime');
+            return rows.slice(offset, offset + limit);
+          }
+          throw new Error('Unexpected query: ' + sql);
+        },
+      };
+    },
+  };
+  const originalFetch = global.fetch;
+  global.fetch = async () => { throw new Error('upstream fetch must not block cached browsing'); };
+  try {
+    const result = await catalog.browseCatalog(db, 'anime', 1, 48);
+    assert.equal(result.items.length, 24);
+    assert.equal(result.hasMore, true);
+    assert.equal(result.items[0].seasonsCount, 2);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
