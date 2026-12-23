@@ -108,6 +108,32 @@ test("administrator enforcement overrides account and guest opt-outs", async () 
   assert.equal(await kids.enabled({}), true);
 });
 
+test("Kids Mode responses are private and use a separate image cache key", async () => {
+  const db = makeDb();
+  const kids = createKidsMode({
+    db,
+    getSetting: async (_key, fallback) => fallback,
+    currentUser: async () => null,
+    parseCookies: (req) => req.cookies || {},
+    normalizeAgeRating,
+  });
+  const headers = {};
+  const res = {
+    setHeader(name, value) { headers[name.toLowerCase()] = value; return this; },
+    getHeader(name) { return headers[String(name).toLowerCase()]; },
+    json(body) { this.body = body; return this; },
+  };
+  let calledNext = false;
+  await kids.middleware({ cookies: { jetsam_kids_mode: "1" } }, res, () => { calledNext = true; });
+  assert.equal(calledNext, true);
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.setHeader("Vary", "Accept-Encoding");
+  res.json({ poster: "/api/image?id=safe-public-id-00001" });
+  assert.equal(headers["cache-control"], "private, no-store");
+  assert.match(headers.vary, /Cookie/);
+  assert.equal(res.body.poster, "/api/image?id=safe-public-id-00001&kids=1");
+});
+
 test("saved rows are filtered in one safe batch", async () => {
   const db = makeDb();
   const kids = createKidsMode({
