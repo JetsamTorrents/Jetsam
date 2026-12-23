@@ -54,6 +54,7 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
           cache-dependency-path: server/package-lock.json
+      - run: npm install --global npm@11.21.3
       - run: npm ci
         working-directory: server
       - run: npm audit --audit-level=high
