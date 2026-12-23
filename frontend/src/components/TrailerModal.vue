@@ -98,7 +98,7 @@ async function startLoad() {
     const j = await r.json().catch(() => ({}));
     if (!props.open) return;
     if (j.status === "ready") {
-      fileUrl.value = j.url || `/api/trailer/${encodeURIComponent(id)}/file`;
+      fileUrl.value = j.url || `/api/trailer/${encodeURIComponent(id)}/file?publicId=${encodeURIComponent(props.publicId)}`;
       state.value = "ready";
       return;
     }
