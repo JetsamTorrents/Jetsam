@@ -213,7 +213,7 @@ app.get("/api/activity", requireAuth, kidsModeGuard, async (req, res) => {
   if (req.kidsModeEnabled) {
     const parsed = rows.map((r) => { try { return { row: r, meta: JSON.parse(r.meta || "{}") }; } catch (_) { return { row: r, meta: {} }; } });
     const safe = new Set((await filterKidsRows(parsed.filter((x) => x.meta.itemKey).map((x) => ({ item_key: x.meta.itemKey })), req)).map((x) => x.item_key));
-    rows = parsed.filter((x) => !x.meta.itemKey || safe.has(x.meta.itemKey)).map((x) => x.row);
+    rows = parsed.filter((x) => x.meta.itemKey ? safe.has(x.meta.itemKey) : !String(x.row.type || "").startsWith("party.")).map((x) => x.row);
   }
   res.json({ activity: rows.map((r) => {
     let meta = {};
