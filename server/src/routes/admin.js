@@ -222,6 +222,7 @@ app.post("/api/admin/settings", ...adminGuards, async (req, res) => {
   if ("registrationsOpen" in b) await setSetting("registrations_open", b.registrationsOpen ? "1" : "0");
   if ("customTorrentsOpen" in b) await setSetting("custom_torrents_open", b.customTorrentsOpen ? "1" : "0");
   if ("trailersOpen" in b) await setSetting("trailers_open", b.trailersOpen ? "1" : "0");
+  if ("kidsModeEnforced" in b) await setSetting("kids_mode_enforced", b.kidsModeEnforced ? "1" : "0");
   if ("announcement" in b) await setSetting("announcement", String(b.announcement || "").slice(0, 500));
   if ("maxSessions" in b) { const v = parseInt(b.maxSessions, 10); if (Number.isFinite(v)) await setSetting("max_sessions", String(Math.min(16, Math.max(1, v)))); }
   if ("maxEncodes" in b) { const v = parseInt(b.maxEncodes, 10); if (Number.isFinite(v)) await setSetting("max_encodes", String(Math.min(4, Math.max(1, v)))); }
