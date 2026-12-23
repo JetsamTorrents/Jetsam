@@ -141,7 +141,7 @@ function onGlobalKeydown(event) {
 onMounted(() => {
   auth.fetchMe();
   kidsMode.fetchState();
-  kidsModePoll = window.setInterval(() => kidsMode.fetchState(), 30000);
+  kidsModePoll = window.setInterval(() => kidsMode.fetchState(), 10000);
   window.addEventListener("keydown", onGlobalKeydown);
 });
 onBeforeUnmount(() => {
