@@ -138,6 +138,24 @@ test("Kids Mode responses are private and use a separate image cache key", async
   assert.equal(res.body.poster, "/api/image?id=safe-public-id-00001&kids=1");
 });
 
+test("catalogue item filtering requires public IDs and blocks conflicting duplicate ratings", () => {
+  const db = makeDb();
+  const kids = createKidsMode({
+    db,
+    getSetting: async (_key, fallback) => fallback,
+    currentUser: async () => null,
+    parseCookies: () => ({}),
+    normalizeAgeRating,
+  });
+  const items = [
+    { publicId: "safe-public-id-00001", ageRating: "PG", kind: "movie" },
+    { publicId: "duplicate-public-id-001", ageRating: "PG", kind: "movie" },
+    { publicId: "duplicate-public-id-001", ageRating: "R", kind: "movie" },
+    { key: "missing-public-id-00001", ageRating: "G", kind: "movie" },
+  ];
+  assert.deepEqual(kids.filterItems(items, { kidsModeEnabled: true }), [items[0]]);
+});
+
 test("duplicate source rows fail closed when any rating is unsafe", async () => {
   const db = {
     prepare(sql) {
