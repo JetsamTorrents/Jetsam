@@ -44,6 +44,10 @@ function makeDb() {
           return { changes: 0 };
         },
         async all(...args) {
+          if (sql.includes("FROM catalog_cache") && sql.includes("public_id=?")) {
+            const row = catalogue.get(String(args[0]));
+            return row ? [row] : [];
+          }
           if (sql.includes("FROM catalog_cache") && sql.includes(" IN (")) {
             return args.map((id) => catalogue.get(String(id))).filter(Boolean);
           }
@@ -132,6 +136,30 @@ test("Kids Mode responses are private and use a separate image cache key", async
   assert.equal(headers["cache-control"], "private, no-store");
   assert.match(headers.vary, /Cookie/);
   assert.equal(res.body.poster, "/api/image?id=safe-public-id-00001&kids=1");
+});
+
+test("duplicate source rows fail closed when any rating is unsafe", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        async all() {
+          if (sql.includes("FROM catalog_cache")) return [
+            { kind: "movie", meta: JSON.stringify({ ageRating: "PG" }) },
+            { kind: "movie", meta: JSON.stringify({ ageRating: "R" }) },
+          ];
+          return [];
+        },
+      };
+    },
+  };
+  const kids = createKidsMode({
+    db,
+    getSetting: async (_key, fallback) => fallback,
+    currentUser: async () => null,
+    parseCookies: () => ({}),
+    normalizeAgeRating,
+  });
+  assert.equal(await kids.safePublicId("safe-public-id-00001"), false);
 });
 
 test("saved rows are filtered in one safe batch", async () => {
