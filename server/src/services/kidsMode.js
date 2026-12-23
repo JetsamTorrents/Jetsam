@@ -71,9 +71,38 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
     return !!match && match[1] === id;
   }
 
+  function addKidsImageKey(value) {
+    if (typeof value === "string") {
+      return value.replace(/\\/api\\/image\\?[^"'\\s]+/g, (url) => url.includes("kids=1") ? url : url + "&kids=1");
+    }
+    if (Array.isArray(value)) return value.map(addKidsImageKey);
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const [key, child] of Object.entries(value)) out[key] = addKidsImageKey(child);
+      return out;
+    }
+    return value;
+  }
+
   async function middleware(req, res, next) {
     try {
       req.kidsModeEnabled = await enabled(req);
+      if (req.kidsModeEnabled) {
+        const originalSetHeader = res.setHeader.bind(res);
+        res.setHeader = (name, value) => {
+          const key = String(name).toLowerCase();
+          if (key === "cache-control") value = "private, no-store";
+          if (key === "vary") {
+            const existing = String(res.getHeader("Vary") || "");
+            const values = new Set((existing + "," + String(value || "")).split(",").map((part) => part.trim()).filter(Boolean));
+            values.add("Cookie");
+            value = [...values].join(", ");
+          }
+          return originalSetHeader(name, value);
+        };
+        const originalJson = res.json.bind(res);
+        res.json = (body) => originalJson(addKidsImageKey(body));
+      }
       next();
     } catch (error) {
       next(error);
