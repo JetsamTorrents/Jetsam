@@ -1366,7 +1366,8 @@ function customPublic(c) {
   return { id: c.id, title: c.title, kind: c.kind };
 }
 
-app.post("/api/custom", optionalAuth, async (req, res) => {
+app.post("/api/custom", optionalAuth, kidsModeGuard, async (req, res) => {
+  if (req.kidsModeEnabled) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
   if ((await getSetting("custom_torrents_open", "1")) !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
   if (!(await rateLimit("custom:" + req.ip, 12, 60000))) return res.status(429).json({ error: "Too many custom torrents" });
   const magnet = String((req.body || {}).magnet || "").trim();
@@ -1376,7 +1377,8 @@ app.post("/api/custom", optionalAuth, async (req, res) => {
     res.status(201).json({ source: customPublic(c) });
   } catch (e) { res.status(500).json({ error: "could not accept torrent" }); }
 });
-app.post("/api/custom/torrent", optionalAuth, express.raw({ type: "*/*", limit: "10mb" }), async (req, res) => {
+app.post("/api/custom/torrent", optionalAuth, kidsModeGuard, express.raw({ type: "*/*", limit: "10mb" }), async (req, res) => {
+  if (req.kidsModeEnabled) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
   if ((await getSetting("custom_torrents_open", "1")) !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
   if (!(await rateLimit("custom:" + req.ip, 12, 60000))) return res.status(429).json({ error: "Too many custom torrents" });
   const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
@@ -1389,7 +1391,8 @@ app.post("/api/custom/torrent", optionalAuth, express.raw({ type: "*/*", limit: 
     res.status(201).json({ source: customPublic(c) });
   } catch (e) { res.status(400).json({ error: "not a torrent file" }); }
 });
-app.get("/api/custom/:id", (req, res) => {
+app.get("/api/custom/:id", kidsModeGuard, (req, res) => {
+  if (req.kidsModeEnabled) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
   const c = customSources.get(String(req.params.id || ""));
   if (!c) return res.status(404).json({ error: "custom source expired" });
   c.lastUsed = Date.now();
@@ -1473,35 +1476,46 @@ function startTrailerJob(id) {
     job.status = "error"; job.error = "could not load trailer";
   }
 }
-app.post("/api/trailer", optionalAuth, async (req, res) => {
+app.post("/api/trailer", optionalAuth, kidsModeGuard, async (req, res) => {
   if ((await getSetting("trailers_open", "1")) !== "1") return res.status(403).json({ error: "Trailers are disabled" });
   if (!(await rateLimit("trailer:" + (req.user ? "u" + req.user.id : req.ip), 24, 60000))) { res.setHeader("Retry-After", String(await retryAfterSec("trailer:" + (req.user ? "u" + req.user.id : req.ip), 60000))); return res.status(429).json({ error: "Too many trailer requests" }); }
   const raw = String((req.body || {}).id || (req.body || {}).url || "");
   const m = raw.match(/(?:[?&]v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{6,20})/) || raw.match(/^([A-Za-z0-9_-]{6,20})$/);
   const id = m ? m[1] : "";
   if (!id) return res.status(400).json({ error: "bad trailer id" });
-  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file` });
+  const publicId = String((req.body || {}).publicId || "");
+  if (req.kidsModeEnabled && !(await isKidsSafeTrailer(publicId, id))) return res.status(403).json({ error: "Trailer unavailable in Kids Mode" });
+  if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file${publicId ? `?publicId=${encodeURIComponent(publicId)}` : ""}` });
   startTrailerJob(id);
   res.status(202).json({ id, status: "downloading" });
 });
-app.get("/api/trailer/:id/status", (req, res) => {
+app.get("/api/trailer/:id/status", kidsModeGuard, async (req, res) => {
   const id = String(req.params.id || "");
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) return res.status(400).json({ error: "bad trailer id" });
+  const publicId = String(req.query.publicId || "");
+  if (req.kidsModeEnabled && !(await isKidsSafeTrailer(publicId, id))) return res.status(404).json({ error: "Trailer not found" });
   if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file` });
   const job = trailerJobs.get(id);
   if (job) return res.json({ id, status: job.status, error: job.error || null });
   return res.json({ id, status: "idle" });
 });
-app.get("/api/trailer/:id/file", (req, res) => {
+app.get("/api/trailer/:id/file", kidsModeGuard, async (req, res) => {
   const id = String(req.params.id || "");
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) return res.status(400).json({ error: "bad trailer id" });
+  const publicId = String(req.query.publicId || "");
+  if (req.kidsModeEnabled && !(await isKidsSafeTrailer(publicId, id))) return res.status(404).end();
   const file = trailerFilePath(id);
   if (!file) return res.status(404).json({ error: "trailer not ready" });
   res.sendFile(file, { headers: { "Cache-Control": "public, max-age=3600" } });
 });
 
-app.post("/api/stream", optionalAuth, async (req, res) => {
+app.post("/api/stream", optionalAuth, kidsModeGuard, async (req, res) => {
+  const requestedKey = String((req.body || {}).publicId || (req.body || {}).itemKey || (req.body || {}).key || (req.body || {}).id || "");
+  const streamItemKey = requestedKey.includes(":")
+    ? (await catalog.resolveKeyToPublicId(db, requestedKey)) || ""
+    : requestedKey;
   const sk = streamRateKey(req);
+  if (req.kidsModeEnabled && (String((req.body || {}).customId || "").trim() || !streamItemKey || !(await isKidsSafePublicId(streamItemKey)))) return res.status(403).json({ error: "This title is not available in Kids Mode" });
   if (!(await rateLimit(sk, 25, 60000))) { res.setHeader("Retry-After", String(await retryAfterSec(sk, 60000))); return res.status(429).json({ error: "Too many stream starts" }); }
   try {
     const startPosition = Math.max(0, Number(req.body.startPosition ?? req.body.position) || 0);
@@ -1540,6 +1554,7 @@ app.post("/api/stream", optionalAuth, async (req, res) => {
       torrentBuffer: torrentBuffer || undefined,
       title,
       userId: req.user ? req.user.id : null,
+      itemKey: streamItemKey || null,
       startPosition,
       durationSec,
       wantedEpisode,
@@ -1557,7 +1572,8 @@ app.post("/api/stream", optionalAuth, async (req, res) => {
     });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
-app.post("/api/stream/torrent", optionalAuth, express.raw({ type: "*/*", limit: "5mb" }), async (req, res) => {
+app.post("/api/stream/torrent", optionalAuth, kidsModeGuard, express.raw({ type: "*/*", limit: "5mb" }), async (req, res) => {
+  if (req.kidsModeEnabled) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
   const sk = streamRateKey(req);
   if (!(await rateLimit(sk, 25, 60000))) { res.setHeader("Retry-After", String(await retryAfterSec(sk, 60000))); return res.status(429).json({ error: "Too many stream starts" }); }
   try {
@@ -1586,7 +1602,12 @@ app.post("/api/stream/torrent", optionalAuth, express.raw({ type: "*/*", limit: 
 function streamToken(req) { return String(req.query.t || req.headers["x-stream-token"] || ""); }
 async function validateStream(req, res) {
   const row = await streams.validateToken(db, req.params.id, streamToken(req));
-  if (!row) res.status(403).json({ error: "invalid or expired stream token" });
+  if (!row) { res.status(403).json({ error: "invalid or expired stream token" }); return null; }
+  if (await kidsModeEnabled(req) && (!row.item_key || !(await isKidsSafePublicId(row.item_key)))) {
+    await streams.destroyStream(db, req.params.id);
+    res.status(403).json({ error: "This stream is not available in Kids Mode" });
+    return null;
+  }
   return row;
 }
 
@@ -1828,6 +1849,7 @@ app.get("/legacy/watch/:publicId", kidsModeGuard, async (req, res) => {
       magnet: magnet.magnet,
       title: pub.title,
       userId: null,
+      itemKey: publicId,
       startPosition: start,
       durationSec: runtimeMin * 60,
     });
