@@ -512,13 +512,13 @@ function seoDocument(options) {
   return html;
 }
 
-app.get("/api/seo-page/home", async (req, res) => {
+app.get("/api/seo-page/home", kidsModeGuard, async (req, res) => {
   try {
     const home = await catalog.getHome(db);
     const sections = [
-      { kind: "movie", title: "Movies", items: home.movies || [] },
-      { kind: "tv", title: "TV shows", items: home.tv || [] },
-      { kind: "anime", title: "Anime", items: home.anime || [] },
+      { kind: "movie", title: "Movies", items: filterKidsItems(home.movies, req) },
+      { kind: "tv", title: "TV shows", items: filterKidsItems(home.tv, req) },
+      { kind: "anime", title: "Anime", items: filterKidsItems(home.anime, req) },
     ];
     const listElements = [];
     const htmlSections = sections.map(function (section) {
@@ -569,14 +569,14 @@ app.get("/api/seo-page/home", async (req, res) => {
   }
 });
 
-app.get("/api/seo-page/item/:publicId", async (req, res) => {
+app.get("/api/seo-page/item/:publicId", kidsModeGuard, async (req, res) => {
   const publicId = String(req.params.publicId || "").trim();
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) {
     return res.status(400).type("text/plain").send("Invalid item identifier.");
   }
   try {
     const item = await catalog.getItemByPublicId(db, publicId);
-    if (!item) {
+    if (!item || (req.kidsModeEnabled && !isKidsSafeItem(item, normalizeAgeRating))) {
       const missing = seoDocument({
         title: "Title not found · Jetsam",
         description: "This title is not present in the current Jetsam catalogue.",
@@ -626,14 +626,15 @@ app.get("/api/seo-page/item/:publicId", async (req, res) => {
   }
 });
 
-app.get("/api/seo/sitemap", async (req, res) => {
+app.get("/api/seo/sitemap", kidsModeGuard, async (req, res) => {
   try {
     const rows = await db.prepare(
-      "SELECT DISTINCT public_id, kind, updated_at FROM catalog_cache WHERE public_id IS NOT NULL AND public_id<>'' ORDER BY updated_at DESC LIMIT 5000",
+      "SELECT DISTINCT public_id, kind, updated_at, meta FROM catalog_cache WHERE public_id IS NOT NULL AND public_id<>'' ORDER BY updated_at DESC LIMIT 5000",
     ).all();
+    const filteredRows = await filterKidsRows(rows, req, "public_id");
     const seen = new Set();
     const entries = [];
-    for (const row of rows) {
+    for (const row of filteredRows) {
       const id = String(row.public_id || "");
       if (!/^[A-Za-z0-9_-]{16,80}$/.test(id) || seen.has(id)) continue;
       seen.add(id);
@@ -654,7 +655,7 @@ app.get("/api/seo/sitemap", async (req, res) => {
   }
 });
 
-app.get("/api/catalog/home", async (req, res) => {
+app.get("/api/catalog/home", kidsModeGuard, async (req, res) => {
   const deadline = setTimeout(() => {
     if (res.headersSent) return;
     res.setHeader("Retry-After", "5");
@@ -676,13 +677,16 @@ app.get("/api/catalog/home", async (req, res) => {
     if (res.headersSent) return;
     // Deliberately do not forward upstream error strings: they can contain
     // internal/blocked host names. The client only needs the three rails.
+    const movies = filterKidsItems(home.movies, req);
+    const tv = filterKidsItems(home.tv, req);
+    const anime = filterKidsItems(home.anime, req);
     const payload = {
       // Home only needs a small trending strip plus bounded genre shelves.
       // Full results stay available through the paginated browse endpoint.
-      movies: publicItems((home.movies || []).slice(0, 20)),
-      genreRows: buildHomeGenreRows(home.movies).map((row) => ({ genre: row.genre, items: publicItems(row.items) })),
-      tv: publicItems((home.tv || []).slice(0, 20)),
-      anime: publicItems((home.anime || []).slice(0, 20)),
+      movies: publicItems((movies || []).slice(0, 20)),
+      genreRows: buildHomeGenreRows(movies).map((row) => ({ genre: row.genre, items: publicItems(row.items) })),
+      tv: publicItems((tv || []).slice(0, 20)),
+      anime: publicItems((anime || []).slice(0, 20)),
       generatedAt: home.generatedAt,
       warming: !!home.warming,
       stale: !!home.stale,
@@ -713,39 +717,40 @@ app.get("/api/catalog/home", async (req, res) => {
   }
 });
 // Browse-all pages behind Home's "View all" links: one upstream page per call.
-app.get("/api/catalog/browse", async (req, res) => {
+app.get("/api/catalog/browse", kidsModeGuard, async (req, res) => {
   const kindRaw = String(req.query.kind || "").toLowerCase();
   const kind = kindRaw === "movies" || kindRaw === "movie" ? "movie" : kindRaw === "tv" ? "tv" : kindRaw === "anime" ? "anime" : "";
   if (!kind) return res.status(400).json({ error: "kind movie|tv|anime required" });
   try {
     const r = await catalog.browseCatalog(db, kind, req.query.page, req.query.limit);
-    res.json({ kind: r.kind, page: r.page, hasMore: r.hasMore, items: publicItems(r.items) });
+    const items = filterKidsItems(r.items, req);
+    res.json({ kind: r.kind, page: r.page, hasMore: req.kidsModeEnabled ? items.length === Number(req.query.limit || 24) && r.hasMore : r.hasMore, items: publicItems(items) });
   } catch (e) {
     res.status(502).json({ error: "catalog unavailable", items: [], hasMore: false });
   }
 });
-app.get("/api/search", async (req, res) => {
+app.get("/api/search", kidsModeGuard, async (req, res) => {
   const q = String(req.query.q || "").trim();
   const kind = String(req.query.kind || "all").toLowerCase();
   if (!q) return res.status(400).json({ error: "q required" });
   try {
     const found = await catalog.searchAll(db, q, kind);
-    res.json({ q, kind, movie: publicItems(found.movie), tv: publicItems(found.tv), anime: publicItems(found.anime) });
+    res.json({ q, kind, movie: publicItems(filterKidsItems(found.movie, req)), tv: publicItems(filterKidsItems(found.tv, req)), anime: publicItems(filterKidsItems(found.anime, req)) });
   } catch (e) { res.status(502).json({ error: "search unavailable" }); }
 });
 // Legacy-bookmark redirect helper: accepts an old internal key in the JSON
 // body (never in the URL) and returns only the opaque public ID.
-app.post("/api/item/resolve", async (req, res) => {
+app.post("/api/item/resolve", kidsModeGuard, async (req, res) => {
   const publicId = await catalog.resolveKeyToPublicId(db, (req.body || {}).key || (req.body || {}).itemKey || "");
-  if (!publicId) return res.status(404).json({ error: "Title not found" });
+  if (!publicId || !(await kidsModeAllowsPublicId(req, publicId))) return res.status(404).json({ error: "Title not found" });
   res.json({ publicId });
 });
-app.get("/api/seo/:publicId", async (req, res) => {
+app.get("/api/seo/:publicId", kidsModeGuard, async (req, res) => {
   const publicId = String(req.params.publicId || "").trim();
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) return res.status(400).json({ error: "invalid item id" });
   try {
     const item = await catalog.getItemByPublicId(db, publicId);
-    if (!item) return res.status(404).json({ error: "Title not found" });
+    if (!item || (req.kidsModeEnabled && !isKidsSafeItem(item, normalizeAgeRating))) return res.status(404).json({ error: "Title not found" });
     const pub = publicItem(item, false);
     const base = "https://jetsam.of.to";
     const url = `${base}/watch/${encodeURIComponent(publicId)}`;
@@ -764,7 +769,7 @@ app.get("/api/seo/:publicId", async (req, res) => {
     res.json({ item: pub, jsonLd: ld, canonical: url, llms: `${base}/llms.txt`, llmsFull: `${base}/llms-full.txt` });
   } catch (e) { res.status(502).json({ error: "catalog unavailable" }); }
 });
-app.get("/api/item/:publicId", async (req, res) => {
+app.get("/api/item/:publicId", kidsModeGuard, async (req, res) => {
   const publicId = String(req.params.publicId || "").trim();
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) return res.status(400).json({ error: "invalid item id" });
   try {
@@ -921,10 +926,11 @@ async function warmHomeImages(home) {
   } catch (_) {}
   finally { homeWarmInFlight = false; }
 }
-app.get("/api/image", async (req, res) => {
+app.get("/api/image", kidsModeGuard, async (req, res) => {
   const publicId = String(req.query.id || "").trim();
   const imageKind = String(req.query.type || "").trim() === "backdrop" ? "backdrop" : "poster";
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) return res.status(400).json({ error: "id required" });
+  if (!(await kidsModeAllowsPublicId(req, publicId))) return res.status(404).end();
   const key = sha256(`${publicId}:${imageKind}`);
   const wantJpg = String(req.query.format || "") === "jpg";
   const hit = await imageFromDisk(key, imageKind === "backdrop");
@@ -1731,7 +1737,7 @@ function legacyGrid(title, rows) {
   });
   return `<h2>${legacyEsc(title)}</h2><table class="grid" role="presentation"><tr>${cells}</tr></table>`;
 }
-app.get("/legacy", async (req, res) => {
+app.get("/legacy", kidsModeGuard, async (req, res) => {
   const esc = legacyEsc;
   const q = String(req.query.q || "").trim().slice(0, 80);
   const kind = ["movie", "tv", "anime"].includes(String(req.query.kind || "")) ? String(req.query.kind) : "";
@@ -1742,13 +1748,14 @@ app.get("/legacy", async (req, res) => {
     if (q) {
       const like = `%${q.replace(/[%_]/g, "")}%`;
       const rows = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE public_id IS NOT NULL AND title LIKE ? ORDER BY updated_at DESC LIMIT 40`).all(like);
-      inner = `<h1>Results for &quot;${esc(q)}&quot;</h1><p>Text version of the catalogue for older browsers. Pick a title to watch.</p>` + legacyGrid("Titles", rows);
+      inner = `<h1>Results for &quot;${esc(q)}&quot;</h1><p>Text version of the catalogue for older browsers. Pick a title to watch.</p>` + legacyGrid("Titles", await filterKidsRows(rows, req, "public_id"));
     } else if (kind) {
       const names = { movie: "Movies", tv: "TV Shows", anime: "Anime" };
       const where = kind === "tv" ? "kind='tv' AND source='show'" : `kind='${kind}'`;
       const rows = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE ${where} AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 25 OFFSET ?`).all((page - 1) * 24);
       const hasNext = rows.length > 24;
-      const shown = rows.slice(0, 24);
+      const safeRows = await filterKidsRows(rows, req, "public_id");
+      const shown = safeRows.slice(0, 24);
       let pager = "";
       if (page > 1) pager += `<a href="/legacy?kind=${kind}&amp;page=${page - 1}">&larr; Newer titles</a> `;
       if (hasNext) pager += `<a href="/legacy?kind=${kind}&amp;page=${page + 1}">Older titles &rarr;</a>`;
@@ -1758,9 +1765,9 @@ app.get("/legacy", async (req, res) => {
       const shows = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='tv' AND source='show' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
       const anime = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='anime' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
       inner = `<h1>Catalogue</h1><p>Text version of Jetsam for older browsers (IE, game console browsers, text browsers). Video plays inline where the browser supports it; otherwise the MP4 file link opens it in your usual player.</p>`
-        + legacyGrid("Movies", movies)
-        + legacyGrid("TV Shows", shows)
-        + legacyGrid("Anime", anime)
+        + legacyGrid("Movies", await filterKidsRows(movies, req, "public_id"))
+        + legacyGrid("TV Shows", await filterKidsRows(shows, req, "public_id"))
+        + legacyGrid("Anime", await filterKidsRows(anime, req, "public_id"))
         + `<p><a href="/legacy?kind=movie">All movies &rarr;</a> &middot; <a href="/legacy?kind=tv">All TV shows &rarr;</a> &middot; <a href="/legacy?kind=anime">All anime &rarr;</a></p>`;
     }
   } catch (_) {
@@ -1773,7 +1780,7 @@ app.get("/legacy", async (req, res) => {
 // a transcoded fragmented-MP4 stream, plus a direct MP4 link for browsers
 // with no HTML5 video at all. No app JS required. ?src=N picks the Nth
 // source (best seeds first) so a dead source can be skipped.
-app.get("/legacy/watch/:publicId", async (req, res) => {
+app.get("/legacy/watch/:publicId", kidsModeGuard, async (req, res) => {
   const escH = legacyEsc;
   const publicId = String(req.params.publicId || "").trim();
   const page = (title, inner) => legacyPage(req, title, inner);
@@ -1783,7 +1790,7 @@ app.get("/legacy/watch/:publicId", async (req, res) => {
   }
   let item = null;
   try { item = await catalog.getItemByPublicId(db, publicId); } catch (_) {}
-  if (!item) return res.status(404).send(page("Title not found", `<h1>Jetsam</h1><p>Title not found.</p>${back}`));
+  if (!item || (req.kidsModeEnabled && !isKidsSafeItem(item, normalizeAgeRating))) return res.status(404).send(page("Title not found", `<h1>Jetsam</h1><p>Title not found.</p>${back}`));
   const pub = publicItem(item, false);
   const magnets = [...(item.magnets || [])]
     .filter((m) => m && /^magnet:\?/i.test(String(m.magnet || "")))
