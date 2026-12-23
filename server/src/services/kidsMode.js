@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 "use strict";
 
+const crypto = require("node:crypto");
+
 const ALLOWED_RATINGS = new Set(["G", "PG", "TV-G", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-PG"]);
 
 function isKidsSafeItem(item, normalizeAgeRating) {
@@ -20,18 +22,61 @@ function rowIsSafe(row, normalizeAgeRating) {
 }
 
 function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAgeRating }) {
-  async function enabled(req) {
-    if ((await getSetting("kids_mode_enforced", "0")) === "1") return true;
-    const user = req.user || await currentUser(req);
-    if (!user) return parseCookies(req).jetsam_kids_mode === "1";
+  const stateCache = new Map();
+  const STATE_TTL_MS = 1000;
 
-    let pref = await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
-    if (!pref && parseCookies(req).jetsam_kids_mode === "1") {
-      await db.prepare("INSERT INTO user_preferences(user_id,kids_mode,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO NOTHING")
-        .run(user.id, 1, Date.now());
-      pref = await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
+  function cacheKey(req) {
+    if (req.user) return "user:" + String(req.user.id);
+    const cookies = parseCookies(req);
+    if (cookies.jetsam_session) {
+      const hash = crypto.createHash("sha256").update(String(cookies.jetsam_session)).digest("hex");
+      return "session:" + hash;
     }
-    return Number(pref && pref.kids_mode) === 1;
+    return "guest:" + (cookies.jetsam_kids_mode === "1" ? "1" : "0");
+  }
+
+  function invalidate(req) {
+    if (req && req.user) stateCache.delete("user:" + String(req.user.id));
+    if (req) {
+      const cookies = parseCookies(req);
+      if (cookies.jetsam_session) {
+        const hash = crypto.createHash("sha256").update(String(cookies.jetsam_session)).digest("hex");
+        stateCache.delete("session:" + hash);
+      }
+    }
+  }
+
+  function invalidateAll() {
+    stateCache.clear();
+  }
+
+  async function enabled(req) {
+    const key = cacheKey(req);
+    const cached = stateCache.get(key);
+    const now = Date.now();
+    if (cached && cached.expiresAt > now) return cached.value;
+
+    let value = (await getSetting("kids_mode_enforced", "0")) === "1";
+    if (!value) {
+      const cookies = parseCookies(req);
+      const user = req.user || await currentUser(req);
+      if (!user) {
+        value = cookies.jetsam_kids_mode === "1";
+      } else {
+        let pref = await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
+        if (!pref && cookies.jetsam_kids_mode === "1") {
+          await db.prepare("INSERT INTO user_preferences(user_id,kids_mode,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO NOTHING")
+            .run(user.id, 1, now);
+          pref = await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
+        }
+        value = Number(pref && pref.kids_mode) === 1;
+      }
+    }
+    stateCache.set(key, { value, expiresAt: now + STATE_TTL_MS });
+    if (stateCache.size > 5000) {
+      for (const [cacheKey, entry] of stateCache) if (entry.expiresAt <= now) stateCache.delete(cacheKey);
+    }
+    return value;
   }
 
   async function safePublicId(publicId) {
@@ -134,7 +179,7 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
     }
   }
 
-  return { enabled, safePublicId, allowsPublicId, filterRows, filterItems, safeTrailer, middleware };
+  return { enabled, safePublicId, allowsPublicId, filterRows, filterItems, safeTrailer, middleware, invalidate, invalidateAll };
 }
 
 module.exports = { ALLOWED_RATINGS, isKidsSafeItem, rowIsSafe, createKidsMode };
