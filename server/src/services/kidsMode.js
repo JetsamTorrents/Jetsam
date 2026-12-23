@@ -66,7 +66,7 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
     if (!req.kidsModeEnabled) return items || [];
     const status = new Map();
     for (const item of items || []) {
-      const id = String(item && (item.publicId || item.key) || "");
+      const id = String(item && item.publicId || "");
       const safe = !!id && isKidsSafeItem(item, normalizeAgeRating);
       status.set(id, status.has(id) ? status.get(id) && safe : safe);
     }
