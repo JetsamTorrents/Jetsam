@@ -211,7 +211,7 @@
                 </ul>
               </div>
 
-              <div class="party-chat">
+              <div v-if="!kidsMode.enabled" class="party-chat">
                 <div class="party-chat-log" ref="partyChatLog">
                   <p v-for="m in partyMessages" :key="m.id" :class="{ sys: m.pid === 'system' }">
                     <strong v-if="m.pid !== 'system'">{{ m.name }}</strong> {{ m.body }}
@@ -320,6 +320,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from "vue"
 import { useRoute, useRouter } from "vue-router";
 import Hls from "hls.js";
 import { useAuth } from "../stores/auth";
+import { useKidsMode } from "../stores/kidsMode";
 import { setPageMeta, itemJsonLd, absoluteUrl, formatRating, formatEpisodeCount } from "../utils/meta";
 import { flagSvg, LANG_NATIVE } from "../utils/flags";
 import { t } from "../utils/i18n";
@@ -341,6 +342,7 @@ import {
 const route = useRoute();
 const router = useRouter();
 const auth = useAuth();
+const kidsMode = useKidsMode();
 const video = ref(null);
 const item = ref(null);
 const customMeta = ref(null);
@@ -1217,6 +1219,7 @@ function stopParty(destroyStream) {
   if (destroyStream) { /* stream stays; leaving party does not stop watching */ }
 }
 async function sendPartyChat() {
+  if (kidsMode.enabled) return;
   const text = partyChatInput.value.trim();
   if (!text || !partyCode.value) return;
   partyChatInput.value = "";
