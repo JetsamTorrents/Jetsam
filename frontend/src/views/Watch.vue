@@ -988,6 +988,7 @@ async function searchSubtitles() {
   subsError.value = "";
   try {
     const qs = new URLSearchParams({ title: item.value.title || "", lang: subLang.value, pref: preferredLang2 });
+    if (item.value.publicId) qs.set("publicId", item.value.publicId);
     if (item.value.imdbId) qs.set("imdb", item.value.imdbId);
     if (item.value.year) qs.set("year", String(item.value.year));
     if (item.value.season) qs.set("season", String(item.value.season));
