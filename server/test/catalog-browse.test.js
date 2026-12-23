@@ -104,8 +104,7 @@ test('anime season grouping preserves the raw-page hasMore flag', async () => {
         async all(...args) {
           if (sql.includes('FROM dmca_suppressions')) return [];
           if (sql.includes("FROM catalog_cache") && sql.includes("source='anilist'")) {
-            const [kind, limit, offset] = args;
-            assert.equal(kind, 'anime');
+            const [limit, offset] = args;
             return rows.slice(offset, offset + limit);
           }
           throw new Error('Unexpected query: ' + sql);
