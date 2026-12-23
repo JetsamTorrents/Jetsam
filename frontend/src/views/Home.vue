@@ -379,7 +379,7 @@ async function load(background = false) {
   // Auth resolves in parallel; the catalogue (and first paint) never waits on it.
   const meP = auth.fetchMe().catch(() => {});
   const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 7000);
+  const deadline = setTimeout(() => controller.abort(), 15000);
   try {
     const r = await fetch("/api/catalog/home", {
       credentials: "include",
