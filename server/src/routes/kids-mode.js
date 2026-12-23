@@ -41,9 +41,10 @@ module.exports = function registerKidsModeRoutes(app, context) {
   app.post("/api/kids-mode", requireHttpsForAuth, optionalAuth, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     if ((await getSetting("kids_mode_enforced", "0")) === "1") {
-      return res.json({ enabled: true, enforced: true, accountSaved: !!req.user });
+      const pref = req.user ? await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(req.user.id) : null;
+      return res.json({ enabled: true, enforced: true, accountSaved: !!pref });
     }
-    const enabled = !!(req.body && req.body.enabled);
+    const enabled = !!(req.body && req.body.enabled === true);
     if (req.user) {
       await db.prepare("INSERT INTO user_preferences(user_id,kids_mode,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET kids_mode=excluded.kids_mode,updated_at=excluded.updated_at")
         .run(req.user.id, enabled ? 1 : 0, Date.now());
