@@ -591,7 +591,7 @@ app.get("/api/seo-page/item/:publicId", kidsModeGuard, async (req, res) => {
     const canonical = "https://jetsam.of.to/" + path + "/" + encodeURIComponent(publicId);
     const title = String(pub.title || "Title") + (pub.year ? " (" + pub.year + ")" : "") + " · Jetsam";
     const description = String(pub.overview || "Browse details, episode information and playback sources for " + pub.title + " on Jetsam.").slice(0, 300);
-    const image = pub.poster ? "https://jetsam.of.to" + pub.poster : "";
+    const image = pub.poster ? "https://jetsam.of.to" + pub.poster + (req.kidsModeEnabled ? "&kids=1" : "") : "";
     const metadata = [pub.year, pub.kind ? pub.kind.toUpperCase() : "", ...(pub.genres || [])].filter(Boolean).map(seoEscape).join(" · ");
     const episodes = (pub.episodeList || []).slice(0, 100).map(function (episode) {
       return "<li>" + seoEscape(episode.label || episode.title || "Episode") + ": " + seoEscape(episode.title || "") + "</li>";
@@ -930,7 +930,8 @@ app.get("/api/image", kidsModeGuard, async (req, res) => {
   const publicId = String(req.query.id || "").trim();
   const imageKind = String(req.query.type || "").trim() === "backdrop" ? "backdrop" : "poster";
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) return res.status(400).json({ error: "id required" });
-  if (!(await kidsModeAllowsPublicId(req, publicId))) return res.status(404).end();
+  if ((req.kidsModeEnabled || String(req.query.kids || "") === "1") && !(await isKidsSafePublicId(publicId))) return res.status(404).end();
+  if (String(req.query.kids || "") === "1") { res.setHeader("Cache-Control", "private, no-store"); res.setHeader("Vary", "Cookie"); }
   const key = sha256(`${publicId}:${imageKind}`);
   const wantJpg = String(req.query.format || "") === "jpg";
   const hit = await imageFromDisk(key, imageKind === "backdrop");
@@ -1741,7 +1742,7 @@ ${inner}
 </div>
 </body></html>`;
 }
-function legacyGrid(title, rows) {
+function legacyGrid(title, rows, kidsMode = false) {
   if (!rows.length) return `<h2>${legacyEsc(title)}</h2><p>No titles found here yet.</p>`;
   let cells = "";
   rows.forEach((r, i) => {
@@ -1751,7 +1752,7 @@ function legacyGrid(title, rows) {
     const age = meta.ageRating ? ` &middot; ${legacyEsc(meta.ageRating)}` : "";
     const year = r.year ? ` (${legacyEsc(r.year)})` : "";
     const poster = r.poster && r.public_id
-      ? `<a href="/legacy/watch/${encodeURIComponent(r.public_id)}"><img src="/api/image?id=${encodeURIComponent(r.public_id)}&amp;format=jpg" width="90" height="135" alt=""></a><br>`
+      ? `<a href="/legacy/watch/${encodeURIComponent(r.public_id)}"><img src="/api/image?id=${encodeURIComponent(r.public_id)}&amp;format=jpg${kidsMode ? "&amp;kids=1" : ""}" width="90" height="135" alt=""></a><br>`
       : "";
     cells += `<td>${poster}<a class="t" href="/legacy/watch/${encodeURIComponent(r.public_id)}">${legacyEsc(r.title)}</a><br><span class="meta">${legacyEsc(year.replace(/[()]/g, ""))}${rating}${age}</span></td>`;
     if (i % 4 === 3) cells += "</tr><tr>";
@@ -1769,7 +1770,7 @@ app.get("/legacy", kidsModeGuard, async (req, res) => {
     if (q) {
       const like = `%${q.replace(/[%_]/g, "")}%`;
       const rows = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE public_id IS NOT NULL AND title LIKE ? ORDER BY updated_at DESC LIMIT 40`).all(like);
-      inner = `<h1>Results for &quot;${esc(q)}&quot;</h1><p>Text version of the catalogue for older browsers. Pick a title to watch.</p>` + legacyGrid("Titles", await filterKidsRows(rows, req, "public_id"));
+      inner = `<h1>Results for &quot;${esc(q)}&quot;</h1><p>Text version of the catalogue for older browsers. Pick a title to watch.</p>` + legacyGrid("Titles", await filterKidsRows(rows, req, "public_id"), req.kidsModeEnabled);
     } else if (kind) {
       const names = { movie: "Movies", tv: "TV Shows", anime: "Anime" };
       const where = kind === "tv" ? "kind='tv' AND source='show'" : `kind='${kind}'`;
@@ -1780,15 +1781,15 @@ app.get("/legacy", kidsModeGuard, async (req, res) => {
       let pager = "";
       if (page > 1) pager += `<a href="/legacy?kind=${kind}&amp;page=${page - 1}">&larr; Newer titles</a> `;
       if (hasNext) pager += `<a href="/legacy?kind=${kind}&amp;page=${page + 1}">Older titles &rarr;</a>`;
-      inner = `<h1>${names[kind]}</h1>` + legacyGrid(names[kind], shown) + (pager ? `<p class="box">${pager}</p>` : "");
+      inner = `<h1>${names[kind]}</h1>` + legacyGrid(names[kind], shown, req.kidsModeEnabled) + (pager ? `<p class="box">${pager}</p>` : "");
     } else {
       const movies = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='movie' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
       const shows = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='tv' AND source='show' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
       const anime = await db.prepare(`SELECT ${cols} FROM catalog_cache WHERE kind='anime' AND public_id IS NOT NULL ORDER BY updated_at DESC LIMIT 24`).all();
       inner = `<h1>Catalogue</h1><p>Text version of Jetsam for older browsers (IE, game console browsers, text browsers). Video plays inline where the browser supports it; otherwise the MP4 file link opens it in your usual player.</p>`
-        + legacyGrid("Movies", await filterKidsRows(movies, req, "public_id"))
-        + legacyGrid("TV Shows", await filterKidsRows(shows, req, "public_id"))
-        + legacyGrid("Anime", await filterKidsRows(anime, req, "public_id"))
+        + legacyGrid("Movies", await filterKidsRows(movies, req, "public_id"), req.kidsModeEnabled)
+        + legacyGrid("TV Shows", await filterKidsRows(shows, req, "public_id"), req.kidsModeEnabled)
+        + legacyGrid("Anime", await filterKidsRows(anime, req, "public_id"), req.kidsModeEnabled)
         + `<p><a href="/legacy?kind=movie">All movies &rarr;</a> &middot; <a href="/legacy?kind=tv">All TV shows &rarr;</a> &middot; <a href="/legacy?kind=anime">All anime &rarr;</a></p>`;
     }
   } catch (_) {
@@ -1832,7 +1833,7 @@ app.get("/legacy/watch/:publicId", kidsModeGuard, async (req, res) => {
     ? `<table class="info" role="presentation">${infoRows.map(([k, v]) => `<tr><th>${escH(k)}</th><td>${v}</td></tr>`).join("")}</table>`
     : "";
   const head = `<h1>${escH(pub.title)}</h1>${pub.overview ? `<p>${escH(pub.overview)}</p>` : ""}`;
-  const posterCell = pub.poster ? `<img src="/api/image?id=${encodeURIComponent(publicId)}&amp;format=jpg" width="120" alt="">` : "";
+  const posterCell = pub.poster ? `<img src="/api/image?id=${encodeURIComponent(publicId)}&amp;format=jpg${req.kidsModeEnabled ? "&amp;kids=1" : ""}" width="120" alt="">` : "";
   const lay = (right) => `<table role="presentation"><tr><td valign="top" style="padding-right:16px">${posterCell}</td><td valign="top">${right}</td></tr></table>`;
   if (!magnet || !magnet.magnet) {
     return res.send(page(pub.title, `${head}${lay(infoTable)}<p>No playable sources found for this title right now. Please try again later.</p>${back}`));
