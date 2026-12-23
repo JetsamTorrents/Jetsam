@@ -2,27 +2,35 @@
 "use strict";
 
 module.exports = function registerLibraryRoutes(app, context) {
-  const { addWatchSeconds, catalog, db, logActivity, optionalAuth, publicItems, reactionTotals, recommendIds, requireAuth, resolvePublicItemKey, streamToken, streams } = context;
+  const { addWatchSeconds, catalog, db, filterKidsRows, filterKidsItems, kidsModeGuard, kidsModeAllowsPublicId, logActivity, optionalAuth, publicItems, reactionTotals, recommendIds, requireAuth, resolvePublicItemKey, streamToken, streams } = context;
 
-app.get("/api/history", requireAuth, async (req, res) => {
-  const rows = await db.prepare("SELECT user_id,item_key,kind,title,poster,progress,duration,updated_at FROM history WHERE user_id=? ORDER BY updated_at DESC LIMIT 100").all(req.user.id);
+app.get("/api/history", requireAuth, kidsModeGuard, async (req, res) => {
+  const rows = await filterKidsRows(await db.prepare("SELECT user_id,item_key,kind,title,poster,progress,duration,updated_at FROM history WHERE user_id=? ORDER BY updated_at DESC LIMIT 100").all(req.user.id), req);
   // Prefer the catalogue's current clean title/poster over the snapshot taken
   // when the row was written (older rows can carry raw release names).
   const lookup = db.prepare("SELECT kind,title,poster FROM catalog_cache WHERE public_id=?");
   for (const r of rows) {
     try {
-      const c = lookup.get(r.item_key);
+      const c = await lookup.get(r.item_key);
       if (c) { r.kind = c.kind || r.kind; r.title = c.title || r.title; r.poster = c.poster ? `/api/image?id=${encodeURIComponent(r.item_key)}` : (r.poster || null); }
     } catch (_) {}
   }
   await catalog.enrichHistory(db, rows);
+  if (req.kidsModeEnabled) {
+    for (const row of rows) {
+      if (row.showId && !(await kidsModeAllowsPublicId(req, row.showId))) {
+        row.showId = null; row.showTitle = null; row.showPoster = null;
+      }
+    }
+  }
   res.json({ history: rows });
 });
 
-app.post("/api/history", requireAuth, async (req, res) => {
+app.post("/api/history", requireAuth, kidsModeGuard, async (req, res) => {
   const b = req.body || {};
   const itemKey = await resolvePublicItemKey(b.itemKey || b.publicId || b.key);
   if (!itemKey) return res.status(400).json({ error: "itemKey required" });
+  if (!(await kidsModeAllowsPublicId(req, itemKey))) return res.status(403).json({ error: "Title unavailable in Kids Mode" });
   const progress = Math.max(0, Number(b.progress) || 0);
   const duration = Math.max(0, Number(b.duration) || 0);
   // Ignore nonsensical heartbeats rather than overwriting a good position.
@@ -74,22 +82,23 @@ app.delete("/api/history", requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/favorites", requireAuth, async (req, res) => {
-  const rows = await db.prepare("SELECT user_id,item_key,kind,title,poster,created_at FROM favorites WHERE user_id=? ORDER BY created_at DESC").all(req.user.id);
+app.get("/api/favorites", requireAuth, kidsModeGuard, async (req, res) => {
+  const rows = await filterKidsRows(await db.prepare("SELECT user_id,item_key,kind,title,poster,created_at FROM favorites WHERE user_id=? ORDER BY created_at DESC").all(req.user.id), req);
   const lookup = db.prepare("SELECT kind,title,poster FROM catalog_cache WHERE public_id=?");
   for (const r of rows) {
     try {
-      const c = lookup.get(r.item_key);
+      const c = await lookup.get(r.item_key);
       if (c) { r.kind = c.kind || r.kind; r.title = c.title || r.title; r.poster = c.poster ? `/api/image?id=${encodeURIComponent(r.item_key)}` : (r.poster && String(r.poster).includes("/api/image?") ? r.poster : null); }
     } catch (_) {}
   }
   res.json({ favorites: rows });
 });
 
-app.post("/api/favorites", requireAuth, async (req, res) => {
+app.post("/api/favorites", requireAuth, kidsModeGuard, async (req, res) => {
   const b = req.body || {};
   const itemKey = await resolvePublicItemKey(b.itemKey || b.publicId || b.key);
   if (!itemKey) return res.status(400).json({ error: "itemKey required" });
+  if (!(await kidsModeAllowsPublicId(req, itemKey))) return res.status(403).json({ error: "Title unavailable in Kids Mode" });
   await db.prepare(`INSERT INTO favorites(user_id,item_key,kind,title,poster,created_at) VALUES(?,?,?,?,?,?)
     ON CONFLICT(user_id,item_key) DO UPDATE SET title=excluded.title,poster=excluded.poster`)
     .run(
@@ -110,15 +119,16 @@ app.delete("/api/favorites/:itemKey", requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/watchlist", requireAuth, async (req, res) => {
-  const rows = await db.prepare("SELECT item_key,kind,title,poster,created_at FROM watchlist WHERE user_id=? ORDER BY created_at DESC").all(req.user.id);
+app.get("/api/watchlist", requireAuth, kidsModeGuard, async (req, res) => {
+  const rows = await filterKidsRows(await db.prepare("SELECT item_key,kind,title,poster,created_at FROM watchlist WHERE user_id=? ORDER BY created_at DESC").all(req.user.id), req);
   res.json({ items: rows });
 });
 
-app.post("/api/watchlist", requireAuth, async (req, res) => {
+app.post("/api/watchlist", requireAuth, kidsModeGuard, async (req, res) => {
   const b = req.body || {};
   const itemKey = await resolvePublicItemKey(b.itemKey || b.publicId || b.key);
   if (!itemKey) return res.status(400).json({ error: "itemKey required" });
+  if (!(await kidsModeAllowsPublicId(req, itemKey))) return res.status(403).json({ error: "Title unavailable in Kids Mode" });
   const row = await db.prepare("SELECT public_id,kind,title,poster FROM catalog_cache WHERE public_id=?").get(itemKey);
   if (!row) return res.status(404).json({ error: "Title not found" });
   await db.prepare(`INSERT INTO watchlist(user_id,item_key,kind,title,poster,created_at) VALUES(?,?,?,?,?,?)
@@ -153,22 +163,25 @@ app.delete("/api/watchlist/:itemKey", requireAuth, async (req, res) => {
   res.json({ ok: true, planned: false });
 });
 
-app.get("/api/reactions", optionalAuth, async (req, res) => {
+app.get("/api/reactions", optionalAuth, kidsModeGuard, async (req, res) => {
   const itemKey = await resolvePublicItemKey(req.query.itemKey || req.query.id || "");
   const mine = {};
   if (req.user) {
     try {
-      for (const r of await db.prepare("SELECT item_key,value FROM reactions WHERE user_id=?").all(req.user.id)) mine[r.item_key] = r.value;
+      const rows = await filterKidsRows(await db.prepare("SELECT item_key,value FROM reactions WHERE user_id=?").all(req.user.id), req);
+      for (const r of rows) mine[r.item_key] = r.value;
     } catch (_) {}
   }
+  if (req.kidsModeEnabled && itemKey && !(await kidsModeAllowsPublicId(req, itemKey))) return res.json({ mine, itemKey, totals: {}, you: 0 });
   if (!itemKey) return res.json({ mine, totals: {} });
   res.json({ mine, itemKey, totals: await reactionTotals(itemKey), you: mine[itemKey] || 0 });
 });
 
-app.post("/api/reactions", requireAuth, async (req, res) => {
+app.post("/api/reactions", requireAuth, kidsModeGuard, async (req, res) => {
   const b = req.body || {};
   const itemKey = await resolvePublicItemKey(b.itemKey || b.publicId || b.key);
   if (!itemKey) return res.status(400).json({ error: "itemKey required" });
+  if (!(await kidsModeAllowsPublicId(req, itemKey))) return res.status(403).json({ error: "Title unavailable in Kids Mode" });
   const value = Math.max(-1, Math.min(1, Math.trunc(Number(b.value) || 0)));
   try {
     if (value === 0) await db.prepare("DELETE FROM reactions WHERE user_id=? AND item_key=?").run(req.user.id, itemKey);
@@ -185,17 +198,23 @@ app.post("/api/reactions", requireAuth, async (req, res) => {
   res.json({ ok: true, value, totals: await reactionTotals(itemKey) });
 });
 
-app.get("/api/recommendations", optionalAuth, async (req, res) => {
+app.get("/api/recommendations", optionalAuth, kidsModeGuard, async (req, res) => {
   if (!req.user) return res.json({ items: [], personalised: false });
   try {
     const ids = await recommendIds(db, req.user.id);
-    res.json({ items: publicItems(await catalog.cachedByIds(db, ids)), personalised: ids.length > 0 });
+    const items = filterKidsItems(await catalog.cachedByIds(db, ids), req);
+    res.json({ items: publicItems(items), personalised: ids.length > 0 });
   } catch (_) { res.json({ items: [], personalised: false }); }
 });
 
-app.get("/api/activity", requireAuth, async (req, res) => {
+app.get("/api/activity", requireAuth, kidsModeGuard, async (req, res) => {
   const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit) || 50)));
-  const rows = await db.prepare("SELECT id,type,title,meta,ip,created_at FROM activity_log WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT ?").all(req.user.id, limit);
+  let rows = await db.prepare("SELECT id,type,title,meta,ip,created_at FROM activity_log WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT ?").all(req.user.id, limit);
+  if (req.kidsModeEnabled) {
+    const parsed = rows.map((r) => { try { return { row: r, meta: JSON.parse(r.meta || "{}") }; } catch (_) { return { row: r, meta: {} }; } });
+    const safe = new Set((await filterKidsRows(parsed.filter((x) => x.meta.itemKey).map((x) => ({ item_key: x.meta.itemKey })), req)).map((x) => x.item_key));
+    rows = parsed.filter((x) => x.meta.itemKey ? safe.has(x.meta.itemKey) : !x.row.title).map((x) => x.row);
+  }
   res.json({ activity: rows.map((r) => {
     let meta = {};
     try { meta = JSON.parse(r.meta || "{}"); } catch (_) {}
