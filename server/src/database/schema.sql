@@ -5,6 +5,11 @@ CREATE TABLE IF NOT EXISTS users(
   pass_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS user_preferences(
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  kids_mode INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS auth_sessions(
   token_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -197,6 +202,7 @@ CREATE TABLE IF NOT EXISTS stream_sessions(
   user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   title TEXT,
   magnet_hash TEXT,
+  item_key TEXT,
   status TEXT NOT NULL DEFAULT 'active',
   position_seg INTEGER NOT NULL DEFAULT 0,
   position REAL NOT NULL DEFAULT 0,
