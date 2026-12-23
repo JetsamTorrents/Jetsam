@@ -37,8 +37,8 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
   async function safePublicId(publicId) {
     const id = String(publicId || "").trim();
     if (!/^[A-Za-z0-9_-]{16,80}$/.test(id)) return false;
-    const row = await db.prepare("SELECT kind,meta FROM catalog_cache WHERE public_id=?").get(id);
-    return rowIsSafe(row, normalizeAgeRating);
+    const rows = await db.prepare("SELECT kind,meta FROM catalog_cache WHERE public_id=?").all(id);
+    return rows.length > 0 && rows.every((row) => rowIsSafe(row, normalizeAgeRating));
   }
 
   async function allowsPublicId(req, publicId) {
@@ -51,24 +51,44 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
     if (!ids.length) return [];
     const placeholders = ids.map(() => "?").join(",");
     const catalogRows = await db.prepare("SELECT public_id,kind,meta FROM catalog_cache WHERE public_id IN (" + placeholders + ")").all(...ids);
-    const safe = new Set(catalogRows.filter((row) => rowIsSafe(row, normalizeAgeRating)).map((row) => row.public_id));
+    const status = new Map(ids.map((id) => [id, { found: false, safe: true }]));
+    for (const row of catalogRows) {
+      const entry = status.get(String(row.public_id));
+      if (!entry) continue;
+      entry.found = true;
+      entry.safe = entry.safe && rowIsSafe(row, normalizeAgeRating);
+    }
+    const safe = new Set([...status].filter(([, entry]) => entry.found && entry.safe).map(([id]) => id));
     return rows.filter((row) => safe.has(String(row[field] || "")));
   }
 
   function filterItems(items, req) {
-    return req.kidsModeEnabled ? (items || []).filter((item) => isKidsSafeItem(item, normalizeAgeRating)) : (items || []);
+    if (!req.kidsModeEnabled) return items || [];
+    const status = new Map();
+    for (const item of items || []) {
+      const id = String(item && (item.publicId || item.key) || "");
+      const safe = !!id && isKidsSafeItem(item, normalizeAgeRating);
+      status.set(id, status.has(id) ? status.get(id) && safe : safe);
+    }
+    return (items || []).filter((item) => {
+      const id = String(item && (item.publicId || item.key) || "");
+      return !!id && status.get(id) === true;
+    });
   }
 
   async function safeTrailer(publicId, trailerId) {
     const id = String(trailerId || "");
     if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) return false;
-    const row = await db.prepare("SELECT kind,meta FROM catalog_cache WHERE public_id=?").get(String(publicId || ""));
-    if (!rowIsSafe(row, normalizeAgeRating)) return false;
-    let meta = {};
-    try { meta = typeof row.meta === "string" ? JSON.parse(row.meta || "{}") : (row.meta || {}); } catch (_) { return false; }
-    const match = String(meta.trailerUrl || "").match(/[?&]v=([A-Za-z0-9_-]{6,20})/) ||
-      String(meta.trailerUrl || "").match(/youtu[.]be[/]([A-Za-z0-9_-]{6,20})/);
-    return !!match && match[1] === id;
+    const rows = await db.prepare("SELECT kind,meta FROM catalog_cache WHERE public_id=?").all(String(publicId || ""));
+    if (!rows.length || !rows.every((row) => rowIsSafe(row, normalizeAgeRating))) return false;
+    return rows.some((row) => {
+      let meta = {};
+      try { meta = typeof row.meta === "string" ? JSON.parse(row.meta || "{}") : (row.meta || {}); } catch (_) { return false; }
+      const match = String(meta.trailerUrl || "").match(/[?&]v=([A-Za-z0-9_-]{6,20})/) ||
+        String(meta.trailerUrl || "").match(/youtu[.]be[/]([A-Za-z0-9_-]{6,20})/) ||
+        String(meta.trailerUrl || "").match(/youtube[.]com[/]embed[/]([A-Za-z0-9_-]{6,20})/);
+      return !!match && match[1] === id;
+    });
   }
 
   function addKidsImageKey(value) {
