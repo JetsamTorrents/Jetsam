@@ -97,6 +97,7 @@ test("guest opt-in migrates to a signed-in account without overriding an existin
   assert.equal(await kids.enabled({ cookies: { jetsam_kids_mode: "1" } }), true);
   assert.deepEqual(db.preferences.get(42), { kids_mode: 1 });
   db.preferences.set(42, { kids_mode: 0 });
+  kids.invalidate({ cookies: { jetsam_kids_mode: "1" } });
   assert.equal(await kids.enabled({ cookies: { jetsam_kids_mode: "1" } }), false);
 });
 
