@@ -2250,7 +2250,21 @@ partyWss.on("connection", wrapAsyncEvent(async (ws, req, ctx) => {
   const { code, pid } = ctx;
   const send = (obj) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj)); };
   const client = {
-    async sendParty(c) { const p = await partyPayload(c, pid); if (p) send({ type: "party", party: p }); },
+    async sendParty(c) {
+      const kidsEnabled = await kidsModeEnabled(req);
+      if (kidsEnabled) {
+        const party = await partyGet(c);
+        if (!party || party.custom_id || !party.item_key || !(await isKidsSafePublicId(party.item_key))) {
+          try { ws.close(1008, "Unavailable in Kids Mode"); } catch (_) {}
+          return;
+        }
+      }
+      const p = await partyPayload(c, pid);
+      if (p) {
+        if (kidsEnabled) p.messages = [];
+        send({ type: "party", party: p });
+      }
+    },
     sendEnded() { send({ type: "ended" }); },
   };
   let set = partyRooms.get(code);
@@ -2298,6 +2312,7 @@ partyWss.on("connection", wrapAsyncEvent(async (ws, req, ctx) => {
           await partyBroadcast(code);
         }
       } else if (msg.type === "chat") {
+        if (await kidsModeEnabled(req)) return;
         const member = await db.prepare("SELECT * FROM party_participants WHERE code=? AND pid=?").get(code, pid);
         const body = String(msg.body || "").trim().slice(0, 500);
         if (member && body) {
