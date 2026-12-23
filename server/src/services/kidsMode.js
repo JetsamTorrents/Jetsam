@@ -23,7 +23,9 @@ function rowIsSafe(row, normalizeAgeRating) {
 
 function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAgeRating }) {
   const stateCache = new Map();
-  const STATE_TTL_MS = 1000;
+  const stateInFlight = new Map();
+  let stateGeneration = 0;
+  const STATE_TTL_MS = 10000;
 
   function cacheKey(req) {
     if (req.user) return "user:" + String(req.user.id);
@@ -36,48 +38,76 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
   }
 
   function invalidate(req) {
-    if (req && req.user) stateCache.delete("user:" + String(req.user.id));
+    stateGeneration += 1;
+    if (req && req.user) {
+      const key = "user:" + String(req.user.id);
+      stateCache.delete(key);
+      stateInFlight.delete(key);
+    }
     if (req) {
       const cookies = parseCookies(req);
-      stateCache.delete("guest:" + (cookies.jetsam_kids_mode === "1" ? "1" : "0"));
+      const guestKey = "guest:" + (cookies.jetsam_kids_mode === "1" ? "1" : "0");
+      stateCache.delete(guestKey);
+      stateInFlight.delete(guestKey);
       if (cookies.jetsam_session) {
         const hash = crypto.createHash("sha256").update(String(cookies.jetsam_session)).digest("hex");
-        stateCache.delete("session:" + hash);
+        const sessionKey = "session:" + hash;
+        stateCache.delete(sessionKey);
+        stateInFlight.delete(sessionKey);
       }
     }
   }
 
   function invalidateAll() {
+    stateGeneration += 1;
     stateCache.clear();
+    stateInFlight.clear();
   }
 
   async function enabled(req) {
     const key = cacheKey(req);
-    const cached = stateCache.get(key);
     const now = Date.now();
+    const cached = stateCache.get(key);
     if (cached && cached.expiresAt > now) return cached.value;
 
-    let value = (await getSetting("kids_mode_enforced", "0")) === "1";
-    if (!value) {
-      const cookies = parseCookies(req);
-      const user = req.user || await currentUser(req);
-      if (!user) {
-        value = cookies.jetsam_kids_mode === "1";
-      } else {
-        let pref = await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
-        if (!pref && cookies.jetsam_kids_mode === "1") {
-          await db.prepare("INSERT INTO user_preferences(user_id,kids_mode,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO NOTHING")
-            .run(user.id, 1, now);
-          pref = await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
+    // A page load can request dozens of images concurrently. Share the same
+    // enforcement/preference lookup for requests with the same session.
+    const inFlight = stateInFlight.get(key);
+    if (inFlight) return inFlight;
+
+    const generation = stateGeneration;
+    const pending = (async () => {
+      let value = (await getSetting("kids_mode_enforced", "0")) === "1";
+      if (!value) {
+        const cookies = parseCookies(req);
+        const user = req.user || await currentUser(req);
+        if (!user) {
+          value = cookies.jetsam_kids_mode === "1";
+        } else {
+          let pref = await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
+          if (!pref && cookies.jetsam_kids_mode === "1") {
+            await db.prepare("INSERT INTO user_preferences(user_id,kids_mode,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO NOTHING")
+              .run(user.id, 1, now);
+            pref = await db.prepare("SELECT kids_mode FROM user_preferences WHERE user_id=?").get(user.id);
+          }
+          value = Number(pref && pref.kids_mode) === 1;
         }
-        value = Number(pref && pref.kids_mode) === 1;
       }
+      if (generation === stateGeneration) {
+        const completedAt = Date.now();
+        stateCache.set(key, { value, expiresAt: completedAt + STATE_TTL_MS });
+        if (stateCache.size > 5000) {
+          for (const [cacheKey, entry] of stateCache) if (entry.expiresAt <= completedAt) stateCache.delete(cacheKey);
+        }
+      }
+      return value;
+    })();
+    stateInFlight.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      if (stateInFlight.get(key) === pending) stateInFlight.delete(key);
     }
-    stateCache.set(key, { value, expiresAt: now + STATE_TTL_MS });
-    if (stateCache.size > 5000) {
-      for (const [cacheKey, entry] of stateCache) if (entry.expiresAt <= now) stateCache.delete(cacheKey);
-    }
-    return value;
   }
 
   async function safePublicId(publicId) {
