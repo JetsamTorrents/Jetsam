@@ -54,3 +54,24 @@ test('browse serves cached movie pages without waiting on upstream providers', a
     global.fetch = originalFetch;
   }
 });
+
+test('an uncached page retains the upstream fallback on a fresh or partial cache', async () => {
+  let fetchCalls = 0;
+  const db = {
+    prepare() {
+      return { all: async () => [] };
+    },
+  };
+  const originalFetch = global.fetch;
+  global.fetch = async () => {
+    fetchCalls += 1;
+    throw new Error('provider unavailable in this test');
+  };
+  try {
+    const result = await catalog.browseCatalog(db, 'movie', 2, 48);
+    assert.equal(result.items.length, 0);
+    assert.ok(fetchCalls > 0);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
