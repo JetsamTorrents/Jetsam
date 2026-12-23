@@ -1885,7 +1885,7 @@ app.get("/legacy/watch/:publicId", kidsModeGuard, async (req, res) => {
   const partName = (i) => `part-${String(i).padStart(5, "0")}.mp4`;
   const firstPartUrl = `/legacy-stream/${created.id}/${partName(startChunk)}?t=${encodeURIComponent(created.token)}`;
   const partLabel = totalDur > 0 ? `Part ${startChunk + 1} of ${Math.ceil(totalDur / segTime)}` : `Part ${startChunk + 1}`;
-  const posterAttr = pub.poster ? ` poster="/api/image?id=${encodeURIComponent(publicId)}&amp;format=jpg"` : "";
+  const posterAttr = pub.poster ? ` poster="/api/image?id=${encodeURIComponent(publicId)}&amp;format=jpg${req.kidsModeEnabled ? "&amp;kids=1" : ""}"` : "";
   const inner = `${head}
 ${lay(infoTable)}
 <div id="legacy-player">
