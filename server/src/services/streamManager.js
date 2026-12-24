@@ -997,6 +997,31 @@ async function ensureSegment(db, id, idx) {
   return await scheduleSegment(db, rt, idx, false);
 }
 
+// WSS/MSE consumes MPEG-TS, while the on-disk HLS segments are AES-128-CBC
+// encrypted. Decrypt only after the same stream token/Kids Mode checks used by
+// the HTTP segment route; the HLS key never leaves the server for WSS clients.
+async function readDecryptedSegment(db, id, idx) {
+  const info = await ensureSegment(db, id, idx);
+  const rt = runtime.get(id);
+  if (!rt || rt.destroyed) throw httpErr(404, "stream not found");
+  const keyPath = path.join(rt.dir, "key.bin");
+  const [key, encrypted] = await Promise.all([
+    fs.promises.readFile(keyPath),
+    fs.promises.readFile(info.path),
+  ]);
+  const iv = Buffer.from(rt.ivHex, "hex");
+  if (key.length !== 16 || iv.length !== 16) throw httpErr(500, "invalid stream encryption state");
+  if (!encrypted.length || encrypted.length > MAX_SEGMENT_BYTES) throw httpErr(502, "invalid encrypted segment size");
+  const decipher = crypto.createDecipheriv("aes-128-cbc", key, iv);
+  const data = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+  await noteSegmentServed(db, id, idx);
+  return {
+    index: idx,
+    duration: info.duration || rt.segmentDurations.get(idx) || SEG_TIME,
+    data,
+  };
+}
+
 function buildPlaylist(db, id, token) {
   const rt = runtime.get(id);
   if (!rt || rt.destroyed) return null;
@@ -1264,6 +1289,7 @@ module.exports = {
   touchPosition: heartbeat,
   noteSegmentServed,
   ensureSegment,
+  readDecryptedSegment,
   buildPlaylist,
   pruneSegments,
   statusOf,
