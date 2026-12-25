@@ -261,6 +261,7 @@ function createAuthService({ db, parseCookies, getSetting }) {
   
   
   return {
+    base32Encode,
     clearSessionCookie,
     consumeRecoveryCode,
     currentTokenHash,
