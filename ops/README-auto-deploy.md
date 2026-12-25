@@ -1,37 +1,39 @@
 # Automatic deployment
 
-The files in this directory are an optional systemd-based updater for a self-hosted Jetsam instance. They are templates: configure and review them for your own machine before enabling the timer.
+The systemd timer and GitHub Actions workflow can run the same updater on a self-hosted Jetsam installation.
 
-## What it does
+## GitHub Actions
 
-The timer checks the configured Git branch. The script verifies that the update is a fast-forward, rejects unsupported file changes, runs backend checks and tests, builds the frontend, backs up the files it replaces, deploys, restarts the app and checks its health. If the deployment fails after files are replaced, it attempts to restore the backup.
+The [Deploy workflow](../.github/workflows/deploy.yml) is manual. Add these repository settings:
 
-## Requirements
+| Name | Type | Value |
+| --- | --- | --- |
+| `DEPLOY_HOST` | Variable | Hostname or IPv4 address of your server |
+| `DEPLOY_USER` | Variable | Dedicated deployment account |
+| `DEPLOY_SSH_PRIVATE_KEY` | Secret | Private SSH key authorized for that account |
+| `DEPLOY_KNOWN_HOSTS` | Secret | Verified SSH host-key line for the server |
 
-- Linux with systemd.
-- Node.js 22.12 or newer, npm, Git, rsync, curl, flock and sudo.
-- A working Jetsam installation and a dedicated deployment account.
-- A service account with write access only to its checkout, application files and backup directory.
+Verify the server's SSH host-key fingerprint through a trusted channel before adding it to `DEPLOY_KNOWN_HOSTS`. The workflow requires strict host-key checking and does not use `ssh-keyscan` to trust an unverified key.
 
-## Configure
+The remote account must be able to run the configured updater and restart only the application service. The workflow does not contain a server address or credentials.
 
-1. Create a dedicated account named `jetsam-deploy` (or change the service unit to your chosen account).
-2. Copy `ops/jetsam-auto-deploy.conf.example` to `/etc/jetsam-auto-deploy.conf` and edit every path, service name, branch and health URL for your installation.
-3. Keep the config outside the Git checkout. Make it owned by root and readable, but not writable, by the deployment account.
-4. Create the configured application, checkout and backup directories. Give the deployment account only the access it needs.
-5. Install `ops/jetsam-auto-deploy.sh` as `/usr/local/bin/jetsam-auto-deploy` and make it executable.
-6. Install the systemd service and timer templates. The service expects the config at `/etc/jetsam-auto-deploy.conf`.
-7. Allow the deployment account to restart only the configured application service using a narrowly scoped sudoers rule. The script uses `sudo -n systemctl restart` when it is not running as root.
-8. Before enabling the timer, run the script manually and confirm the health checks match your instance.
+## Host setup
 
-The example config uses generic sample paths and a sample local health endpoint. Replace them; they are not required Jetsam paths or a production layout.
+The updater is also usable from a systemd timer. Review:
 
-## Limits
+- `ops/jetsam-auto-deploy.sh`
+- `ops/jetsam-auto-deploy.conf.example`
+- `ops/systemd/jetsam-auto-deploy.service`
+- `ops/systemd/jetsam-auto-deploy.timer`
 
-- Changes to backend dependency manifests are rejected for a separate, reviewed dependency rollout.
-- Changes outside the deployment allowlist stop the update rather than being partially deployed.
-- The script does not back up or migrate your database. Back up persistent data separately.
-- Keep secrets, environment files, uploads, logs and database files out of the repository.
-- Review the script's allowlist and backup scope whenever the application layout changes.
+Copy the example config to `/etc/jetsam-auto-deploy.conf` and set `APP_DIR`, `REPO_DIR`, `BACKUP_DIR`, `APP_SERVICE`, `DEPLOY_BRANCH`, and the health-check URLs for your own installation. Keep the file outside the repository, owned by root, and not writable by the deployment account.
 
-Enable the timer only after a successful manual deployment and a tested restore procedure.
+Install the script as `/usr/local/bin/jetsam-auto-deploy`. The deployment account needs write access to its checkout, application files, backup directory and lock-file location. It also needs narrowly scoped passwordless permission to restart the configured application service.
+
+## Deployment behavior
+
+The script fetches the configured branch, requires the deployed revision to be an ancestor of the target, and rejects changes outside its allowlist. It runs backend checks and tests, builds the frontend, backs up the files it replaces, deploys, restarts the application and checks health.
+
+Backend dependency-manifest changes are deliberately rejected; update dependencies through a separate reviewed rollout. The script does not back up or migrate the database. Back up persistent data separately.
+
+For the first deployment, install the application manually and write its exact deployed Git commit to `$APP_DIR/.deployed-sha`. Automatic updates refuse to proceed without a verifiable baseline. Run the updater manually and test restore behavior before enabling the timer or workflow.

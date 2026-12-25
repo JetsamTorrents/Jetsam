@@ -6,7 +6,7 @@ DEPLOY_BRANCH=main
 APP_DIR=/srv/jetsam
 REPO_DIR=/srv/jetsam-deploy/repo
 BACKUP_DIR=/var/backups/jetsam
-LOCK_FILE=/run/jetsam-auto-deploy/deploy.lock
+LOCK_FILE=/srv/jetsam/.deploy.lock
 APP_SERVICE=jetsam.service
 LOCAL_HEALTH_URL=http://127.0.0.1:8787/api/kids-mode
 # Optional end-to-end HTTPS check for your own instance.
