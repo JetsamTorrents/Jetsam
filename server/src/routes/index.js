@@ -8,6 +8,7 @@ const registerLibraryRoutes = require("./library");
 const registerSocialRoutes = require("./social");
 const registerAdminRoutes = require("./admin");
 const registerAdminSystemRoutes = require("./admin-system");
+const registerLegacyRoutes = require("./legacy");
 
 module.exports = function registerRoutes(app, context) {
   registerSystemRoutes(app, context);
@@ -16,6 +17,7 @@ module.exports = function registerRoutes(app, context) {
   registerLibraryRoutes(app, context);
   registerSocialRoutes(app, context);
   registerAdminRoutes(app, context);
+  registerLegacyRoutes(app, context);
   registerAdminSystemRoutes(app, {
     adminGuards: context.adminGuards,
     config: context.config,
