@@ -24,7 +24,6 @@ const KEEP_BEHIND_SEGMENTS = 6;
 // refetches the same segment forever.
 const KEEP_AHEAD_SEGMENTS = 36;
 const PREFETCH_AHEAD_SEGMENTS = 24;
-const VIDEO_RE = /\.(mkv|mp4|webm|avi|mov|m4v)$/i;
 let client = null;
 let activeGenerations = 0;
 const runtime = new Map();
@@ -669,7 +668,6 @@ async function createStream(
     torrent = c.add(input, {
       store: BoundedChunkStore,
       storeOpts: {
-        maxBytes: SOURCE_CACHE_BYTES,
         getProtected: () => rt.protectedPieces,
         onEvict: (pieceIndex) => resetTorrentPiece(rt, pieceIndex),
         onStore: (store) => { rt.chunkStore = store; },
