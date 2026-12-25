@@ -3,9 +3,9 @@
 
 const crypto = require("node:crypto");
 const express = require("express");
+const customSources = require("../services/customSources");
 
 module.exports = function registerMediaRoutes(app, context) {
-  const customSources = new Map();
   const {
     catalog,
     config,
@@ -24,6 +24,7 @@ module.exports = function registerMediaRoutes(app, context) {
     streamRateKey,
     streams,
     subtitles,
+    streamToken,
   } = context;
   const CUSTOM_TTL_MS = 3 * 60 * 60 * 1000;
   const customSweeper = setInterval(() => {
@@ -285,7 +286,6 @@ module.exports = function registerMediaRoutes(app, context) {
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
   
-  function streamToken(req) { return String(req.query.t || req.headers["x-stream-token"] || ""); }
   async function validateStream(req, res) {
     const row = await streams.validateToken(db, req.params.id, streamToken(req));
     if (!row) { res.status(403).json({ error: "invalid or expired stream token" }); return null; }
