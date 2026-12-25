@@ -209,16 +209,9 @@ export function useSubtitles({ video, item, controlsVisible, serverPanelOpen, pa
     tr.srclang = normalizeLang(s.language);
     tr.src = subtitleTrackUrl(s);
     tr.default = true;
-    v.appendChild(tr);
-    activeSubtitleId.value = s.id;
-    startSubRenderer();
-    updateActiveCue();
-    return true;
-    // Custom-render cues in our own overlay (mode=hidden) so subtitles always
-    // sit above the progress bar and follow the user's style settings.
     tr.addEventListener("load", () => {
       try {
-        const found = [...(v.textTracks || [])].find((t) => t.label === tr.label && t.language === tr.srclang);
+        const found = [...(v.textTracks || [])].find((track) => track.label === tr.label && track.language === tr.srclang);
         if (found) {
           found.mode = "hidden";
           subTrackObj = found;
@@ -227,9 +220,13 @@ export function useSubtitles({ video, item, controlsVisible, serverPanelOpen, pa
         }
       } catch (_) {}
     });
+    v.appendChild(tr);
+    activeSubtitleId.value = s.id;
+    startSubRenderer();
+    updateActiveCue();
     setTimeout(() => {
       try {
-        const found = [...(v.textTracks || [])].find((t) => t.label === tr.label && t.language === tr.srclang);
+        const found = [...(v.textTracks || [])].find((track) => track.label === tr.label && track.language === tr.srclang);
         if (found) found.mode = "hidden";
         subTrackObj = found || subTrackObj;
         if (subTrackObj) {
@@ -238,6 +235,7 @@ export function useSubtitles({ video, item, controlsVisible, serverPanelOpen, pa
         }
       } catch (_) {}
     }, 250);
+    return true;
   }
   async function searchSubtitles() {
     if (!item.value || subsLoading.value) return;
