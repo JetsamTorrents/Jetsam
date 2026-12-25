@@ -1027,7 +1027,14 @@ async function cleanupOrphans(db) {
 
 async function shutdown(db) {
   const ids = [...runtime.keys()];
+  const children = [...new Set([...runtime.values()].flatMap((rt) => [rt.activeFfmpeg, rt.legacyChild]).filter(Boolean))];
+  const childrenClosed = Promise.all(children.map((child) => {
+    if (child.exitCode != null || child.signalCode != null) return Promise.resolve();
+    return new Promise((resolve) => child.once("close", resolve));
+  }));
+
   await Promise.all(ids.map((id) => destroyStream(db, id)));
+  await childrenClosed;
   await db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE status='active'").run(Date.now());
 
   if (client) {
