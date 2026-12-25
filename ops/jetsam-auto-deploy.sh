@@ -130,8 +130,8 @@ rollback() {
   log "Deployment failed; restoring application files."
   rsync -a --delete "$BACKUP/server-src/" "$APP_DIR/server/src/" || true
   rsync -a --delete "$BACKUP/frontend-src/" "$APP_DIR/frontend/src/" || true
-  rsync -a --delete "$BACKUP/frontend/public/" "$APP_DIR/frontend/public/" || true
-  rsync -a --delete "$BACKUP/frontend/dist/" "$APP_DIR/frontend/dist/" || true
+  rsync -a --delete "$BACKUP/frontend-public/" "$APP_DIR/frontend/public/" || true
+  rsync -a --delete "$BACKUP/frontend-dist/" "$APP_DIR/frontend/dist/" || true
   if [[ -f "$BACKUP/frontend-index-present" ]]; then
     cp -a "$BACKUP/frontend-index.html" "$APP_DIR/frontend/index.html" || true
   else
