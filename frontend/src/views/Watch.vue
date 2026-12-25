@@ -401,6 +401,8 @@ const playTime = ref(0);
 const playDuration = ref(0);
 const bufferedEnd = ref(0);
 const draggingSeek = ref(false);
+const controlsVisible = ref(true);
+const theatre = ref(false);
 const serverPanelOpen = ref(false);
 const partyOpen = ref(false);
 const {
@@ -1701,7 +1703,6 @@ function teardown() {
   serverPanelOpen.value = false;
   controlsVisible.value = true;
   if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
-  subTrackObj = null;
   activeCueText.value = "";
   subsAutoLoaded.value = false;
   stopSubRenderer();
