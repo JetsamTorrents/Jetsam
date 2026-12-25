@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const localeDir = fileURLToPath(new URL("../src/i18n/locales/", import.meta.url));
+const overrideModule = await import(new URL("../src/i18n/overrides/kidsMode.mjs", import.meta.url));
+const supplemental = overrideModule.default || {};
 
 function skipSpace(source, index) {
   while (index < source.length) {
@@ -93,11 +95,25 @@ const dictionaries = new Map(files.map((name) => [
 const english = dictionaries.get("en");
 const expectedKeys = new Set(english.keys());
 const failures = [];
+let supplementalCount = 0;
 
+for (const locale of Object.keys(supplemental)) {
+  if (!dictionaries.has(locale)) failures.push(`override provided for unknown locale ${locale}`);
+}
 for (const [locale, dictionary] of dictionaries) {
+  const additions = supplemental[locale] || {};
+  for (const [key, value] of Object.entries(additions)) {
+    if (!expectedKeys.has(key)) failures.push(`${locale}: override has unknown key ${key}`);
+    if (dictionary.has(key)) failures.push(`${locale}: override duplicates base key ${key}`);
+    if (typeof value !== "string" || !value.trim()) failures.push(`${locale}: empty or invalid override for ${key}`);
+    else {
+      dictionary.set(key, value);
+      supplementalCount += 1;
+    }
+  }
   for (const key of expectedKeys) {
     if (!dictionary.has(key)) {
-      failures.push(`${locale}: missing ${key}`);
+      failures.push(`${locale}: missing ${key} (no supplemental translation)`);
       continue;
     }
     if (JSON.stringify(placeholders(dictionary.get(key))) !== JSON.stringify(placeholders(english.get(key)))) {
@@ -113,5 +129,5 @@ if (failures.length) {
   console.error(failures.join("\n"));
   process.exitCode = 1;
 } else {
-  console.log(`Validated ${dictionaries.size} locale dictionaries and ${english.size} translation keys; placeholders match English.`);
+  console.log(`Validated ${dictionaries.size} locales and ${english.size} keys, including ${supplementalCount} supplemental translations; placeholders match English.`);
 }
