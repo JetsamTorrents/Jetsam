@@ -1,94 +1,37 @@
 # Automatic deployment
 
-Jetsam includes an example deployment workflow for Linux hosts that use
-systemd. It is intended as a starting point for operators who want to update
-an instance from a Git repository without manually copying application files.
+The files in this directory are an optional systemd-based updater for a self-hosted Jetsam instance. They are templates: configure and review them for your own machine before enabling the timer.
 
-This document describes the repository's deployment approach. It does not
-describe or identify any project's private production infrastructure.
+## What it does
 
-## How it works
+The timer checks the configured Git branch. The script verifies that the update is a fast-forward, rejects unsupported file changes, runs backend checks and tests, builds the frontend, backs up the files it replaces, deploys, restarts the app and checks its health. If the deployment fails after files are replaced, it attempts to restore the backup.
 
-The example consists of:
+## Requirements
 
-- A deployment script that fetches the configured Git branch.
-- A systemd oneshot service that runs the deployment script.
-- A systemd timer that periodically starts the service.
+- Linux with systemd.
+- Node.js 22.12 or newer, npm, Git, rsync, curl, flock and sudo.
+- A working Jetsam installation and a dedicated deployment account.
+- A service account with write access only to its checkout, application files and backup directory.
 
-Before applying an update, the script checks whether the target revision is
-newer than the deployed revision, verifies that the update is a fast-forward,
-and checks the changed paths against an allowlist. It then runs backend checks
-and tests, builds the frontend, creates a backup of the application files it
-will replace, deploys the update, and performs health checks.
+## Configure
 
-If deployment fails after files have been replaced, the script attempts to
-restore the saved application files and restart the application service.
+1. Create a dedicated account named `jetsam-deploy` (or change the service unit to your chosen account).
+2. Copy `ops/jetsam-auto-deploy.conf.example` to `/etc/jetsam-auto-deploy.conf` and edit every path, service name, branch and health URL for your installation.
+3. Keep the config outside the Git checkout. Make it owned by root and readable, but not writable, by the deployment account.
+4. Create the configured application, checkout and backup directories. Give the deployment account only the access it needs.
+5. Install `ops/jetsam-auto-deploy.sh` as `/usr/local/bin/jetsam-auto-deploy` and make it executable.
+6. Install the systemd service and timer templates. The service expects the config at `/etc/jetsam-auto-deploy.conf`.
+7. Allow the deployment account to restart only the configured application service using a narrowly scoped sudoers rule. The script uses `sudo -n systemctl restart` when it is not running as root.
+8. Before enabling the timer, run the script manually and confirm the health checks match your instance.
 
-## Before using it
+The example config uses generic sample paths and a sample local health endpoint. Replace them; they are not required Jetsam paths or a production layout.
 
-The files in `ops/` are examples, not a universal installer. Review and adapt
-them for your own host before enabling automatic deployment.
+## Limits
 
-You will need:
+- Changes to backend dependency manifests are rejected for a separate, reviewed dependency rollout.
+- Changes outside the deployment allowlist stop the update rather than being partially deployed.
+- The script does not back up or migrate your database. Back up persistent data separately.
+- Keep secrets, environment files, uploads, logs and database files out of the repository.
+- Review the script's allowlist and backup scope whenever the application layout changes.
 
-- A Linux host with systemd.
-- Git, Node.js (22.12 or newer), npm, and the tools used by the script
-  (including `rsync`, `flock`, and `curl`).
-- A separately configured Jetsam instance with its own environment, database,
-  persistent data, reverse proxy, and application service.
-- A deployment account with only the permissions required to update the
-  application and restart its service.
-
-## Configure your deployment
-
-Review these files before installing anything:
-
-| File | Purpose |
-| ---- | ------- |
-| `ops/jetsam-auto-deploy.sh` | Fetch, validate, build, back up, deploy, and check an update. |
-| `ops/systemd/jetsam-auto-deploy.service` | systemd service template for running one deployment. |
-| `ops/systemd/jetsam-auto-deploy.timer` | systemd timer template for periodic checks. |
-
-At minimum, adapt the deployment script's application directory, checkout
-location, backup location, Node.js environment, application service name, and
-health-check URLs. Review its changed-path allowlist and backup/rollback
-behavior against your own directory layout.
-
-The service unit's execution path and account must match your installation.
-Do not run a deployment as root unless your host genuinely requires it; prefer
-a dedicated deployment account and narrowly scoped permissions.
-
-Keep secrets and runtime configuration outside the Git checkout. Do not commit
-environment files, database contents, user uploads, caches, logs, or private
-keys to the repository.
-
-## Deployment safeguards
-
-The example intentionally stops when it cannot verify the deployed baseline,
-when the remote branch is not a descendant of the deployed revision, or when
-a changed path is not covered by its deployment allowlist.
-
-Dependency-manifest changes should receive a deliberate dependency rollout.
-Do not simply expand the allowlist to deploy them: update the dependency
-installation and rollback procedure first.
-
-A successful build is not sufficient proof that an instance is healthy. Keep
-the local application health check and the externally reachable HTTPS check
-appropriate to your own installation.
-
-## Manual deployment
-
-For a manually managed instance, use the normal update procedure for your
-installation:
-
-1. Review the release or commit you intend to deploy.
-2. Back up the database and persistent application data.
-3. Fetch and check out the intended revision.
-4. Install dependency changes deliberately.
-5. Run the backend checks and tests.
-6. Build the frontend and deploy the application files.
-7. Restart the application and verify the API, frontend, and WebSocket
-   connection through your reverse proxy.
-
-Do not assume that the example script is suitable for your host without
-reviewing and adapting it first.
+Enable the timer only after a successful manual deployment and a tested restore procedure.
