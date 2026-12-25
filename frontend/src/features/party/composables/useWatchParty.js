@@ -167,8 +167,6 @@ function connectPartySocket() {
   let socket;
   try { socket = new WebSocket(url); } catch (_) { schedulePartyRetry(); return; }
   partySocket = socket;
-  partyConnecting.value = true;
-  socket.onopen = () => { partyConnecting.value = false; };
   socket.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data);
@@ -179,7 +177,6 @@ function connectPartySocket() {
   socket.onerror = () => {};
   socket.onclose = () => {
     if (partySocket === socket) partySocket = null;
-    partyConnecting.value = false;
     if (!partyIntentionalClose && partyCode.value) schedulePartyRetry();
   };
 }
