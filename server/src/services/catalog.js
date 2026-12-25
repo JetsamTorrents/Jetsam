@@ -91,35 +91,28 @@ async function mintPublicId(db) {
 }
 async function cacheItem(db, item) {
   if (!item || !item.key) return;
-  try {
-    const existing = await db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(item.key);
-    if (existing && existing.public_id) item.publicId = existing.public_id;
-    else if (!item.publicId) item.publicId = await mintPublicId(db);
-    await db.prepare(`INSERT INTO catalog_cache(key,public_id,kind,source,source_id,title,year,poster,overview,rating,genres,meta,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(key) DO UPDATE SET public_id=excluded.public_id,title=excluded.title,year=excluded.year,poster=excluded.poster,
-      overview=excluded.overview,rating=excluded.rating,genres=excluded.genres,meta=excluded.meta,updated_at=excluded.updated_at`)
-      .run(
-      item.key,
-      item.publicId,
-      item.kind,
-      item.source,
-      String(item.sourceId),
-      item.title,
-      item.year || null,
-      item.poster || null,
-      item.overview || "",
-      item.rating ?? null,
-      JSON.stringify(item.genres || []),
-      JSON.stringify({ magnets: item.magnets || [], episodes: item.episodes || null, format: item.format || null, runtime: item.runtime ?? null, duration: item.duration ?? null, episodeList: item.episodeList || [], network: item.network || null, showStatus: item.showStatus || null, tvmazeId: item.tvmazeId || null, ageRating: item.ageRating || null, imdbId: item.imdbId || null, trailerUrl: item.trailerUrl || null, backdrop: item.backdrop || null, season: item.season ?? null, episode: item.episode ?? null, rangeFrom: item.rangeFrom ?? null, rangeTo: item.rangeTo ?? null, idMal: item.idMal || null, altTitles: item.altTitles || [] }),
-      Date.now()
-    );
-  } catch (_) {
-    try {
-      const row = await db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(item.key);
-      if (row && row.public_id) item.publicId = row.public_id;
-    } catch (_) {}
-  }
+  const existing = await db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(item.key);
+  if (existing && existing.public_id) item.publicId = existing.public_id;
+  else if (!item.publicId) item.publicId = await mintPublicId(db);
+  await db.prepare(`INSERT INTO catalog_cache(key,public_id,kind,source,source_id,title,year,poster,overview,rating,genres,meta,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(key) DO UPDATE SET public_id=excluded.public_id,title=excluded.title,year=excluded.year,poster=excluded.poster,
+    overview=excluded.overview,rating=excluded.rating,genres=excluded.genres,meta=excluded.meta,updated_at=excluded.updated_at`)
+    .run(
+    item.key,
+    item.publicId,
+    item.kind,
+    item.source,
+    String(item.sourceId),
+    item.title,
+    item.year || null,
+    item.poster || null,
+    item.overview || "",
+    item.rating ?? null,
+    JSON.stringify(item.genres || []),
+    JSON.stringify({ magnets: item.magnets || [], episodes: item.episodes || null, format: item.format || null, runtime: item.runtime ?? null, duration: item.duration ?? null, episodeList: item.episodeList || [], network: item.network || null, showStatus: item.showStatus || null, tvmazeId: item.tvmazeId || null, ageRating: item.ageRating || null, imdbId: item.imdbId || null, trailerUrl: item.trailerUrl || null, backdrop: item.backdrop || null, season: item.season ?? null, episode: item.episode ?? null, rangeFrom: item.rangeFrom ?? null, rangeTo: item.rangeTo ?? null, idMal: item.idMal || null, altTitles: item.altTitles || [] }),
+    Date.now()
+  );
 }
 function rowToItem(row) {
   if (!row) return null;
@@ -1107,18 +1100,16 @@ async function groupNyaaByShow(db, releases, excludeItems) {
 // when the cache runs out. Stable title ordering keeps pages from shuffling.
 async function cachedSlice(db, kind, offset, limit) {
   let rows = [];
-  try {
-    if (kind === "tv") {
-      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='tv' AND source='show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
-    } else if (kind === "anime") {
-      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='anilist' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
-      if (!rows.length && offset === 0) {
-        rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='nyaa-show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
-      }
-    } else {
-      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind=? ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(kind, limit, offset);
+  if (kind === "tv") {
+    rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='tv' AND source='show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
+  } else if (kind === "anime") {
+    rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='anilist' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
+    if (!rows.length && offset === 0) {
+      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='nyaa-show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
     }
-  } catch (_) { return []; }
+  } else {
+    rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind=? ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(kind, limit, offset);
+  }
   return rows.map(rowToItem).filter(Boolean);
 }
 let tvIngestInFlight = null;
@@ -1184,15 +1175,11 @@ let homeMemo = { at: 0, data: null };
 // their detail/playback resolution returns nothing.
 let suppressionCache = { at: 0, set: new Set() };
 async function suppressedTitleSet(db) {
-  if (suppressionCache.set.size || Date.now() - suppressionCache.at < 60000) {
-    if (Date.now() - suppressionCache.at < 60000) return suppressionCache.set;
-  }
+  if (Date.now() - suppressionCache.at < 60000) return suppressionCache.set;
   const set = new Set();
-  try {
-    for (const r of await db.prepare("SELECT match_text FROM dmca_suppressions LIMIT 2000").all()) {
-      set.add(normalizeName(String(r.match_text || "").replace(/\(\d{4}\)\s*$/, "")));
-    }
-  } catch (_) {}
+  for (const row of await db.prepare("SELECT match_text FROM dmca_suppressions LIMIT 2000").all()) {
+    set.add(normalizeName(String(row.match_text || "").replace(/\(\d{4}\)\s*$/, "")));
+  }
   suppressionCache = { at: Date.now(), set };
   return set;
 }
@@ -1780,10 +1767,8 @@ async function parentItem(db, item) {
     }
   }
   if (!parentKey) return null;
-  try {
-    const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(parentKey);
-    return rowToItem(row);
-  } catch (_) { return null; }
+  const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(parentKey);
+  return rowToItem(row);
 }
 async function parentEpisodeList(db, item) {
   const parent = await parentItem(db, item);
@@ -1792,24 +1777,28 @@ async function parentEpisodeList(db, item) {
 // Annotate history rows with their parent show context so Continue Watching
 // can group episodes under the show instead of listing single episodes.
 async function enrichHistory(db, rows) {
-  for (const r of rows || []) {
-    r.showId = null; r.showTitle = null; r.showPoster = null;
-    r.season = null; r.episode = null; r.epLabel = null;
-    try {
-      const row = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(r.item_key);
-      const item = rowToItem(row);
-      if (!item) continue;
-      r.season = item.season ?? null;
-      r.episode = item.episode ?? null;
-      if (item.episode != null) r.epLabel = item.season ? `S${item.season} E${item.episode}` : `E${item.episode}`;
-      else if (item.rangeFrom) r.epLabel = `E${item.rangeFrom}–${item.rangeTo}`;
-      const parent = await parentItem(db, item);
-      if (parent && parent.key !== item.key) {
-        r.showId = parent.publicId || null;
-        r.showTitle = parent.title || null;
-        r.showPoster = parent.publicId && parent.poster ? `/api/image?id=${encodeURIComponent(parent.publicId)}` : (r.poster || null);
-      }
-    } catch (_) {}
+  for (const row of rows || []) {
+    row.showId = null;
+    row.showTitle = null;
+    row.showPoster = null;
+    row.season = null;
+    row.episode = null;
+    row.epLabel = null;
+    const cachedRow = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(row.item_key);
+    const item = rowToItem(cachedRow);
+    if (!item) continue;
+    row.season = item.season ?? null;
+    row.episode = item.episode ?? null;
+    if (item.episode != null) row.epLabel = item.season ? `S${item.season} E${item.episode}` : `E${item.episode}`;
+    else if (item.rangeFrom) row.epLabel = `E${item.rangeFrom}–${item.rangeTo}`;
+    const parent = await parentItem(db, item);
+    if (parent && parent.key !== item.key) {
+      row.showId = parent.publicId || null;
+      row.showTitle = parent.title || null;
+      row.showPoster = parent.publicId && parent.poster
+        ? `/api/image?id=${encodeURIComponent(parent.publicId)}`
+        : (row.poster || null);
+    }
   }
   return rows;
 }
@@ -1875,13 +1864,11 @@ async function cachedByIds(db, ids) {
   const out = [];
   for (const id of ids || []) {
     if (!id) continue;
-    let row = null;
-    try { row = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(id); } catch (_) {}
+    const row = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(id);
     if (!row) continue;
-    const it = rowToItem(row);
-    if (it) out.push(it);
+    const item = rowToItem(row);
+    if (item) out.push(item);
   }
   return out;
 }
-
 module.exports = { getHome, browseCatalog, searchAll, getItem, getItemByPublicId, resolveKeyToPublicId, cacheItem, magnetFromHash, hashFromMagnet, aggregateEztv, eztvList, parseRelease, resolveStreamSource, resolveStreamInfo, sourceIdForMagnet, magnetForSource, bestMagnet, sourceEntry, parseAnimeRelease, animeEpisodeItems, cachedByIds, nextEpisodeFor, parentEpisodeList, parentItem, enrichHistory, groupAnimeItems, withAnimeSiblings, animeSeasonParse };
