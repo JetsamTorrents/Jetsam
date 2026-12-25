@@ -342,7 +342,6 @@ module.exports = function registerCatalogRoutes(app, context) {
   // fetched once, resized + WebP-compressed with ffmpeg into the configured image cache directory
   // (one .bin file per image), and served from there forever after. The old
   // in-memory cache lost everything on restart and served full-size originals.
-  const IMG_DIR = config.paths.images;
   const IMAGE_MAX_AGE = 86400;
   const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
   const imageInFlight = new Map();
