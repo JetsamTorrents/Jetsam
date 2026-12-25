@@ -84,7 +84,6 @@ export function usePlayerControls({
       awaySince = Date.now();
     }
   }
-  let lastAutoTheatreAt = 0;
   // Auto-theatre is a one-shot convenience, never a nag: it fires only while
   // the video is actually playing, never while paused (and never resumes
   // playback), never when already on, and at most once every 5 seconds no
