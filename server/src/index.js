@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 const express = require("express");
-const fs = require("fs");
-const path = require("path");
 const crypto = require("crypto");
 const config = require("./config");
 const { db, ready: databaseReady } = require("./database");
@@ -16,6 +14,8 @@ const subtitles = require("./services/subtitles");
 const { ensureMediaTools } = require("./services/mediaTools");
 
 const app = express();
+const { port: PORT, host: HOST } = config.server;
+const IMG_DIR = config.paths.images;
 
 // Express 4 does not forward rejected async-handler promises automatically.
 // Wrap every route/middleware so database failures reach the error middleware.
@@ -216,6 +216,7 @@ const {
   verifyPassword,
   verifyTotp,
 } = createAuthService({ db, parseCookies, getSetting });
+const adminGuards = [requireHttpsForAuth, requireAuth, requireAdmin];
 
 const partyManager = createPartyManager({ db, currentUser });
 
