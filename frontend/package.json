@@ -2,6 +2,7 @@
   "name": "jetsam-ui",
   "version": "0.0.1",
   "scripts": {
+    "check:i18n": "node scripts/check-locales.mjs",
     "dev": "vite",
     "build": "vite build"
   },
