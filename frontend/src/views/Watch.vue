@@ -764,7 +764,7 @@ function retryCurrentServer() {
 
 function openServerPanelFromError() {
   controlsVisible.value = true;
-  if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
+  clearControlsTimer()
   serverPanelOpen.value = true;
   subsOpen.value = false;
   partyOpen.value = false;
@@ -839,6 +839,7 @@ const {
   endSeek,
   onPlayerKeys,
   clearControlsTimer,
+  resetTheatrePreference,
   toggleServerPanel,
 } = usePlayerControls({
   video,
@@ -910,8 +911,7 @@ function skipIntro() {
 async function loadCustom() {
   loading.value = true; error.value = ""; revealed.value = false; activeServer.value = 0; resumeTime.value = 0;
   stop();
-  theatreManualOff = false;
-  wasPlayingWhenAway = false;
+  resetTheatrePreference();
   const id = customId.value;
   if (!/^[a-f0-9]{24}$/.test(id)) { error.value = "Invalid torrent"; loading.value = false; return; }
   try {
@@ -944,8 +944,7 @@ async function loadItem() {
   if (customId.value) return loadCustom();
   loading.value = true; error.value = ""; revealed.value = false; spoilerRevealed.value = false; activeServer.value = 0; resumeTime.value = 0;
   stop();
-  theatreManualOff = false;
-  wasPlayingWhenAway = false;
+  resetTheatrePreference();
   let publicId = routePublicId();
   if (!publicId) { error.value = "Invalid item"; loading.value = false; return; }
   // Legacy bookmarks used internal kind:source:id keys in the URL. Resolve
@@ -1238,7 +1237,7 @@ function teardown() {
   activeSubtitleId.value = "";
   serverPanelOpen.value = false;
   controlsVisible.value = true;
-  if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
+  clearControlsTimer()
   activeCueText.value = "";
   subsAutoLoaded.value = false;
   stopSubRenderer();
@@ -1523,7 +1522,7 @@ async function switchToWss(startPosition = currentPosition(), generation = playb
     if (event.type === "play") pokeControls();
     if (event.type === "pause") {
       controlsVisible.value = true;
-      if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
+      clearControlsTimer()
     }
     sendKeepAlive();
     if (partyIsHost.value) pushPartyState(true);
@@ -1611,7 +1610,7 @@ function attachHls(url, startPosition = 0) {
     if (e && e.type === "play" && playerWrap.value) { try { playerWrap.value.focus({ preventScroll: true }); } catch (_) {} }
     if (e && e.type === "pause") {
       controlsVisible.value = true;
-      if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
+      clearControlsTimer()
     }
     sendKeepAlive();
     if (partyIsHost.value) pushPartyState(true);
