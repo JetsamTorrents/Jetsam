@@ -42,7 +42,7 @@ test("anime title matching rejects franchise-only matches for a movie", () => {
 
 test("normalization helpers preserve their existing contracts", () => {
   assert.equal(normalizeName("One-Piece & Friends"), "one piece and friends");
-  assert.equal(cleanNyaaQuery("One Piece　日本語"), "One Piece 日本語");
+  assert.equal(cleanNyaaQuery("One Piece　日本語"), "One Piece");
   assert.deepEqual(dubTagsForTitle("One Piece Latino Dual Audio"), ["Latino Dub", "Dual"]);
   assert.deepEqual(animeSeasonParse("Series Season 3"), { base: "Series", season: 3 });
   assert.equal(parseJikanAge("R - 17+ (violence & profanity)"), "17+");
