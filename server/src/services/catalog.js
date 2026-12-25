@@ -3,6 +3,8 @@ const crypto = require("crypto");
 const config = require("../config");
 const { normalizeName, slugify, parseRelease, parseJikanAge, normalizeStoredRating, cleanNyaaQuery, parseAnimeRelease, animeTitles, releaseMatchesTitle, dubTagsForTitle, animeSeasonParse, animeBaseKey } = require("./catalog/normalizers");
 const { createYtsProvider } = require("./catalog/providers/yts");
+const { createNyaaProvider } = require("./catalog/providers/nyaa");
+
 
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
 const TRACKERS = [
@@ -137,6 +139,13 @@ const { ytsFetchJson, ytsItem, ytsList, ytsListPages } = createYtsProvider({
   magnetFromHash,
   cleanAgeRating,
   youtubeTrailerUrl,
+});
+const { nyaaSearch, nyaaSearchPaged, subspleaseRecentReleases } = createNyaaProvider({
+  fetchText,
+  decodeEntities,
+  magnetFromHash,
+  hashFromMagnet,
+  cleanNyaaQuery,
 });
 function eztvItem(t) {
   const magnet = t.magnet_url || magnetFromHash(hashFromMagnet(t.magnet_url), t.title);
@@ -626,116 +635,6 @@ async function anilistSearch(q) {
   const query = `query($s:String){Page(page:1,perPage:32){media(type:ANIME,search:$s,sort:SEARCH_MATCH,isAdult:false){${ANILIST_FIELDS}}}}`;
   const d = await anilistQuery(query, { s: q });
   return (((d.Page || {}).media) || []).map(anilistItem);
-}
-function parseNyaaRss(xml) {
-  const items = [];
-  const blocks = String(xml).match(/<item>[\s\S]*?<\/item>/g) || [];
-  for (const b of blocks.slice(0, 100)) {
-    const title = decodeEntities((b.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "");
-    const enc = (b.match(/<enclosure[^>]*url="([^"]+)"/) || [])[1] || "";
-    const link = decodeEntities((b.match(/<link>([\s\S]*?)<\/link>/) || [])[1] || "");
-    // Current Nyaa RSS carries no magnet enclosure: the link is a .torrent
-    // download and the hash lives in <nyaa:infoHash>. Build the magnet from
-    // the hash (older feeds with a magnet enclosure still work via enc).
-    const infoHash = String((b.match(/<nyaa:infoHash>([^<]+)<\/nyaa:infoHash>/) || [])[1] || "").trim();
-    const magnet = enc.startsWith("magnet:") ? enc : (link.startsWith("magnet:") ? link : (infoHash ? magnetFromHash(infoHash, title) : ""));
-    const seeders = Number((b.match(/<nyaa:seeders>([^<]+)<\/nyaa:seeders>/) || [])[1] || 0);
-    const leechers = Number((b.match(/<nyaa:leechers>([^<]+)<\/nyaa:leechers>/) || [])[1] || 0);
-    const size = decodeEntities((b.match(/<nyaa:size>([^<]+)<\/nyaa:size>/) || [])[1] || "");
-    const hash = hashFromMagnet(magnet) || infoHash.toLowerCase();
-    if (!title) continue;
-    items.push({ title, magnet, hash, seeds: seeders, peers: leechers, size });
-  }
-  return items;
-}
-async function nyaaSearch(q) {
-  const url = `https://nyaa.si/?page=rss&q=${encodeURIComponent(cleanNyaaQuery(q))}&c=1_2&f=0`;
-  const xml = await fetchText(url, { timeout: 20000 });
-  return parseNyaaRss(xml);
-}
-// Nyaa's RSS feed ignores pagination (always the newest 75), so complete
-// episode collection has to walk the HTML search pages, which carry the same
-// title/magnet/size/seed columns per row. Rows are <tr> chunks containing a
-// /view/<id> title anchor, a magnet anchor, then size/date/seeds/leechers.
-function parseNyaaHtml(html) {
-  const out = [];
-  const chunks = String(html || "").split(/<tr[\s>]/).slice(1);
-  for (const ch of chunks) {
-    const tm = ch.match(/<a href="\/view\/\d+" title="([^"]+)"/);
-    if (!tm) continue;
-    const mm = ch.match(/href="(magnet:[^"]+)"/);
-    if (!mm) continue;
-    const title = decodeEntities(tm[1]);
-    const magnet = mm[1].replace(/&amp;/g, "&").replace(/&quot;/g, '"');
-    const cells = [...ch.matchAll(/<td[^>]*class="text-center"[^>]*>([\s\S]*?)<\/td>/g)]
-      .map((c) => decodeEntities(c[1].replace(/<[^>]+>/g, "")).trim());
-    const sizeIdx = cells.findIndex((c) => /\d+(\.\d+)?\s*(GiB|MiB|KiB)/.test(c));
-    const size = sizeIdx >= 0 ? cells[sizeIdx] : "";
-    const seeds = sizeIdx >= 0 ? Number(cells[sizeIdx + 2]) || 0 : 0;
-    const peers = sizeIdx >= 0 ? Number(cells[sizeIdx + 3]) || 0 : 0;
-    if (!title) continue;
-    out.push({ title, magnet, hash: hashFromMagnet(magnet), seeds, peers, size, source: "Nyaa" });
-  }
-  return out;
-}
-async function nyaaHtmlPage(q, page, sort, order, filter, category) {
-  const cleanQ = cleanNyaaQuery(q);
-  if (!cleanQ) return [];
-  const params = new URLSearchParams({ q: cleanQ, c: String(category || "1_2"), f: String(filter || "0"), p: String(page || 1) });
-  if (sort) params.set("s", sort);
-  if (order) params.set("o", order);
-  const html = await fetchText(`https://nyaa.si/?${params}`, {
-    timeout: 20000,
-    headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36", Accept: "text/html" },
-  });
-  return parseNyaaHtml(html);
-}
-// Walk search pages (newest-first by default) until exhaustion or the page
-// budget runs out; batches run in parallel so a deep walk stays interactive.
-async function nyaaSearchPaged(q, maxPages, opts = {}) {
-  const byHash = new Map();
-  const budget = Math.max(1, Math.floor(Number(maxPages) || 1));
-  for (let start = 1; start <= budget; start += 4) {
-    const pages = [];
-    for (let p = start; p < Math.min(start + 4, budget + 1); p++) pages.push(p);
-    const results = await Promise.allSettled(pages.map((p) => nyaaHtmlPage(q, p, opts.sort, opts.order, opts.filter, opts.category)));
-    let fresh = 0;
-    let anyRows = false;
-    for (const r of results) {
-      if (r.status !== "fulfilled") continue;
-      if (r.value.length) anyRows = true;
-      for (const rel of r.value) {
-        const k = rel.hash || rel.magnet || rel.title;
-        if (k && !byHash.has(k)) { byHash.set(k, rel); fresh++; }
-      }
-    }
-    if (!anyRows || fresh === 0) break;
-  }
-  return [...byHash.values()];
-}
-// Second source: SubsPlease's recent-release RSS (JSON API returns empty
-// from here). Only recent episodes, but with real magnets and no Nyaa noise.
-async function subspleaseRecentReleases() {
-  try {
-    const xml = await fetchText("https://subsplease.org/rss/?r=1080", {
-      timeout: 15000,
-      headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36" },
-    });
-    const out = [];
-    const blocks = String(xml).match(/<item>[\s\S]*?<\/item>/g) || [];
-    for (const b of blocks) {
-      const title = decodeEntities((b.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "");
-      const link = decodeEntities((b.match(/<link>([\s\S]*?)<\/link>/) || [])[1] || "");
-      const magnet = link.startsWith("magnet:") ? link : "";
-      if (!title || !magnet) continue;
-      const encLen = Number((b.match(/<enclosure[^>]*length="(\d+)"/) || [])[1] || 0);
-      out.push({
-        title, magnet, hash: hashFromMagnet(magnet), seeds: 0, peers: 0,
-        size: encLen ? `${(encLen / 1073741824).toFixed(2)} GiB` : "", source: "SubsPlease",
-      });
-    }
-    return out;
-  } catch (_) { return []; }
 }
 async function epRowHasSource(db, pid) {
   try {
