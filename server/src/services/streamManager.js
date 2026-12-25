@@ -1139,13 +1139,23 @@ async function sweep(db) {
 }
 
 async function cleanupOrphans(db) {
-  try {
-    fs.mkdirSync(TMP_ROOT, { recursive: true });
-    for (const name of fs.readdirSync(TMP_ROOT)) {
-      if (!runtime.has(name)) fs.rmSync(path.join(TMP_ROOT, name), { recursive: true, force: true });
-    }
-  } catch (_) {}
-  try { await db.prepare("UPDATE stream_sessions SET status='ended' WHERE status='active'").run(); } catch (_) {}
+  fs.mkdirSync(TMP_ROOT, { recursive: true });
+  for (const name of fs.readdirSync(TMP_ROOT)) {
+    if (!runtime.has(name)) fs.rmSync(path.join(TMP_ROOT, name), { recursive: true, force: true });
+  }
+  await db.prepare("UPDATE stream_sessions SET status='ended' WHERE status='active'").run();
+}
+
+async function shutdown(db) {
+  const ids = [...runtime.keys()];
+  await Promise.all(ids.map((id) => destroyStream(db, id)));
+  await db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE status='active'").run(Date.now());
+
+  if (client) {
+    const torrentClient = client;
+    client = null;
+    await new Promise((resolve) => torrentClient.destroy(resolve));
+  }
 }
 
 async function generateLegacyChunk(db, rt, idx) {
@@ -1295,6 +1305,7 @@ module.exports = {
   statusOf,
   sweep,
   cleanupOrphans,
+  shutdown,
   checkRate,
   setLimits,
   ensureLegacyChunk,
