@@ -14,7 +14,7 @@
     <router-view />
     <footer v-if="!isPopout" class="site-footer">
       <span>Jetsam</span>
-      <span class="foot-disclaimer">Torrent metadata index. Media is assembled from public peers on demand and is not permanently hosted. Jetsam is free: no subscriptions, no payments, no ads, and we will never ask for payment details or your password by email or message. Beware impostor sites using the Jetsam name; the only official domains are jetsam.of.to and legacy.jetsam.of.to.</span>
+      <span class="foot-disclaimer">Torrent metadata index. Media is assembled from public peers on demand and is not permanently hosted. Jetsam is free: no subscriptions, no payments, no ads, and we will never ask for payment details or your password by email or message. Beware impostor sites using the Jetsam name; the official domain is jetsam.of.to.</span>
       <router-link to="/terms">{{ t("footTerms") }}</router-link>
       <router-link to="/privacy">{{ t("footPrivacy") }}</router-link>
       <router-link to="/dmca">{{ t("footDmca") }}</router-link>

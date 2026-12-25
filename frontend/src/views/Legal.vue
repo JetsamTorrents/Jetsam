@@ -6,7 +6,7 @@
       <h1>{{ heading }}</h1>
 
       <div class="legal-warn" role="note">
-        <strong>Impostor warning:</strong> Jetsam has nothing to do with any site, message, or listing claiming Jetsam subscriptions, payments, paid plans, or crypto withdrawals. This site is free: it has no subscriptions, charges nothing, and runs no ads. We will never ask for payment details, gift cards, or your password by email or message. The only official domains are <strong>jetsam.of.to</strong> and <strong>legacy.jetsam.of.to</strong>. If anything using the Jetsam name asks you for money or personal details, it is a scam. Do not use it, and report it to <a href="mailto:legal@jetsam.of.to">legal@jetsam.of.to</a>.
+        <strong>Impostor warning:</strong> Jetsam has nothing to do with any site, message, or listing claiming Jetsam subscriptions, payments, paid plans, or crypto withdrawals. This site is free: it has no subscriptions, charges nothing, and runs no ads. We will never ask for payment details, gift cards, or your password by email or message. The official domain is <strong>jetsam.of.to</strong>. If anything using the Jetsam name asks you for money or personal details, it is a scam. Do not use it, and report it to <a href="mailto:legal@jetsam.of.to">legal@jetsam.of.to</a>.
       </div>
 
       <template v-if="page === 'terms'">

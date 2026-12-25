@@ -16,6 +16,7 @@ const catalog = require("./services/catalog");
 const { createKidsMode, isKidsSafeItem } = require("./services/kidsMode");
 const streams = require("./services/streamManager");
 const subtitles = require("./services/subtitles");
+const { createSiteSettings } = require("./services/siteSettings");
 
 function wrapAsyncHandler(handler) {
   return function wrappedAsyncHandler(...args) {
@@ -48,7 +49,6 @@ function installAsyncRouteHandlers(app) {
   }
 }
 
-
 function createApp(db) {
   const app = express();
   installAsyncRouteHandlers(app);
@@ -65,22 +65,8 @@ function createApp(db) {
     buildHomeGenreRows,
   } = publicCatalog;
 
-  async function applyRuntimeSettings() {
-    try {
-      const ms = parseInt(await getSetting("max_sessions", "4"), 10);
-      const me = parseInt(await getSetting("max_encodes", "2"), 10);
-      if (streams.setLimits) streams.setLimits(ms, me);
-    } catch (_) {}
-  }
-  async function getSetting(key, fallback) {
-    try {
-      const r = await db.prepare("SELECT value FROM site_settings WHERE key=?").get(key);
-      return r ? r.value : fallback;
-    } catch (_) { return fallback; }
-  }
-  async function setSetting(key, value) {
-    await db.prepare("INSERT INTO site_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, String(value ?? ""));
-  }
+  const siteSettings = createSiteSettings(db, streams);
+  const { applyRuntimeSettings, getSetting, setSetting } = siteSettings;
 
   const {
     base32Encode,
