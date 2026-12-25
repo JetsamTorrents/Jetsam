@@ -5,10 +5,10 @@ const crypto = require("node:crypto");
 const express = require("express");
 
 module.exports = function registerMediaRoutes(app, context) {
+  const customSources = new Map();
   const {
     catalog,
     config,
-    customSources,
     db,
     getSetting,
     isKidsSafePublicId,
