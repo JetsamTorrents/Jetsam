@@ -4,6 +4,8 @@ const config = require("../config");
 const { normalizeName, slugify, parseRelease, parseJikanAge, normalizeStoredRating, cleanNyaaQuery, parseAnimeRelease, animeTitles, releaseMatchesTitle, dubTagsForTitle, animeSeasonParse, animeBaseKey } = require("./catalog/normalizers");
 const { createYtsProvider } = require("./catalog/providers/yts");
 const { createNyaaProvider } = require("./catalog/providers/nyaa");
+const { createAniListProvider } = require("./catalog/providers/anilist");
+
 
 
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
@@ -146,6 +148,11 @@ const { nyaaSearch, nyaaSearchPaged, subspleaseRecentReleases } = createNyaaProv
   magnetFromHash,
   hashFromMagnet,
   cleanNyaaQuery,
+});
+const { anilistQuery, anilistItem, anilistTrending, anilistTrendingPages, anilistSearch } = createAniListProvider({
+  fetchText,
+  decodeEntities,
+  youtubeTrailerUrl,
 });
 function eztvItem(t) {
   const magnet = t.magnet_url || magnetFromHash(hashFromMagnet(t.magnet_url), t.title);
@@ -583,58 +590,6 @@ async function aggregateEztv(db, releases) {
     out.push(showItem);
   }
   return out;
-}
-const ANILIST_FIELDS = "id idMal title{english romaji native} coverImage{large extraLarge} bannerImage averageScore seasonYear episodes duration genres description format isAdult trailer{id site thumbnail}";
-async function anilistQuery(query, variables) {
-  const text = await fetchText("https://graphql.anilist.co", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }), timeout: 20000,
-  });
-  const j = JSON.parse(text);
-  if (j.errors) throw new Error("AniList " + JSON.stringify(j.errors).slice(0, 200));
-  return j.data;
-}
-function anilistItem(m) {
-  const title = (m.title && (m.title.english || m.title.romaji || m.title.native)) || "Anime";
-  const altTitles = [m.title && m.title.english, m.title && m.title.romaji, m.title && m.title.native]
-    .filter(Boolean)
-    .filter((v, i, a) => a.indexOf(v) === i);
-  return { key: `anime:anilist:${m.id}`, kind: "anime", source: "anilist", sourceId: m.id,
-    title, year: m.seasonYear || null, altTitles,
-    poster: (m.coverImage && (m.coverImage.extraLarge || m.coverImage.large)) || null,
-    backdrop: m.bannerImage || null,
-    ageRating: m.isAdult ? "18+" : null,
-    idMal: m.idMal || null,
-    imdbId: null,
-    // AniList's MediaTrailer.id is the video id; only YouTube ids become a
-    // watch-page trailer link (the client validates youtube.com URLs).
-    trailerUrl: m.trailer && String(m.trailer.site || "").toLowerCase() === "youtube" ? youtubeTrailerUrl(m.trailer.id) : null,
-    overview: decodeEntities(m.description || ""), rating: m.averageScore ? m.averageScore / 10 : null,
-    genres: m.genres || [], episodes: m.episodes || null, format: m.format || null, duration: m.duration || null, magnets: [] };
-}
-async function anilistTrending(page = 1, perPage = 48) {
-  const q = `query($p:Int,$pp:Int){Page(page:$p,perPage:$pp){media(type:ANIME,sort:TRENDING_DESC,isAdult:false){${ANILIST_FIELDS}}}}`;
-  const d = await anilistQuery(q, { p: Math.max(1, Number(page) || 1), pp: Math.min(50, Math.max(1, Number(perPage) || 48)) });
-  return (((d.Page || {}).media) || []).map(anilistItem);
-}
-async function anilistTrendingPages(pages, perPage = 48) {
-  const results = await Promise.allSettled((pages || []).map((p) => anilistTrending(p, perPage)));
-  const seen = new Set();
-  const out = [];
-  for (const r of results) {
-    if (r.status !== "fulfilled") continue;
-    for (const it of r.value) {
-      if (seen.has(it.key)) continue;
-      seen.add(it.key);
-      out.push(it);
-    }
-  }
-  return out;
-}
-async function anilistSearch(q) {
-  const query = `query($s:String){Page(page:1,perPage:32){media(type:ANIME,search:$s,sort:SEARCH_MATCH,isAdult:false){${ANILIST_FIELDS}}}}`;
-  const d = await anilistQuery(query, { s: q });
-  return (((d.Page || {}).media) || []).map(anilistItem);
 }
 async function epRowHasSource(db, pid) {
   try {
