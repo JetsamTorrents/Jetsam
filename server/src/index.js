@@ -7,6 +7,7 @@ const { parseCookies } = require("./utils/cookies");
 const { createAuthService } = require("./services/auth");
 const { createPartyManager } = require("./services/partyManager");
 const { createSocialService } = require("./services/social");
+const { createAdminService } = require("./services/admin");
 const catalog = require("./services/catalog");
 const { createKidsMode, isKidsSafeItem } = require("./services/kidsMode");
 const streams = require("./services/streamManager");
@@ -251,6 +252,14 @@ const {
   partySweep,
 } = partyManager;
 
+const adminService = createAdminService({ db, streams, publicUser, isBannedUser, getSetting, sessionDays });
+const {
+  adminUserRow,
+  destroyUserStreams,
+  adminPublicUser,
+  adminSettingsPayload,
+} = adminService;
+
 const kidsMode = createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAgeRating });
 const {
   enabled: kidsModeEnabled,
@@ -263,61 +272,6 @@ const {
   invalidate: invalidateKidsMode,
   invalidateAll: invalidateAllKidsMode,
 } = kidsMode;
-async function adminUserRow(id) { return await db.prepare("SELECT * FROM users WHERE id=?").get(id); }
-async function destroyUserStreams(userId) {
-  try {
-    for (const rt of [...streams.runtime.values()]) {
-      if (rt.userId === userId) await streams.destroyStream(db, rt.id);
-    }
-  } catch (_) {}
-}
-function adminPublicUser(u) {
-  return { ...publicUser(u), bannedUntil: u.banned_until || null, banReason: u.ban_reason || "", banned: isBannedUser(u) };
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async function adminSettingsPayload() {
-  return {
-    maintenance: (await getSetting("maintenance", "0")) === "1",
-    registrationsOpen: (await getSetting("registrations_open", "1")) === "1",
-    customTorrentsOpen: (await getSetting("custom_torrents_open", "1")) === "1",
-    trailersOpen: (await getSetting("trailers_open", "1")) === "1",
-    kidsModeEnforced: (await getSetting("kids_mode_enforced", "0")) === "1",
-    announcement: await getSetting("announcement", ""),
-    maxSessions: parseInt(await getSetting("max_sessions", "4"), 10) || 4,
-    maxEncodes: parseInt(await getSetting("max_encodes", "2"), 10) || 2,
-    sessionDays: await sessionDays(),
-  };
-}
-
-
-
-
-
-
-// --- Admin expansion: sessions, parties, catalog, system, user tools ---
-
-
-
-
-
-
-
-
-
-
 const routeContext = { IMG_DIR, config, subtitles, PARTY_HOST_TIMEOUT, PARTY_MEMBER_TIMEOUT, PARTY_EMPTY_TTL, partyRooms, addWatchSeconds, kidsModeGuard, kidsModeEnabled, invalidateKidsMode, invalidateAllKidsMode, kidsModeAllowsPublicId, filterKidsRows, filterKidsItems, isKidsSafePublicId, isKidsSafeItem, isKidsSafeTrailer, adminGuards, adminPublicUser, adminSettingsPayload, adminUserRow, applyRuntimeSettings, areFriends, base32Encode, catalog, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, db, destroyUserStreams, friendPair, getSetting, hashPassword, ipMatchesBlock, isAdminUser, isBannedUser, logActivity, loginChallenges, makeRecoveryCodes, makeSession, normalizePartyCode, optionalAuth, parseCookies, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, publicItems, publicUser, rateLimit, retryAfterSec, streamRateKey, reactionTotals, recommendIds, requireAuth, requireHttpsForAuth, buildHomeGenreRows, normalizeAgeRating, normalizeHomeGenre, normalizeRating, publicItem, resolvePublicItemKey, sessionDays, setSessionCookie, setSetting, sha256, storeRecoveryCodes, streamToken, streams, suggestionRow, verifyPassword, verifyTotp };
 require("./routes")(app, routeContext);
 
