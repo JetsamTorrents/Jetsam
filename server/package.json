@@ -18,7 +18,7 @@
     "mysql2": "3.27.0",
     "pg": "8.23.1",
     "torrent-piece": "^2.0.1",
-    "webtorrent": "^1.9.1",
+    "webtorrent": "^3.0.21",
     "ws": "^8.23.4"
   },
   "engines": {
