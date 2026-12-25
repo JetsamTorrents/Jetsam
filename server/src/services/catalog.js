@@ -5,6 +5,8 @@ const { normalizeName, slugify, parseRelease, parseJikanAge, normalizeStoredRati
 const { createYtsProvider } = require("./catalog/providers/yts");
 const { createNyaaProvider } = require("./catalog/providers/nyaa");
 const { createAniListProvider } = require("./catalog/providers/anilist");
+const { createMetadataProviders } = require("./catalog/providers/metadata");
+
 
 
 
@@ -149,10 +151,20 @@ const { nyaaSearch, nyaaSearchPaged, subspleaseRecentReleases } = createNyaaProv
   hashFromMagnet,
   cleanNyaaQuery,
 });
-const { anilistQuery, anilistItem, anilistTrending, anilistTrendingPages, anilistSearch } = createAniListProvider({
+const { anilistTrending, anilistTrendingPages, anilistSearch } = createAniListProvider({
   fetchText,
   decodeEntities,
   youtubeTrailerUrl,
+});
+const { tvmazeShowMeta, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRating, omdbAgeRating } = createMetadataProviders({
+  config,
+  fetchJson,
+  fetchText,
+  normalizeName,
+  decodeEntities,
+  youtubeTrailerUrl,
+  parseJikanAge,
+  cleanAgeRating,
 });
 function eztvItem(t) {
   const magnet = t.magnet_url || magnetFromHash(hashFromMagnet(t.magnet_url), t.title);
@@ -270,161 +282,6 @@ function limeMovieItems(releases) {
     });
   }
   return [...byKey.values()];
-}
-function stripHtml(s) {
-  return decodeEntities(String(s || "").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
-}
-async function tvmazeShowMeta(showTitle) {
-  const queries = [];
-  const addQ = (q) => { const v = String(q || "").trim(); if (v && !queries.includes(v)) queries.push(v); };
-  addQ(showTitle);
-  addQ(String(showTitle || "").replace(/\b(AU|US|UK)\s*$/i, "").trim());
-  addQ(String(showTitle || "").split(" ").slice(0, 4).join(" "));
-  addQ(String(showTitle || "").split(" ").slice(0, 2).join(" "));
-  const target = normalizeName(showTitle);
-  let best = null;
-  let bestScore = -1;
-  for (const q of queries) {
-    try {
-      const list = await fetchJson(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`, { timeout: 6000 });
-      for (const hit of list || []) {
-        const show = hit && hit.show;
-        if (!show) continue;
-        const name = normalizeName(show.name || "");
-        let score = 0;
-        if (name === target) score = 100;
-        else if (name && target.includes(name)) score = 80 + name.length;
-        else if (target && name.includes(target)) score = 70;
-        else {
-          const a = new Set(target.split(" ").filter(Boolean));
-          const b = new Set(name.split(" ").filter(Boolean));
-          score = [...a].filter((x) => b.has(x)).length * 10;
-        }
-        if (score > bestScore) { bestScore = score; best = show; }
-      }
-      if (bestScore >= 80) break;
-    } catch (_) {}
-  }
-  if (!best) return null;
-  return {
-    id: best.id || null,
-    poster: (best.image && (best.image.original || best.image.medium)) || null,
-    overview: stripHtml(best.summary),
-    // TVMaze ratings are already on a 0-10 scale. (An earlier build divided
-    // by 10; the API normalizes legacy cached values on the way out.)
-    rating: best.rating && best.rating.average ? Number(best.rating.average) : null,
-    year: best.premiered ? Number(String(best.premiered).slice(0, 4)) : null,
-    genres: best.genres || [],
-    status: best.status || null,
-    network: (best.network && best.network.name) || (best.webChannel && best.webChannel.name) || null,
-    ageRating: (best.genres || []).includes("Adult") ? "18+" : null,
-    imdbId: (best.externals && best.externals.imdb) || null,
-    trailerUrl: null,
-  };
-}
-const trailerCache = new Map();
-// Movies carry a real promo id (YTS yt_trailer_code) and AniList carries one
-// too, but TVMaze has no trailer ids at all — and the public Invidious
-// instances this used before are now down or gated. YouTube's own search
-// results page is the reliable source left: each result is a videoId followed
-// shortly by its title run, which is regular enough to pair up with a regex.
-// Pick the best-scoring trailer-looking result; callers persist a hit with
-// cacheItem and the client only ever shows a real watch link.
-function pickTrailerFromResults(html, title) {
-  const re = /"videoId":"([A-Za-z0-9_-]{11})"[\s\S]{0,600}?"title":\{"runs":\[\{"text":"([^"]+)"/g;
-  const wanted = new Set(normalizeName(title).split(" ").filter((w) => w.length >= 3));
-  const seen = new Set();
-  let best = null;
-  let m;
-  let order = 0;
-  while ((m = re.exec(html)) && order < 40) {
-    order++;
-    const [id, rawTitle] = [m[1], m[2]];
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const t = String(rawTitle || "");
-    const low = t.toLowerCase();
-    let score = 0;
-    if (/trailer|teaser/.test(low)) score += 50;
-    else if (/\bpv\b|preview|promo/.test(low)) score += 25;
-    else continue; // a review/clip is not a trailer link
-    if (/official|aniplex|crunchyroll|disney|netflix|hulu|hbo|prime video|trailer/.test(low)) score += 10;
-    const nt = normalizeName(t);
-    for (const w of wanted) if (nt.includes(w)) score += 12;
-    // Non-English dubs usually mean a different territory's channel bytes;
-    // only accept one if nothing better exists (score still beats nothing).
-    if (/deutsch|german|staffel|spanisch|español|français/.test(low)) score -= 35;
-    if (/\d{4}/.test(t) && /trailer/i.test(t)) score += 2;
-    if (!best || score > best.score) best = { id, score };
-  }
-  return best && best.score > 0 ? youtubeTrailerUrl(best.id) : null;
-}
-async function findYoutubeTrailer(title, kindHint) {
-  const clean = String(title || "").replace(/\s+/g, " ").trim();
-  if (!clean) return null;
-  const key = normalizeName(clean) + "|" + (kindHint || "");
-  const hit = trailerCache.get(key);
-  if (hit && Date.now() - hit.at < 6 * 3600000) return hit.url;
-  const queries = [`${clean} official trailer`];
-  // Anime promos are usually labelled PV/teaser, rarely "official trailer".
-  if (kindHint === "anime") queries.push(`${clean} PV`, `${clean} teaser trailer`);
-  else queries.push(`${clean} trailer`);
-  for (const query of queries) {
-    try {
-      const html = await fetchText(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, {
-        timeout: 10000,
-        headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36", Accept: "text/html" },
-      });
-      const url = pickTrailerFromResults(html, clean);
-      if (url) {
-        trailerCache.set(key, { at: Date.now(), url });
-        return url;
-      }
-    } catch (_) {}
-    // A hit on an early query wins; don't burn two more page fetches on a miss
-    // unless the first query found nothing at all.
-  }
-  trailerCache.set(key, { at: Date.now(), url: null });
-  return null;
-}
-const tvmazeEpisodeCache = new Map();
-async function tvmazeEpisodeMeta(tvmazeId, season, episode) {
-  if (!tvmazeId || !season || !episode) return null;
-  const key = `${tvmazeId}:${season}x${episode}`;
-  const hit = tvmazeEpisodeCache.get(key);
-  if (hit && Date.now() - hit.at < 3600000) return hit.meta;
-  try {
-    const ep = await fetchJson(`https://api.tvmaze.com/shows/${tvmazeId}/episodebynumber?season=${season}&number=${episode}`, { timeout: 6000 });
-    const meta = {
-      poster: (ep.image && (ep.image.original || ep.image.medium)) || null,
-      title: ep.name || null,
-      overview: stripHtml(ep.summary),
-      airdate: ep.airdate || null,
-    };
-    tvmazeEpisodeCache.set(key, { at: Date.now(), meta });
-    return meta;
-  } catch (_) {
-    return null;
-  }
-}
-async function enrichAnimeAgeRating(item) {
-  if (!item || item.ageRating || !item.idMal) return;
-  try {
-    const j = await fetchJson(`https://api.jikan.moe/v4/anime/${item.idMal}`, { timeout: 4000 });
-    const age = parseJikanAge(j && j.data && j.data.rating);
-    if (age) item.ageRating = age;
-  } catch (_) {}
-}
-async function omdbAgeRating(imdbId) {
-  const key = config.integrations.omdbApiKey;
-  if (!key || !imdbId) return null;
-  try {
-    const j = await fetchJson(`https://www.omdbapi.com/?i=${encodeURIComponent(imdbId)}&apikey=${encodeURIComponent(key)}`, { timeout: 6000 });
-    const rated = cleanAgeRating(j && j.Rated);
-    return rated;
-  } catch (_) {
-    return null;
-  }
 }
 async function aggregateEztv(db, releases) {
   const shows = new Map();
