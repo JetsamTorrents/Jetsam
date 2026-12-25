@@ -37,7 +37,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   command -v sudo >/dev/null 2>&1 || { echo "[jetsam-deploy] sudo is required to restart the app service." >&2; exit 1; }
 fi
 
-LOCK_FILE="${LOCK_FILE:-/run/jetsam-auto-deploy/deploy.lock}"
+LOCK_FILE="${LOCK_FILE:-$APP_DIR/.deploy.lock}"
 DEPLOYED_SHA_FILE="$APP_DIR/.deployed-sha"
 log() { printf '[jetsam-deploy] %s\n' "$*"; }
 restart_app() {
@@ -130,8 +130,8 @@ rollback() {
   log "Deployment failed; restoring application files."
   rsync -a --delete "$BACKUP/server-src/" "$APP_DIR/server/src/" || true
   rsync -a --delete "$BACKUP/frontend-src/" "$APP_DIR/frontend/src/" || true
-  rsync -a --delete "$BACKUP/frontend-public/" "$APP_DIR/frontend/public/" || true
-  rsync -a --delete "$BACKUP/frontend-dist/" "$APP_DIR/frontend/dist/" || true
+  rsync -a --delete "$BACKUP/frontend/public/" "$APP_DIR/frontend/public/" || true
+  rsync -a --delete "$BACKUP/frontend/dist/" "$APP_DIR/frontend/dist/" || true
   if [[ -f "$BACKUP/frontend-index-present" ]]; then
     cp -a "$BACKUP/frontend-index.html" "$APP_DIR/frontend/index.html" || true
   else

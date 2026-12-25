@@ -1,32 +1,29 @@
 # Jetsam
 
-[![Jetsam](https://img.shields.io/badge/Jetsam-self--hosted-8b5cf6)](https://github.com/JetsamTorrents/Jetsam)
+[![Open Jetsam](https://img.shields.io/badge/Open_Jetsam-jetsam.of.to-8b5cf6?style=for-the-badge)](https://jetsam.of.to)
+[![Deploy with GitHub Actions](https://img.shields.io/badge/Deploy_with_GitHub_Actions-2088FF?logo=githubactions&logoColor=white&style=for-the-badge)](https://github.com/JetsamTorrents/Jetsam/actions/workflows/deploy.yml)
 
-Jetsam is a self-hosted media catalogue and player.
+A media catalogue and player. The official instance is [jetsam.of.to](https://jetsam.of.to).
 
 ## Quick Deploy
 
-Jetsam is currently self-hosted. Follow the setup instructions before exposing an instance publicly.
+Use the official instance, or deploy your own server with the [GitHub Actions workflow](https://github.com/JetsamTorrents/Jetsam/actions/workflows/deploy.yml).
 
-- [Self-hosting and deployment](https://github.com/JetsamTorrents/Jetsam/blob/main/ops/README-auto-deploy.md)
-- [Configuration example](https://github.com/JetsamTorrents/Jetsam/blob/main/server/.env.example)
+The deployment workflow requires a self-hosted Jetsam installation and the repository secrets and variables described in [Automatic deployment](ops/README-auto-deploy.md). It does not provision a server or expose any maintainer infrastructure.
 
 ## Links And Resources
 
-| Resource | Link | Source Code |
-| -------- | ---- | ----------- |
-| Repository | [Jetsam](https://github.com/JetsamTorrents/Jetsam) | [source code](https://github.com/JetsamTorrents/Jetsam) |
-| Frontend | [frontend](https://github.com/JetsamTorrents/Jetsam/tree/main/frontend) | [source code](https://github.com/JetsamTorrents/Jetsam/tree/main/frontend/src) |
-| Backend | [backend](https://github.com/JetsamTorrents/Jetsam/tree/main/server) | [source code](https://github.com/JetsamTorrents/Jetsam/tree/main/server/src) |
-| Feature Roadmap | [roadmap](https://github.com/JetsamTorrents/Jetsam/blob/main/docs/FEATURE_PARITY.md) | [source](https://github.com/JetsamTorrents/Jetsam/blob/main/docs/FEATURE_PARITY.md) |
-| Production Deploy | [deployment](https://github.com/JetsamTorrents/Jetsam/blob/main/ops/README-auto-deploy.md) | [source](https://github.com/JetsamTorrents/Jetsam/tree/main/ops) |
-| Issues | [issue tracker](https://github.com/JetsamTorrents/Jetsam/issues) | |
+| Service | Link | Source |
+| --- | --- | --- |
+| Official instance | [Jetsam](https://jetsam.of.to) | — |
+| Source code | [GitHub](https://github.com/JetsamTorrents/Jetsam) | [repository](https://github.com/JetsamTorrents/Jetsam) |
+| Self-hosting | [deployment guide](ops/README-auto-deploy.md) | [ops](ops/) |
+| Configuration | [environment example](server/.env.example) | [backend](server/) |
+| Issues | [issue tracker](https://github.com/JetsamTorrents/Jetsam/issues) | — |
 
 ## Running Locally
 
-The frontend and backend are separate packages, so install and run each one in its own terminal.
-
-**Backend**
+Backend:
 
 ```bash
 git clone https://github.com/JetsamTorrents/Jetsam.git
@@ -35,11 +32,7 @@ npm ci
 npm start
 ```
 
-The API runs at `http://127.0.0.1:8787` by default.
-
-**Frontend**
-
-Open another terminal:
+Frontend, from a second terminal in the repository:
 
 ```bash
 cd Jetsam/frontend
@@ -47,33 +40,26 @@ npm ci
 npm run dev
 ```
 
-Then visit [http://localhost:5173](http://localhost:5173).
+Open [http://localhost:5173](http://localhost:5173). The Vite dev server proxies `/api` to `http://127.0.0.1:8787` by default.
 
-## Updating a Jetsam Instance
+## Updating an Instance
 
-To update a local clone from the upstream repository:
+For a manually managed clone:
 
 ```bash
-git remote add upstream https://github.com/JetsamTorrents/Jetsam.git
-git fetch upstream
+git fetch origin
 git checkout main
-git merge upstream/main
-# Fix any merge conflicts, if present.
-git add .
-git commit -m "Update Jetsam"
-git push
+git pull --ff-only origin main
 ```
 
-If your instance uses a fork, push to your own remote after merging. Review configuration and release notes before deploying an update.
+Review configuration and back up persistent data before deploying. Automated deployments are available through the GitHub Actions button above after the host and repository secrets are configured.
 
 ## Configuration
 
-Copy the settings you need from [server/.env.example](https://github.com/JetsamTorrents/Jetsam/blob/main/server/.env.example) into your process manager's environment. Jetsam does not automatically load a `.env` file.
+Jetsam reads configuration from the process environment; it does not load `.env` files itself. See [server/.env.example](server/.env.example) and [frontend/.env.example](frontend/.env.example).
 
-SQLite is the default database. MySQL, MariaDB, and PostgreSQL are also supported. Redis and automatic FFmpeg setup are optional.
-
-For production deployment, reverse-proxy the frontend and API over HTTPS and configure WebSocket forwarding. See the [deployment notes](https://github.com/JetsamTorrents/Jetsam/blob/main/ops/README-auto-deploy.md).
+SQLite is the default database. MySQL, MariaDB and PostgreSQL are supported. MongoDB is not implemented. Redis and automatic FFmpeg setup are optional.
 
 ## License
 
-[GNU General Public License v3.0 or later](LICENSE).
+[GPL-3.0-or-later](LICENSE).
