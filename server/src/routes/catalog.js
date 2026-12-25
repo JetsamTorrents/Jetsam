@@ -11,7 +11,6 @@ module.exports = function registerCatalogRoutes(app, context) {
     buildHomeGenreRows,
     catalog,
     config,
-    crypto: _crypto,
     db,
     filterKidsItems,
     filterKidsRows,
