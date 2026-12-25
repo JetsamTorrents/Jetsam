@@ -167,15 +167,11 @@
               <button type="button" @click="serverPanelOpen = false" aria-label="Close servers">×</button>
             </div>
             <p class="subs-note">{{ t("switchingNote") }}</p>
-            <div class="transport-row">
-              <label for="playback-transport">Playback transport <span class="transport-active">Active: {{ activeTransport.toUpperCase() }}</span></label>
-              <select id="playback-transport" v-model="transportPreference" aria-label="Playback transport">
-                <option value="auto">Auto (HLS → WSS)</option>
-                <option value="hls">HLS</option>
-                <option value="wss">WSS / MSE</option>
-                <option value="webrtc" :disabled="!webrtcAvailable">WebRTC{{ webrtcAvailable ? "" : " (not available on this VPS)" }}</option>
-              </select>
-            </div>
+            <PlaybackTransportSelect
+              v-model="transportPreference"
+              :active-transport="activeTransport"
+              :webrtc-available="webrtcAvailable"
+            />
             <div v-for="(m, i) in servers" :key="i" class="sub-item server-item" :class="{ active: i === activeServer }">
               <button type="button" :disabled="startingServer === i" @click="pickServer(i)">
                 <span v-if="startingServer === i" class="s-spin" aria-hidden="true"></span>
@@ -335,6 +331,7 @@ import { flagSvg, LANG_NATIVE } from "../utils/flags";
 import { t } from "../utils/i18n";
 import ItemActions from "../components/ItemActions.vue";
 import TrailerModal from "../components/TrailerModal.vue";
+import PlaybackTransportSelect from "../components/player/PlaybackTransportSelect.vue";
 import {
   createParty as apiCreateParty,
   getParty as apiGetParty,
@@ -2660,11 +2657,6 @@ onBeforeUnmount(() => {
 .subs-head { display: flex; align-items: center; justify-content: space-between; font-weight: 800; font-size: 14px; margin-bottom: 10px; }
 .subs-head button { background: transparent; border: none; color: #fff; font-size: 22px; line-height: 1; cursor: pointer; padding: 4px 8px; }
 .subs-row { display: flex; gap: 8px; margin-bottom: 8px; }
-.transport-row { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 14px; }
-.transport-row label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: rgba(255,255,255,0.72); font-size: 11px; font-weight: 800; letter-spacing: .4px; }
-.transport-active { color: #ff7aa0; font-size: 10px; letter-spacing: .7px; }
-.transport-row select { width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; background: rgba(255,255,255,0.08); color: #fff; font: inherit; font-size: 13px; }
-.transport-row select option { color: #111; }
 .langdd { position: relative; flex: 1; min-width: 0; }
 .langdd-btn { width: 100%; display: flex; align-items: center; gap: 9px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); color: #fff; border-radius: 8px; padding: 9px 11px; font: inherit; font-size: 13.5px; font-weight: 700; min-height: 44px; cursor: pointer; text-align: left; }
 .langdd-btn:hover, .langdd.open .langdd-btn { border-color: #05d9e8; }
