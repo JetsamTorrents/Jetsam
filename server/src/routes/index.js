@@ -65,7 +65,13 @@ module.exports = function registerRoutes(app, context) {
     "catalog", "config", "db", "isKidsSafeItem", "kidsModeGuard",
     "normalizeAgeRating", "publicItem", "streams",
   ]));
-  registerAdminSystemRoutes(app, dependencies(context, [
-    "adminGuards", "config", "db", "logActivity", "subtitles", "streams",
-  ]));
+  registerAdminSystemRoutes(app, {
+    adminGuards: context.adminGuards,
+    config: context.config,
+    db: context.db,
+    imageDir: context.IMG_DIR,
+    logActivity: context.logActivity,
+    subtitles: context.subtitles,
+    streams: context.streams,
+  });
 };
