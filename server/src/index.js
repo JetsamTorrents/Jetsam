@@ -11,6 +11,7 @@ const catalog = require("./services/catalog");
 const { createKidsMode } = require("./services/kidsMode");
 const streams = require("./services/streamManager");
 const subtitles = require("./services/subtitles");
+const { ensureMediaTools } = require("./services/mediaTools");
 
 const app = express();
 
@@ -2202,6 +2203,11 @@ app.use((req, res) => res.status(404).json({ error: "not found" }));
 app.use((err, req, res, next) => { console.error(err); res.status(500).json({ error: "server error" }); });
 
 databaseReady.then(async () => {
+  try {
+    await ensureMediaTools(config, { autoDownload: config.mediaTools.autoDownloadFfmpeg });
+  } catch (error) {
+    console.error("Optional FFmpeg setup failed:", error.message);
+  }
   await streams.cleanupOrphans(db);
   await applyRuntimeSettings();
   setInterval(() => { streams.sweep(db).catch((error) => console.error("Stream sweep failed:", error)); }, 5000).unref();
