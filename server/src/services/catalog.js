@@ -6,6 +6,9 @@ const { createYtsProvider } = require("./catalog/providers/yts");
 const { createNyaaProvider } = require("./catalog/providers/nyaa");
 const { createAniListProvider } = require("./catalog/providers/anilist");
 const { createMetadataProviders } = require("./catalog/providers/metadata");
+const { createTvSources } = require("./catalog/providers/tvSources");
+const { createTvAggregator } = require("./catalog/tvAggregation");
+
 
 
 
@@ -166,288 +169,25 @@ const { tvmazeShowMeta, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRat
   parseJikanAge,
   cleanAgeRating,
 });
-function eztvItem(t) {
-  const magnet = t.magnet_url || magnetFromHash(hashFromMagnet(t.magnet_url), t.title);
-  const hash = hashFromMagnet(magnet);
-  const sizeBytes = t.size_bytes ? `${(Number(t.size_bytes) / 1073741824).toFixed(2)} GB` : "";
-  // EZTV no longer reliably hosts per-torrent images; use the API's image_url
-  // when it exists, otherwise leave poster null (client shows a title card).
-  const poster = t.image_url || null;
-  const titleStr = String(t.title || "");
-  const qm = titleStr.match(/\b(2160p|1080p|720p|480p|4K)\b/i);
-  const quality = qm ? qm[1].toUpperCase() : "";
-  return { key: `tv:eztv:${hash || t.id}`, kind: "tv", source: "eztv", sourceId: hash || String(t.id || ""),
-    title: t.title || "", year: null, poster,
-    overview: "", rating: null, genres: [], magnets: magnet ? [{ label: sizeBytes || "EZTV", magnet, hash, seeds: t.seeds || 0, peers: t.peers || 0, size: sizeBytes, quality, source: "EZTV" }] : [] };
-}
-async function eztvList(params = {}) {
-  const domains = ["eztv.re", "eztv.yt", "eztvx.to"];
-  let lastErr;
-  for (const d of domains) {
-    try {
-      const qs = new URLSearchParams({ limit: "48", ...params });
-      const data = await fetchJson(`https://${d}/api/get-torrents?${qs}`);
-      const list = data.torrents || [];
-      if (list.length) return list.map(eztvItem);
-    } catch (e) { lastErr = e; }
-  }
-  throw lastErr || new Error("EZTV empty");
-}
-// LimeTorrents: a general-purpose index EZTV/YTS don't cover (e.g. Korean /
-// Asian dramas like "Teach You a Lesson"). Search pages are seed-sorted and
-// every row carries an itorrents.net download link whose URL path is the
-// info hash, so magnets can be built without fetching detail pages.
-function parseLimeRows(html) {
-  const out = [];
-  const re = /<a href="https?:\/\/itorrents\.net\/torrent\/([A-Fa-f0-9]{40})\.torrent[^"]*"[^>]*><\/a><a href="\/[^"]+-torrent-\d+\.html">([^<]+)<\/a>/g;
-  let m;
-  const hits = [];
-  while ((m = re.exec(String(html || "")))) hits.push(m);
-  for (let i = 0; i < hits.length; i++) {
-    const hit = hits[i];
-    const seg = String(html).slice(hit.index, hits[i + 1] ? hits[i + 1].index : hit.index + 1500);
-    const size = (seg.match(/<td class="tdnormal">\s*([^<]*\d(?:\.\d+)?\s*(?:GiB|MiB|KiB|GB|MB)[^<]*?)<\/td>/) || [])[1] || "";
-    const category = ((seg.match(/in ([^<]+)<\/a>/) || [])[1] || "").trim();
-    const seeds = Number((seg.match(/<td class="tdseed">\s*(\d+)\s*<\/td>/) || [])[1] || 0);
-    const peers = Number((seg.match(/<td class="tdleech">\s*(\d+)\s*<\/td>/) || [])[1] || 0);
-    const title = decodeEntities(hit[2]).replace(/\s+/g, " ").trim();
-    const hash = hit[1].toLowerCase();
-    if (!title || !hash) continue;
-    out.push({ title, magnet: magnetFromHash(hash, title), hash, seeds, peers, size: String(size).trim(), source: "LimeTorrents", category });
-  }
-  return out;
-}
-async function limeSearch(query, pages = 1) {
-  const slug = String(query || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  if (!slug) return [];
-  const byHash = new Map();
-  for (let p = 1; p <= Math.max(1, Number(pages) || 1); p++) {
-    try {
-      const html = await fetchText(`https://www.limetorrents.fun/search/all/${slug}/seeds/${p}/`, {
-        timeout: 20000,
-        headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36", Accept: "text/html" },
-      });
-      for (const rel of parseLimeRows(html)) if (!byHash.has(rel.hash)) byHash.set(rel.hash, rel);
-    } catch (_) { break; }
-  }
-  return [...byHash.values()];
-}
-// Group LimeTorrents movie releases by title+year into catalogue movie
-// items (usually several qualities/uploaders per film).
-function limeMovieItems(releases) {
-  const byKey = new Map();
-  // Cut a release name at the first quality/codec/group token: everything
-  // from there on ("2024 YTS.MX", "DDP5.1 -GalaxyRG") is release junk, not
-  // part of the film's title.
-  const JUNK_AT = /\b(2160p|1080p|720p|480p|4K|WEB[- ]?DL|WEBRip|BluRay|BDRip|HDRip|BRRip|DVDRip|HDR10\+?|HDR|DV|REMUX|x264|x265|XviD|HEVC|H\.?264|AAC|DTS|TrueHD|DDP\d|DD5|Atmos|TRUEFRENCH|FRENCH|YTS\.?MX|YIFY|GalaxyRG|RARBG|FGT|EXTREME|Proper|REPACK|10bit|10-bit)\b/i;
-  for (const rel of releases || []) {
-    if (!rel.magnet) continue;
-    // Movies rail only: LimeTorrents categories keep ebooks/software/games
-    // and TV episodes out of the movie results (the "math" junk flood).
-    if (!/movie/i.test(String(rel.category || ""))) continue;
-    if (/\bS\d{1,3}E\d{1,4}\b/i.test(rel.title)) continue;
-    if (/\bseason\s*\d/i.test(rel.title) && !/\b(movie|film)\b/i.test(rel.title)) continue;
-    if (/\b(crack|keygen|portable|EPUB|PDF|\.zip\b|NDS\b|ESPALNDS|100% Working|EXTENDED GRAPHICS)/i.test(rel.title)) continue;
-    const yearM = rel.title.match(/\b(19|20)\d{2}\b/);
-    const year = yearM ? Number(yearM[0]) : null;
-    let base = rel.title;
-    const junkM = base.match(JUNK_AT);
-    if (junkM) base = base.slice(0, junkM.index);
-    if (year) {
-      const yIdx = base.search(/\b(19|20)\d{2}\b/);
-      if (yIdx > 0) base = base.slice(0, yIdx);
-    }
-    base = base
-      .replace(/[\[\]()]/g, " ")
-      .replace(/[.\-_]+/g, " ")
-      .replace(/\s+/g, " ")
-      .replace(/[\s.\-]+$/, "")
-      .trim();
-    if (!base || base.length < 2) continue;
-    const slug = slugify(base);
-    const gk = `${slug}:${year || ""}`;
-    if (!byKey.has(gk)) {
-      byKey.set(gk, {
-        key: `movie:lime:${slug}:${year || "x"}`, kind: "movie", source: "lime", sourceId: `${slug}:${year || ""}`,
-        title: year ? `${base} (${year})` : base, year, poster: null, backdrop: null, overview: "",
-        rating: null, ageRating: null, imdbId: null, trailerUrl: null, genres: [], magnets: [],
-        _slug: slug, _year: year,
-      });
-    }
-    const qm = rel.title.match(/\b(2160p|1080p|720p|480p|4K)\b/i);
-    byKey.get(gk).magnets.push({
-      label: rel.size || "LimeTorrents", magnet: rel.magnet, hash: rel.hash,
-      seeds: rel.seeds || 0, peers: rel.peers || 0, size: rel.size || "",
-      quality: qm ? qm[1].toUpperCase() : "", source: "LimeTorrents",
-    });
-  }
-  return [...byKey.values()];
-}
-async function aggregateEztv(db, releases) {
-  const shows = new Map();
-  for (const r of releases || []) {
-    const p = parseRelease(r.title);
-    if (!p) continue;
-    // EZTV list entries are release items carrying a magnets[] array
-    // (usually one magnet per release at a given quality).
-    const magnets = Array.isArray(r.magnets) && r.magnets.length ? r.magnets : (r.magnet ? [r] : []);
-    if (!shows.has(p.slug)) shows.set(p.slug, { slug: p.slug, showTitle: p.showTitle, episodes: new Map() });
-    const show = shows.get(p.slug);
-    if (!show.episodes.has(p.code)) {
-      show.episodes.set(p.code, {
-        season: p.season,
-        episode: p.episode,
-        code: p.code,
-        label: p.code.startsWith("d") ? p.code.slice(1) : p.code.toUpperCase(),
-        magnets: [],
-      });
-    }
-    const ep = show.episodes.get(p.code);
-    for (const m of magnets) {
-      if (!m || !m.magnet) continue;
-      const mh = String(m.hash || hashFromMagnet(m.magnet) || "").toLowerCase();
-      if (mh && ep.magnets.some((x) => String(x.hash || "").toLowerCase() === mh)) continue;
-      ep.magnets.push({
-        label: m.label || m.size || p.quality || "Source",
-        magnet: m.magnet,
-        hash: m.hash || "",
-        seeds: m.seeds || 0,
-        peers: m.peers || 0,
-        size: m.size || "",
-        quality: m.quality || p.quality || "",
-        source: m.source || "EZTV",
-      });
-    }
-  }
-  const showList = [...shows.values()];
-  await Promise.all(showList.map(async (show) => {
-    let meta = null;
-    try {
-      const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:show:${show.slug}`);
-      if (row && row.poster) meta = rowToItem(row);
-    } catch (_) {}
-    if (!meta || !(meta.tvmazeId || meta.id) || meta.rating == null) {
-      try {
-        const fresh = await tvmazeShowMeta(show.showTitle);
-        if (fresh) meta = fresh;
-      } catch (_) {}
-    }
-    show.meta = meta || {};
-    show.tvmazeId = (meta && (meta.tvmazeId || meta.id)) || null;
-    show.poster = meta && meta.poster ? meta.poster : null;
-    show.overview = meta && meta.overview ? meta.overview : "";
-    show.rating = meta ? normalizeStoredRating(meta.rating) : null;
-    show.year = meta && meta.year ? meta.year : null;
-    show.genres = meta && meta.genres ? meta.genres : [];
-    show.ageRating = (meta && meta.ageRating) || ((meta && meta.genres || []).includes("Adult") ? "18+" : null);
-    show.imdbId = (meta && meta.imdbId) || null;
-    show.trailerUrl = (meta && meta.trailerUrl) || null;
-    if (!show.trailerUrl) {
-      try { show.trailerUrl = await findYoutubeTrailer(show.showTitle, "tv"); } catch (_) {}
-    }
-    if (!show.ageRating && show.imdbId) {
-      try { show.ageRating = await omdbAgeRating(show.imdbId); } catch (_) {}
-    }
-  }));
-  // Episode stills/titles from TVMaze where available; the UI falls back
-  // to a numbered placeholder when a still is missing.
-  await Promise.all(showList.map(async (show) => {
-    await Promise.all([...show.episodes.values()].map(async (ep) => {
-      try {
-        const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:eztv:${show.slug}:${ep.code}`);
-        if (row) {
-          const it = rowToItem(row);
-          if (it.backdrop || it.overview) {
-            ep.meta = {
-              poster: it.backdrop || null,
-              title: (String(it.title || "").split(" — ").slice(1).join(" — ") || null),
-              overview: it.overview || "",
-            };
-            return;
-          }
-        }
-      } catch (_) {}
-      ep.meta = await tvmazeEpisodeMeta(show.tvmazeId, ep.season, ep.episode);
-    }));
-  }));
-  const out = [];
-  for (const show of showList) {
-    const eps = [...show.episodes.values()].sort((a, b) => a.season - b.season || a.episode - b.episode || String(a.code).localeCompare(String(b.code)));
-    const episodeItems = await Promise.all(eps.map(async (ep) => {
-      const magnets = [...ep.magnets].sort((a, b) => (b.seeds || 0) - (a.seeds || 0));
-      const epTitle = ep.meta && ep.meta.title ? ep.meta.title : ep.label;
-      const title = `${show.showTitle} — ${epTitle}`;
-      const still = ep.meta && ep.meta.poster ? ep.meta.poster : null;
-      const item = {
-        key: `tv:eztv:${show.slug}:${ep.code}`,
-        kind: "tv",
-        source: "eztv",
-        sourceId: `${show.slug}:${ep.code}`,
-        title,
-        year: show.year,
-        poster: still || show.poster,
-        overview: (ep.meta && ep.meta.overview) || show.overview,
-        rating: show.rating,
-        ageRating: show.ageRating || null,
-        imdbId: show.imdbId || null,
-        trailerUrl: show.trailerUrl || null,
-        backdrop: still || null,
-        season: ep.season,
-        episode: ep.episode,
-        genres: show.genres,
-        magnets,
-        episodes: null,
-      };
-      await cacheItem(db, item);
-      return { ...ep, title, publicId: item.publicId, still };
-    }));
-    // Merge with any previously discovered episodes for this show so a
-    // home-page refresh (latest releases only) does not shrink the
-    // episode guide built from earlier searches.
-    const mergedEntries = new Map();
-    try {
-      const prev = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:show:${show.slug}`);
-      if (prev) {
-        const prevItem = rowToItem(prev);
-        for (const e of prevItem.episodeList || []) {
-          if (e && e.code && e.publicId) mergedEntries.set(e.code, e);
-        }
-      }
-    } catch (_) {}
-    for (const ep of episodeItems) {
-      const entry = { publicId: ep.publicId, season: ep.season, episode: ep.episode, code: ep.code, label: ep.label, title: ep.title, poster: ep.still || null };
-      const prevE = mergedEntries.get(ep.code);
-      if (prevE && !entry.poster && prevE.poster) entry.poster = prevE.poster;
-      mergedEntries.set(ep.code, entry);
-    }
-    const mergedEpisodes = [...mergedEntries.values()].sort((a, b) => a.season - b.season || a.episode - b.episode || String(a.code).localeCompare(String(b.code)));
-    const showItem = {
-      key: `tv:show:${show.slug}`,
-      kind: "tv",
-      source: "show",
-      sourceId: show.slug,
-      title: show.showTitle,
-      year: show.year,
-      poster: show.poster,
-      overview: show.overview,
-      rating: show.rating,
-      ageRating: show.ageRating || null,
-      imdbId: show.imdbId || null,
-      trailerUrl: show.trailerUrl || null,
-      backdrop: null,
-      genres: show.genres,
-      episodes: mergedEpisodes.length,
-      magnets: [],
-      episodeList: mergedEpisodes,
-      network: show.meta && show.meta.network ? show.meta.network : null,
-      showStatus: show.meta && show.meta.status ? show.meta.status : null,
-      tvmazeId: show.tvmazeId || null,
-    };
-    await cacheItem(db, showItem);
-    out.push(showItem);
-  }
-  return out;
-}
+const { eztvItem, eztvList, parseLimeRows, limeSearch, limeMovieItems } = createTvSources({
+  fetchJson,
+  fetchText,
+  decodeEntities,
+  magnetFromHash,
+  hashFromMagnet,
+  slugify,
+});
+const { aggregateEztv } = createTvAggregator({
+  parseRelease,
+  hashFromMagnet,
+  rowToItem,
+  cacheItem,
+  normalizeStoredRating,
+  tvmazeShowMeta,
+  findYoutubeTrailer,
+  omdbAgeRating,
+  tvmazeEpisodeMeta,
+});
 async function epRowHasSource(db, pid) {
   try {
     const r = await db.prepare("SELECT meta FROM catalog_cache WHERE public_id=?").get(pid);
