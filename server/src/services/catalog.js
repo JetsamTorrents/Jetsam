@@ -2,6 +2,8 @@
 const crypto = require("crypto");
 const config = require("../config");
 const { normalizeName, slugify, parseRelease, parseJikanAge, normalizeStoredRating, cleanNyaaQuery, parseAnimeRelease, animeTitles, releaseMatchesTitle, dubTagsForTitle, animeSeasonParse, animeBaseKey } = require("./catalog/normalizers");
+const { createYtsProvider } = require("./catalog/providers/yts");
+
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
 const TRACKERS = [
   "udp://tracker.opentrackr.org:1337/announce",
@@ -35,37 +37,6 @@ async function fetchText(url, opts = {}) {
 async function fetchJson(url, opts = {}) {
   const text = await fetchText(url, opts);
   return JSON.parse(text);
-}
-// YTS base host rotates frequently (ISP blocks / takedowns). The API base is
-// configurable via YTS_BASE_HOST, with an ordered fallback list. Selection is
-// sticky: once a host answers, it is remembered and tried first next time; if
-// it fails, we fall through to the rest.
-const YTS_FALLBACKS = [
-  ...(config.integrations.ytsBaseHost ? [config.integrations.ytsBaseHost] : []),
-  "movies-api.accel.li",
-  "yts.pw",
-  "yts.am", "yts.ag", "yts.gg", "yts.lt",
-  "yts.rs",
-];
-const YTS_HOSTS = [...new Set(YTS_FALLBACKS.map((s) => String(s).trim()).filter(Boolean))];
-let ytsGoodHost = null;
-async function ytsFetchJson(path) {
-  const order = ytsGoodHost ? [ytsGoodHost, ...YTS_HOSTS.filter((h) => h !== ytsGoodHost)] : YTS_HOSTS;
-  let lastErr;
-  for (const host of order) {
-    try {
-      const data = await fetchJson(`https://${host}/api/v2${path}`);
-      // Accept either legacy shape (data.movies) or the new Mongo shape.
-      // Detail responses carry data.movie instead of data.movies.
-      if (data && data.data && (Array.isArray(data.data.movies) || data.data.movie)) {
-        ytsGoodHost = host;
-        return data;
-      }
-      throw new Error(`unexpected YTS shape from ${host}`);
-    } catch (e) { lastErr = e; }
-  }
-  ytsGoodHost = null;
-  throw lastErr || new Error("all YTS hosts failed");
 }
 function magnetFromHash(hash, title) {
   if (!hash) return null;
@@ -160,46 +131,13 @@ function youtubeTrailerUrl(id) {
   const vid = String(id || "").trim();
   return /^[A-Za-z0-9_-]{6,20}$/.test(vid) ? `https://www.youtube.com/watch?v=${vid}` : null;
 }
-function ytsItem(m) {
-  // Legacy YTS uses `id`, the newer Mongo-backed mirror uses `_id`.
-  const id = m.id ?? m._id ?? m.tmdb_id;
-  const magnets = (m.torrents || []).map((t) => ({
-    label: `${t.quality || ""} ${t.type || ""}`.trim() || "YTS",
-    magnet: magnetFromHash(t.hash, m.title_long || m.title),
-    hash: t.hash, seeds: t.seeds || 0, peers: t.peers || 0, size: t.size || "", quality: t.quality || "", source: "YTS",
-  })).filter((x) => x.magnet);
-  return { key: `movie:yts:${id}`, kind: "movie", source: "yts", sourceId: id,
-    title: m.title_long || m.title, year: m.year || null,
-    poster: m.large_cover_image || m.medium_cover_image || null,
-    backdrop: m.background_image_original || m.background_image || m.large_screenshot_image1 || null,
-    overview: m.summary || m.description_full || "", rating: m.rating ?? null,
-    ageRating: cleanAgeRating(m.mpa_rating, "movie"),
-    imdbId: m.imdb_code || null,
-    trailerUrl: youtubeTrailerUrl(m.yt_trailer_code),
-    runtime: m.runtime || null,
-    genres: m.genres || [], magnets };
-}
-async function ytsList(params) {
-  const qs = new URLSearchParams({ limit: "48", sort_by: "download_count", with_rt_ratings: "false", ...params });
-  const data = await ytsFetchJson(`/list_movies.json?${qs}`);
-  if (data.status && data.status !== "ok" && !data.data) throw new Error("YTS status " + data.status);
-  return ((data.data && data.data.movies) || []).map(ytsItem);
-}
-async function ytsListPages(pages, limit = "50") {
-  const results = await Promise.allSettled((pages || []).map((p) => ytsList({ page: String(p), limit: String(limit) })));
-  const seen = new Set();
-  const out = [];
-  for (const r of results) {
-    if (r.status !== "fulfilled") continue;
-    for (const it of r.value) {
-      const k = it.key || it.publicId || it.title;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      out.push(it);
-    }
-  }
-  return out;
-}
+const { ytsFetchJson, ytsItem, ytsList, ytsListPages } = createYtsProvider({
+  config,
+  fetchJson,
+  magnetFromHash,
+  cleanAgeRating,
+  youtubeTrailerUrl,
+});
 function eztvItem(t) {
   const magnet = t.magnet_url || magnetFromHash(hashFromMagnet(t.magnet_url), t.title);
   const hash = hashFromMagnet(magnet);
