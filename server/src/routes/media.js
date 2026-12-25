@@ -19,6 +19,7 @@ module.exports = function registerMediaRoutes(app, context) {
     optionalAuth,
     rateLimit,
     requireAuth,
+    requireAdmin,
     requireHttpsForAuth,
     retryAfterSec,
     streamRateKey,
