@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 "use strict";
 
-/* SPDX-License-Identifier: GPL-3.0-or-later */
 const express = require("express");
 const crypto = require("crypto");
 const config = require("./config");
@@ -173,26 +172,26 @@ function createApp(db) {
   app.use((req, res) => res.status(404).json({ error: "not found" }));
   app.use((err, req, res, next) => { console.error(err); res.status(500).json({ error: "server error" }); });
 
-    return {
-      app,
-      applyRuntimeSettings,
-      partySweep,
-      realtimeContext: {
-        config,
-        currentUser,
-        db,
-        isKidsSafePublicId,
-        kidsModeEnabled,
-        normalizePartyCode,
-        partyBroadcast,
-        partyGet,
-        partyJoin,
-        partyPayload,
-        partyRooms,
-        partyTouch,
-        streams,
-      },
-    };
+  return {
+    app,
+    applyRuntimeSettings,
+    partySweep,
+    realtimeContext: {
+      config,
+      currentUser,
+      db,
+      isKidsSafePublicId,
+      kidsModeEnabled,
+      normalizePartyCode,
+      partyBroadcast,
+      partyGet,
+      partyJoin,
+      partyPayload,
+      partyRooms,
+      partyTouch,
+      streams,
+    },
+  };
 }
 
 module.exports = createApp;
