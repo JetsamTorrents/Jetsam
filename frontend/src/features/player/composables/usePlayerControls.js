@@ -25,6 +25,11 @@ export function usePlayerControls({
   let wasPlayingWhenAway = false;
   let lastAutoTheatreAt = 0;
 
+  function resetTheatrePreference() {
+    theatreManualOff = false;
+    wasPlayingWhenAway = false;
+  }
+
   function clearControlsTimer() {
     if (controlsTimer) {
       clearTimeout(controlsTimer);
@@ -268,6 +273,7 @@ export function usePlayerControls({
     endSeek,
     onPlayerKeys,
     clearControlsTimer,
+    resetTheatrePreference,
     toggleServerPanel,
   };
 }
