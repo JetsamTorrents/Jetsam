@@ -547,7 +547,7 @@ const {
   sendPartyChat, claimHost, endMyParty, leaveParty, inviteFriend, createParty,
 } = useWatchParty({
   video, item, resumeTime, auth, kidsMode, route, isPlayPage, activeServer,
-  servers, customId, partyOpen, showToast, goPlay,
+  servers, customId, partyOpen, serverPanelOpen, subsOpen, showToast, goPlay,
 });
 // Real trailer link only (resolved server-side). No search-page fallback:
 // movies/TV/anime all carry actual promo ids or a scraped YouTube match.
