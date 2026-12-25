@@ -847,6 +847,7 @@ const {
   progressBar,
   controlsVisible,
   isPaused,
+  playing,
   isMuted,
   volume,
   playTime,
