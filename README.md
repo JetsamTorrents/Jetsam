@@ -16,34 +16,41 @@ Only index, access, or distribute media that you own or are authorized to use. F
 
 ## Repository layout
 
+Jetsam is a small monorepo: the frontend, API, and deployment files stay together,
+while code inside each application is grouped by responsibility.
+
 ```text
 .
-├── .github/
-│   ├── ISSUE_TEMPLATE/
-│   └── workflows/
+├── .github/                 # CI, issue forms, and pull request template
 ├── frontend/
-│   ├── public/
+│   ├── public/              # Static assets and site metadata
 │   └── src/
+│       ├── bootstrap/       # Startup and compatibility setup
 │       ├── components/
+│       │   └── player/      # Reusable player UI
+│       ├── i18n/            # Locale dictionaries
 │       ├── router/
-│       ├── stores/
+│       ├── stores/          # Pinia state
 │       ├── utils/
-│       └── views/
+│       └── views/           # Route-level pages
+├── ops/
+│   └── systemd/             # Production service and timer units
 └── server/
+    ├── scripts/             # Maintenance and setup commands
     ├── src/
-    │   ├── config/       # Runtime and integration configuration
-    │   ├── database/    # SQLite schema and migrations
-    │   ├── routes/      # Auth, library, social, admin, and system routes
-    │   ├── utils/       # Request parsing and shared utilities
-    │   └── services/    # Catalogue, playback, and subtitle services
-    ├── test/            # Node.js built-in tests\n    └── vendor/          # Small, documented dependency security patches
+    │   ├── config/           # Runtime and integration configuration
+    │   ├── database/         # Database adapters and schema
+    │   ├── routes/           # Domain route registrars
+    │   ├── services/         # Catalogue, media, playback, and subtitles
+    │   └── utils/            # Request parsing and shared utilities
+    ├── test/                 # Node.js built-in tests
+    └── vendor/               # Small, documented dependency patches
 ```
-
 ## Requirements
 
 - Node.js 22.12 or newer
 - npm
-- Optional: ffmpeg and ffprobe for media processing, yt-dlp for trailer retrieval, and the sqlite3 CLI for the admin backup endpoint
+- Optional: FFmpeg and FFprobe for media processing, yt-dlp for trailer retrieval, and the sqlite3 CLI for the admin backup endpoint
 
 ## Development
 
@@ -83,6 +90,12 @@ npm ci
 npm run check
 npm test
 ```
+
+FFmpeg is optional for catalogue-only use. To install a checksum-verified static GPL build on
+supported Linux hosts, run npm run setup:ffmpeg from server/. Alternatively, set
+JETSAM_AUTO_DOWNLOAD_FFMPEG=true to opt in to downloading FFmpeg and FFprobe at API startup
+when either tool is missing. The default is off; existing system binaries and explicit
+JETSAM_FFMPEG_PATH / JETSAM_FFPROBE_PATH settings take precedence.
 
 ## Configuration
 

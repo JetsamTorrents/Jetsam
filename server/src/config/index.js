@@ -60,6 +60,10 @@ module.exports = {
     ),
     storageRoot: resolveProjectPath(process.env.JETSAM_STORAGE_PATH, '.'),
   },
+  mediaTools: {
+    autoDownloadFfmpeg: process.env.JETSAM_AUTO_DOWNLOAD_FFMPEG === "true",
+    directory: resolveProjectPath(process.env.JETSAM_FFMPEG_DIR, path.join(dataDir, "tools")),
+  },
   integrations: {
     omdbApiKey: process.env.OMDB_API_KEY || '',
     ytsBaseHost: process.env.YTS_BASE_HOST || '',
