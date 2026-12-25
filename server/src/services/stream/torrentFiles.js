@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 "use strict";
 
+const VIDEO_RE = /\.(mkv|mp4|webm|avi|mov|m4v)$/i;
+
 // Episode number embedded in a torrent filename ("Show - 07 [1080p].mkv",
 // "Show S02E07", "Show EP1163"). Used to pick the right file inside
 // multi-episode pack torrents instead of blindly taking the largest file.

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import { ref } from "vue";
+import KIDS_MODE_OVERRIDES from "../i18n/overrides/kidsMode.mjs";
 
 // Site UI language. Auto-detects from the browser, persists the choice, and
 // falls back to English for any missing string. Subtitle languages are a
@@ -35,7 +36,11 @@ import hu from "../i18n/locales/hu.js";
 import ro from "../i18n/locales/ro.js";
 import bg from "../i18n/locales/bg.js";
 
-const DICTS = { en, es, fr, de, pt, it, ru, ja, ko, zh, ar, hi, nl, pl, tr, uk, id, vi, th, he, fa, ur, bn, el, cs, hu, ro, bg };
+const BASE_DICTS = { en, es, fr, de, pt, it, ru, ja, ko, zh, ar, hi, nl, pl, tr, uk, id, vi, th, he, fa, ur, bn, el, cs, hu, ro, bg };
+const DICTS = Object.fromEntries(Object.entries(BASE_DICTS).map(([code, dictionary]) => [
+  code,
+  { ...dictionary, ...(KIDS_MODE_OVERRIDES[code] || {}) },
+]));
 
 
 
