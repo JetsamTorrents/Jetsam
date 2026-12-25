@@ -16,10 +16,19 @@ async function startServer() {
     console.error("Optional FFmpeg setup failed:", error.message);
   }
 
-  await streams.cleanupOrphans(db);
-
-  const runtime = createApp(db);
-  await runtime.applyRuntimeSettings();
+  let runtime;
+  try {
+    await streams.cleanupOrphans(db);
+    runtime = createApp(db);
+    await runtime.applyRuntimeSettings();
+  } catch (error) {
+    try {
+      await db.close();
+    } catch (closeError) {
+      throw new AggregateError([error, closeError], "Jetsam startup failed and the database could not be closed");
+    }
+    throw error;
+  }
 
   let streamSweepRunning = false;
   let partySweepRunning = false;
@@ -41,9 +50,34 @@ async function startServer() {
   }, 5000);
   partySweepTimer.unref();
 
-  const httpServer = runtime.app.listen(config.server.port, config.server.host, () => {
-    console.log(`Jetsam backend listening on ${config.server.host}:${config.server.port}`);
-  });
+  let httpServer;
+  try {
+    httpServer = runtime.app.listen(config.server.port, config.server.host, () => {
+      console.log(`Jetsam backend listening on ${config.server.host}:${config.server.port}`);
+    });
+    await new Promise((resolve, reject) => {
+      const onListening = () => {
+        httpServer.removeListener("error", onError);
+        resolve();
+      };
+      const onError = (error) => {
+        httpServer.removeListener("listening", onListening);
+        reject(error);
+      };
+      httpServer.once("listening", onListening);
+      httpServer.once("error", onError);
+    });
+  } catch (error) {
+    clearInterval(streamSweepTimer);
+    clearInterval(partySweepTimer);
+    const startupErrors = [error];
+    try { await streams.shutdown(db); } catch (shutdownError) { startupErrors.push(shutdownError); }
+    try { await db.close(); } catch (closeError) { startupErrors.push(closeError); }
+    if (startupErrors.length > 1) {
+      throw new AggregateError(startupErrors, "Jetsam failed to listen and startup cleanup was incomplete");
+    }
+    throw error;
+  }
   const shutdownRealtime = require("./realtime")(httpServer, runtime.realtimeContext);
 
   let shutdownPromise = null;
