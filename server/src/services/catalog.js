@@ -169,7 +169,7 @@ const { tvmazeShowMeta, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRat
   parseJikanAge,
   cleanAgeRating,
 });
-const { eztvItem, eztvList, parseLimeRows, limeSearch, limeMovieItems } = createTvSources({
+const { eztvList, limeSearch, limeMovieItems } = createTvSources({
   fetchJson,
   fetchText,
   decodeEntities,
