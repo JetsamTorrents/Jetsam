@@ -982,9 +982,9 @@ async function destroyStream(db, id, keepRow) {
     runtime.delete(id);
   }
   try { fs.rmSync(path.join(TMP_ROOT, id), { recursive: true, force: true }); } catch (_) {}
-  try { await db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE id=?").run(Date.now(), id); } catch (_) {}
+  await db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE id=?").run(Date.now(), id);
   if (keepRow === false) {
-    try { await db.prepare("DELETE FROM stream_sessions WHERE id=?").run(id); } catch (_) {}
+    await db.prepare("DELETE FROM stream_sessions WHERE id=?").run(id);
   }
 }
 
@@ -1029,15 +1029,30 @@ async function shutdown(db) {
     return new Promise((resolve) => child.once("close", resolve));
   }));
 
-  await Promise.all(ids.map((id) => destroyStream(db, id)));
+  const errors = [];
+  const destroyed = await Promise.allSettled(ids.map((id) => destroyStream(db, id)));
+  for (const result of destroyed) {
+    if (result.status === "rejected") errors.push(result.reason);
+  }
+
   await childrenClosed;
-  await db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE status='active'").run(Date.now());
+  try {
+    await db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE status='active'").run(Date.now());
+  } catch (error) {
+    errors.push(error);
+  }
 
   if (client) {
     const torrentClient = client;
     client = null;
-    await new Promise((resolve) => torrentClient.destroy(resolve));
+    try {
+      await new Promise((resolve, reject) => torrentClient.destroy((error) => error ? reject(error) : resolve()));
+    } catch (error) {
+      errors.push(error);
+    }
   }
+
+  if (errors.length) throw new AggregateError(errors, "One or more streams could not be fully shut down");
 }
 
 async function generateLegacyChunk(db, rt, idx) {

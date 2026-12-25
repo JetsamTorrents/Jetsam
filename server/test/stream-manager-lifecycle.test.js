@@ -55,3 +55,34 @@ test("shutdown waits for active FFmpeg children to close", async () => {
   assert.equal(streams.runtime.has("shutdown-test"), false);
   assert.equal(child.signalCode, "SIGKILL");
 });
+
+test("shutdown still releases child processes when session persistence fails", async () => {
+  const { EventEmitter } = require("node:events");
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  child.kill = () => {
+    setImmediate(() => {
+      child.signalCode = "SIGKILL";
+      child.emit("close", null, "SIGKILL");
+    });
+  };
+
+  streams.runtime.set("shutdown-db-error", {
+    destroyed: false,
+    jobs: new Map(),
+    activeFfmpeg: child,
+    activeGenerationIdx: 0,
+    legacyChild: null,
+    torrent: null,
+  });
+  const db = {
+    prepare() {
+      return { async run() { throw new Error("database unavailable"); } };
+    },
+  };
+
+  await assert.rejects(streams.shutdown(db), AggregateError);
+  assert.equal(streams.runtime.has("shutdown-db-error"), false);
+  assert.equal(child.signalCode, "SIGKILL");
+});
