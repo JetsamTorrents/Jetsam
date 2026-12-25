@@ -21,20 +21,58 @@ async function startServer() {
   const runtime = createApp(db);
   await runtime.applyRuntimeSettings();
 
-  setInterval(() => {
-    streams.sweep(db).catch((error) => console.error("Stream sweep failed:", error));
-  }, 5000).unref();
+  let streamSweepRunning = false;
+  let partySweepRunning = false;
+  const streamSweepTimer = setInterval(() => {
+    if (streamSweepRunning) return;
+    streamSweepRunning = true;
+    streams.sweep(db)
+      .catch((error) => console.error("Stream sweep failed:", error))
+      .finally(() => { streamSweepRunning = false; });
+  }, 5000);
+  streamSweepTimer.unref();
 
-  setInterval(() => {
-    runtime.partySweep().catch((error) => console.error("Party sweep failed:", error));
-  }, 5000).unref();
+  const partySweepTimer = setInterval(() => {
+    if (partySweepRunning) return;
+    partySweepRunning = true;
+    runtime.partySweep()
+      .catch((error) => console.error("Party sweep failed:", error))
+      .finally(() => { partySweepRunning = false; });
+  }, 5000);
+  partySweepTimer.unref();
 
   const httpServer = runtime.app.listen(config.server.port, config.server.host, () => {
     console.log(`Jetsam backend listening on ${config.server.host}:${config.server.port}`);
   });
+  const shutdownRealtime = require("./realtime")(httpServer, runtime.realtimeContext);
 
-  require("./realtime")(httpServer, runtime.realtimeContext);
-  return httpServer;
+  let shutdownPromise = null;
+  async function shutdown() {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = (async () => {
+      clearInterval(streamSweepTimer);
+      clearInterval(partySweepTimer);
+
+      const httpClosed = new Promise((resolve, reject) => {
+        if (!httpServer.listening) return resolve();
+        const forceCloseTimer = setTimeout(() => httpServer.closeAllConnections?.(), 10000);
+        forceCloseTimer.unref();
+        httpServer.close((error) => {
+          clearTimeout(forceCloseTimer);
+          if (error) reject(error);
+          else resolve();
+        });
+      });
+
+      await shutdownRealtime.close();
+      await httpClosed;
+      await streams.shutdown(db);
+      await db.close();
+    })();
+    return shutdownPromise;
+  }
+
+  return { httpServer, shutdown };
 }
 
 module.exports = startServer;

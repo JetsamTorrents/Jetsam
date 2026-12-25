@@ -292,10 +292,31 @@ module.exports = function attachRealtime(httpServer, context) {
   mediaWss.on("error", (error) => console.error("Media WebSocket server error:", error));
   wss.on("error", (error) => console.error("WebSocket server error:", error));
   return {
-    close() {
-      for (const server of [wss, partyWss, mediaWss]) {
-        try { server.close(); } catch (_) {}
-      }
+    async close() {
+      const servers = [wss, partyWss, mediaWss];
+      const closing = servers.map((server) => new Promise((resolve) => {
+        const sockets = [...server.clients];
+        const forceCloseTimer = setTimeout(() => {
+          for (const socket of sockets) {
+            try { socket.terminate(); } catch (_) {}
+          }
+        }, 1000);
+        forceCloseTimer.unref();
+        for (const socket of sockets) {
+          try { socket.close(1001, "server shutting down"); } catch (_) {}
+        }
+        try {
+          server.close(() => {
+            clearTimeout(forceCloseTimer);
+            resolve();
+          });
+        } catch (_) {
+          clearTimeout(forceCloseTimer);
+          resolve();
+        }
+      }));
+      await Promise.all(closing);
+      mediaSockets.clear();
     },
     mediaSockets,
   };
