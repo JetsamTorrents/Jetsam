@@ -5,6 +5,7 @@ export function usePlayerControls({
   progressBar,
   controlsVisible,
   isPaused,
+  playing,
   isMuted,
   volume,
   playTime,
