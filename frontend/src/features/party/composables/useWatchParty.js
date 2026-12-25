@@ -24,6 +24,8 @@ export function useWatchParty({
   servers,
   customId,
   partyOpen,
+  serverPanelOpen,
+  subsOpen,
   showToast,
   goPlay,
 }) {
@@ -86,7 +88,11 @@ export function useWatchParty({
       return;
     }
     partyOpen.value = !partyOpen.value;
-    if (partyOpen.value && partyCode.value) refreshParty();
+    if (partyOpen.value) {
+      serverPanelOpen.value = false;
+      subsOpen.value = false;
+      if (partyCode.value) refreshParty();
+    }
   }
 
   async function copyPartyLink() {
