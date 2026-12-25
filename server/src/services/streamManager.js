@@ -990,8 +990,7 @@ async function destroyStream(db, id, keepRow) {
 
 async function sweep(db) {
   const cutoff = Date.now() - 30000;
-  let rows = [];
-  try { rows = await db.prepare("SELECT id FROM stream_sessions WHERE status='active' AND last_seen<?").all(cutoff); } catch (_) {}
+  const rows = await db.prepare("SELECT id FROM stream_sessions WHERE status='active' AND last_seen<?").all(cutoff);
   for (const r of rows) {
     const rt = runtime.get(r.id);
     // A stream that is actively encoding a segment, has queued work, or was
@@ -1004,14 +1003,13 @@ async function sweep(db) {
         // Refresh the persisted clock only. Do not touch rt.lastSeen here, or a
         // stream that is merely alive-in-DB would keep re-arming itself forever
         // and never be reaped after the client actually leaves.
-        try { await db.prepare("UPDATE stream_sessions SET last_seen=? WHERE id=?").run(Date.now(), r.id); } catch (_) {}
+        await db.prepare("UPDATE stream_sessions SET last_seen=? WHERE id=?").run(Date.now(), r.id);
         continue;
       }
     }
     await destroyStream(db, r.id);
   }
-  let errRows = [];
-  try { errRows = await db.prepare("SELECT id FROM stream_sessions WHERE status='error' AND last_seen<?").all(Date.now() - 600000); } catch (_) {}
+  const errRows = await db.prepare("SELECT id FROM stream_sessions WHERE status='error' AND last_seen<?").all(Date.now() - 600000);
   for (const r of errRows) await destroyStream(db, r.id);
 }
 

@@ -22,6 +22,5 @@ Listings and availability depend on third-party metadata sources and peer-networ
 - Terms: https://jetsam.of.to/terms
 - Privacy: https://jetsam.of.to/privacy
 - Copyright notice process: https://jetsam.of.to/dmca
-- General legal contact: legal@jetsam.of.to
 
 For current copyright-notice requirements and handling information, use the DMCA page rather than relying on summaries in this file.

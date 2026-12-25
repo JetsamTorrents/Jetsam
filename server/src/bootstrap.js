@@ -64,10 +64,12 @@ async function startServer() {
         });
       });
 
-      await shutdownRealtime.close();
-      await httpClosed;
-      await streams.shutdown(db);
-      await db.close();
+      const shutdownErrors = [];
+      try { await shutdownRealtime.close(); } catch (error) { shutdownErrors.push(error); }
+      try { await httpClosed; } catch (error) { shutdownErrors.push(error); }
+      try { await streams.shutdown(db); } catch (error) { shutdownErrors.push(error); }
+      try { await db.close(); } catch (error) { shutdownErrors.push(error); }
+      if (shutdownErrors.length) throw new AggregateError(shutdownErrors, "Jetsam shutdown did not complete cleanly");
     })();
     return shutdownPromise;
   }
