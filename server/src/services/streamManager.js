@@ -4,6 +4,8 @@ const path = require("path");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
 const config = require("../config");
+const { pickTorrentFile, parseFileEpisode } = require("./stream/torrentFiles");
+const { BoundedChunkStore } = require("./stream/chunkStore");
 
 let WebTorrentLib = null;
 try { WebTorrentLib = require("webtorrent"); } catch (_) {}
@@ -14,7 +16,6 @@ const TMP_ROOT = config.paths.sessions;
 let MAX_ENCODES = 2;
 let MAX_SESSIONS = 4;
 const SEG_TIME = 2;
-const SOURCE_CACHE_BYTES = 128 * 1024 * 1024;
 const MAX_SEGMENT_BYTES = 48 * 1024 * 1024;
 const KEEP_BEHIND_SEGMENTS = 6;
 // Must cover everything hls.js can ask for ahead of a heartbeat. When this is
@@ -24,41 +25,6 @@ const KEEP_BEHIND_SEGMENTS = 6;
 const KEEP_AHEAD_SEGMENTS = 36;
 const PREFETCH_AHEAD_SEGMENTS = 24;
 const VIDEO_RE = /\.(mkv|mp4|webm|avi|mov|m4v)$/i;
-// Episode number embedded in a torrent filename ("Show - 07 [1080p].mkv",
-// "Show S02E07", "Show EP1163"). Used to pick the right file inside
-// multi-episode pack torrents instead of blindly taking the largest file.
-function parseFileEpisode(name) {
-  const n = String(name || "");
-  let m = n.match(/\bS(\d{1,2})E(\d{1,4})\b/i);
-  if (m) return { season: Number(m[1]), episode: Number(m[2]) };
-  m = n.match(/\bEP(\d{1,4})\b/i);
-  if (m) return { episode: Number(m[1]) };
-  m = n.match(/(?:^|[\s._\-–—\[])E(\d{1,4})(?:v\d)?(?=[\s._\-)\[]|$)/i);
-  if (m) return { episode: Number(m[1]) };
-  m = n.match(/[-–—. ]\s*(\d{1,4})(?:v\d)?(?=[\s._\-)\[]|$)/);
-  if (m) return { episode: Number(m[1]) };
-  return null;
-}
-function pickTorrentFile(files, wantedEpisode, wantedSeason) {
-  const vids = (files || []).filter((f) => VIDEO_RE.test(f.name));
-  if (!vids.length) return null;
-  const sorted = [...vids].sort((a, b) => (b.length || 0) - (a.length || 0));
-  const want = Number(wantedEpisode);
-  if (!Number.isFinite(want) || want <= 0) return sorted[0];
-  const wseason = Number(wantedSeason) || 0;
-  let best = null, bestScore = -1;
-  for (const f of sorted) {
-    const pe = parseFileEpisode(f.name);
-    if (!pe || pe.episode !== want) continue;
-    let score = 100 + Math.min(10, (f.length || 0) / 1e8);
-    if (wseason && pe.season === wseason) score += 40;
-    else if (wseason && pe.season && pe.season !== wseason) score -= 50;
-    else if (pe.season) score += 5;
-    if (score > bestScore) { bestScore = score; best = f; }
-  }
-  return best || sorted[0];
-}
-
 let client = null;
 let activeGenerations = 0;
 const runtime = new Map();
@@ -122,93 +88,6 @@ function pruneLegacyChunks(rt, keepIdx) {
       try { fs.unlinkSync(f.path); total -= f.size; } catch (_) {}
     }
   }
-}
-
-class BoundedChunkStore {
-  constructor(chunkLength, opts = {}) {
-    this.chunkLength = Number(chunkLength);
-    this.length = Number(opts.length) || Infinity;
-    this.maxBytes = Number(opts.maxBytes) || SOURCE_CACHE_BYTES;
-    this.chunks = new Map();
-    this.bytes = 0;
-    this.closed = false;
-    this.getProtected = typeof opts.getProtected === "function" ? opts.getProtected : () => new Set();
-    this.onEvict = typeof opts.onEvict === "function" ? opts.onEvict : () => {};
-    if (this.length !== Infinity) {
-      this.lastChunkLength = (this.length % this.chunkLength) || this.chunkLength;
-      this.lastChunkIndex = Math.ceil(this.length / this.chunkLength) - 1;
-    }
-    if (typeof opts.onStore === "function") {
-      try { opts.onStore(this); } catch (_) {}
-    }
-  }
-
-  put(index, buf, cb = () => {}) {
-    if (this.closed) return queueMicrotask(() => cb(new Error("Chunk store closed")));
-    const isLast = index === this.lastChunkIndex;
-    if (isLast && this.lastChunkLength && buf.length !== this.lastChunkLength) {
-      return queueMicrotask(() => cb(new Error("Last chunk length mismatch")));
-    }
-    if (!isLast && buf.length !== this.chunkLength) {
-      return queueMicrotask(() => cb(new Error("Chunk length mismatch")));
-    }
-    const prev = this.chunks.get(index);
-    if (prev) this.bytes -= prev.buf.length;
-    this.chunks.set(index, { buf, lastAccess: Date.now() });
-    this.bytes += buf.length;
-    this._evictToFit(index);
-    queueMicrotask(() => cb(null));
-  }
-
-  get(index, opts, cb = () => {}) {
-    if (typeof opts === "function") return this.get(index, null, opts);
-    if (this.closed) return queueMicrotask(() => cb(new Error("Chunk store closed")));
-    const entry = this.chunks.get(index);
-    if (!entry) {
-      const err = new Error("Chunk not found");
-      err.notFound = true;
-      return queueMicrotask(() => cb(err));
-    }
-    entry.lastAccess = Date.now();
-    let buf = entry.buf;
-    const offset = (opts && opts.offset) || 0;
-    const len = (opts && opts.length) || (buf.length - offset);
-    if (offset !== 0 || len !== buf.length) buf = buf.slice(offset, offset + len);
-    queueMicrotask(() => cb(null, buf));
-  }
-
-  _evictToFit(exclude) {
-    if (this.bytes <= this.maxBytes) return;
-    const protectedPieces = new Set(this.getProtected() || []);
-    const candidates = [...this.chunks.entries()]
-      .filter(([idx]) => idx !== exclude && !protectedPieces.has(idx))
-      .sort((a, b) => a[1].lastAccess - b[1].lastAccess);
-    for (const [idx, entry] of candidates) {
-      if (this.bytes <= this.maxBytes) break;
-      this.chunks.delete(idx);
-      this.bytes -= entry.buf.length;
-      try { this.onEvict(idx); } catch (_) {}
-    }
-  }
-
-  evictUnprotected(exclude = null) {
-    const protectedPieces = new Set(this.getProtected() || []);
-    for (const [idx, entry] of [...this.chunks.entries()]) {
-      if (idx === exclude || protectedPieces.has(idx)) continue;
-      this.chunks.delete(idx);
-      this.bytes -= entry.buf.length;
-      try { this.onEvict(idx); } catch (_) {}
-    }
-  }
-
-  close(cb = () => {}) {
-    this.closed = true;
-    this.chunks.clear();
-    this.bytes = 0;
-    queueMicrotask(() => cb(null));
-  }
-
-  destroy(cb = () => {}) { this.close(cb); }
 }
 
 function resetTorrentPiece(rt, index) {
