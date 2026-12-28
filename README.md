@@ -16,7 +16,7 @@ Deploy the frontend to Vercel or Cloudflare. Both options keep API requests on t
 | Vercel | [Deploy with Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam&project-name=jetsam&env=JETSAM_API_ORIGIN&envDescription=HTTPS%20origin%20of%20the%20Jetsam%20API%20server%2C%20for%20example%20https%3A%2F%2Fjetsam.of.to) | Vue frontend and Node.js API/WebSocket proxy function |
 | Cloudflare Workers | [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam) | Vue frontend assets and an API/WebSocket proxy Worker |
 
-**Important:** Quick Deploy hosts the frontend and its same-origin proxy only. It does not create a private backend, database, or media storage. Both templates default to the official API at \`https://jetsam.of.to\`. Set \`JETSAM_API_ORIGIN\` to the HTTPS origin of your own API if you run a separate backend. A self-hosted backend must include that origin in \`CORS_ORIGINS\`. See the [Quick Deploy guide](docs/QUICK-DEPLOY.md) for setup details and platform limits.
+**Important:** Quick Deploy hosts the frontend and its same-origin proxy only. It does not create a private backend, database, or media storage. Both templates default to the official API at `https://jetsam.of.to`. Set `JETSAM_API_ORIGIN` to the HTTPS origin of your own API if you run a separate backend. A self-hosted backend must include that origin in `CORS_ORIGINS`. See the [Quick Deploy guide](docs/QUICK-DEPLOY.md) for setup details and platform limits.
 
 ## Links and Resources
 
@@ -38,30 +38,30 @@ Requirements: Node.js 22.14 or newer and npm.
 
 Start the API in one terminal:
 
-\`\`\`bash
+```bash
 git clone https://github.com/JetsamTorrents/Jetsam.git
 cd Jetsam/server
 npm ci
 npm start
-\`\`\`
+```
 
 Start the frontend in a second terminal:
 
-\`\`\`bash
+```bash
 cd Jetsam/frontend
 npm ci
 npm run dev
-\`\`\`
+```
 
-Open [http://localhost:5173](http://localhost:5173). The Vite development server proxies \`/api\` to \`http://127.0.0.1:8787\` by default. Set \`VITE_API_PROXY_TARGET\` to change that development target.
+Open [http://localhost:5173](http://localhost:5173). The Vite development server proxies `/api` to `http://127.0.0.1:8787` by default. Set `VITE_API_PROXY_TARGET` to change that development target.
 
 ## Configuration and Database Support
 
-The server reads configuration from its process environment; it does not load \`.env\` files itself. See [server/.env.example](server/.env.example) for backend settings and [frontend/.env.example](frontend/.env.example) for Vite development settings.
+The server reads configuration from its process environment; it does not load `.env` files itself. See [server/.env.example](server/.env.example) for backend settings and [frontend/.env.example](frontend/.env.example) for Vite development settings.
 
 SQLite is the default database. MySQL, MariaDB, and PostgreSQL are supported. MongoDB is not implemented. Redis and automatic FFmpeg setup are optional.
 
-FFmpeg is optional for catalogue-only use. Run \`npm run setup:ffmpeg\` from \`server/\` for the checksum-verified installer, or opt in to startup downloads with \`JETSAM_AUTO_DOWNLOAD_FFMPEG=true\`. Existing system binaries and explicit \`JETSAM_FFMPEG_PATH\` / \`JETSAM_FFPROBE_PATH\` settings take precedence.
+FFmpeg is optional for catalogue-only use. Run `npm run setup:ffmpeg` from `server/` for the checksum-verified installer, or opt in to startup downloads with `JETSAM_AUTO_DOWNLOAD_FFMPEG=true`. Existing system binaries and explicit `JETSAM_FFMPEG_PATH` / `JETSAM_FFPROBE_PATH` settings take precedence.
 
 ## Updating a Self-hosted Instance
 
