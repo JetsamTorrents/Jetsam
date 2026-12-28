@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
-module.exports = function registerLegacyRoutes(app, context) {
+export default function registerLegacyRoutes(app, context) {
   const {
     catalog,
     config,

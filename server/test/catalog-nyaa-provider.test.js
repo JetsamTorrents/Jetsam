@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { createNyaaProvider } = require("../src/services/catalog/providers/nyaa");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createNyaaProvider } from "../src/services/catalog/providers/nyaa.js";
 
 test("Nyaa RSS provider builds magnets from info hashes", async () => {
   const calls = [];

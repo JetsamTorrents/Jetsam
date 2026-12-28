@@ -222,4 +222,4 @@ function postgresSchema(schema) {
 }
 
 
-module.exports = { assertIdentifier, splitStatements, replaceQuestionMarks, quoteMysqlKey, normalizeSql, mysqlSchema, postgresSchema };
+export { assertIdentifier, splitStatements, replaceQuestionMarks, quoteMysqlKey, normalizeSql, mysqlSchema, postgresSchema };

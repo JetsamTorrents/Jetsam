@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function createPublicCatalogService({ db, catalog }) {
   function normalizeRating(r) {
     const n = Number(r);
@@ -142,4 +140,4 @@ function createPublicCatalogService({ db, catalog }) {
   };
 }
 
-module.exports = { createPublicCatalogService };
+export { createPublicCatalogService };

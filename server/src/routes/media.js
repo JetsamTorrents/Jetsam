@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const crypto = require("node:crypto");
-const express = require("express");
-const customSources = require("../services/customSources");
+import crypto from "node:crypto";
+import express from "express";
+import customSources from "../services/customSources.js";
+import { spawn } from "node:child_process";
+import parseTorrent from "parse-torrent";
 
-module.exports = function registerMediaRoutes(app, context) {
+export default function registerMediaRoutes(app, context) {
   const {
     catalog,
     config,
@@ -72,7 +73,7 @@ module.exports = function registerMediaRoutes(app, context) {
     const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     if (!buf.length) return res.status(400).json({ error: "empty torrent file" });
     try {
-      const parsed = require("parse-torrent").parse(buf);
+      const parsed = await parseTorrent(buf);
       if (!parsed || !parsed.infoHash) return res.status(400).json({ error: "not a torrent file" });
       const title = req.query.title ? String(req.query.title).slice(0, 200) : (parsed.name || "Custom torrent");
       const c = customPut({ torrentBuffer: buf, title, kind: req.query.kind });
@@ -134,7 +135,6 @@ module.exports = function registerMediaRoutes(app, context) {
     const job = { status: "downloading", startedAt: Date.now(), error: null };
     trailerJobs.set(id, job);
     try {
-      const { spawn } = require("child_process");
       const child = spawn(config.paths.ytDlp, [
         "--no-playlist", "--no-warnings", "-q",
         "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4][height<=720]/b[height<=720]",

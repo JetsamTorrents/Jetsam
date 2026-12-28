@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function parseCookies(req) {
   const cookies = {};
   const header = String(req.headers.cookie || "");
@@ -23,4 +21,4 @@ function parseCookies(req) {
   return cookies;
 }
 
-module.exports = { parseCookies };
+export { parseCookies };

@@ -2,7 +2,7 @@
 
 ## Development setup
 
-Use Node.js 22.12 or newer and npm.
+Use Node.js 22.14 or newer and npm.
 
 - Frontend: cd frontend, npm ci, npm audit --audit-level=high, npm run build
 - Backend: cd server, npm ci, npm audit --audit-level=high, npm run check, npm test

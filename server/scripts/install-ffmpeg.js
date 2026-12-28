@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const config = require("../src/config");
-const { ensureMediaTools } = require("../src/services/mediaTools");
+import config from "../src/config/index.js";
+import { ensureMediaTools } from "../src/services/mediaTools.js";
 
 ensureMediaTools(config, { autoDownload: true })
   .then((result) => {

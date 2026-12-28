@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 const ANILIST_FIELDS = "id idMal title{english romaji native} coverImage{large extraLarge} bannerImage averageScore seasonYear episodes duration genres description format isAdult trailer{id site thumbnail}";
 
 function createAniListProvider({ fetchText, decodeEntities, youtubeTrailerUrl }) {
@@ -80,4 +78,4 @@ function createAniListProvider({ fetchText, decodeEntities, youtubeTrailerUrl })
   return { anilistQuery, anilistItem, anilistTrending, anilistTrendingPages, anilistSearch };
 }
 
-module.exports = { createAniListProvider };
+export { createAniListProvider };

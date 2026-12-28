@@ -1,11 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { createTvSources } = require("../src/services/catalog/providers/tvSources");
-const { createTvAggregator } = require("../src/services/catalog/tvAggregation");
-const { parseRelease, normalizeStoredRating } = require("../src/services/catalog/normalizers");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createTvSources } from "../src/services/catalog/providers/tvSources.js";
+import { createTvAggregator } from "../src/services/catalog/tvAggregation.js";
+import { parseRelease, normalizeStoredRating } from "../src/services/catalog/normalizers.js";
 
 test("TV source adapter maps EZTV entries and groups LimeTorrents movie releases", () => {
   const sources = createTvSources({

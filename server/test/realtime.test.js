@@ -1,11 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const http = require("node:http");
-const WebSocket = require("ws");
-const attachRealtime = require("../src/realtime");
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import http from "node:http";
+import WebSocket from "ws";
+import attachRealtime from "../src/realtime/index.js";
 
 let server;
 let realtime;

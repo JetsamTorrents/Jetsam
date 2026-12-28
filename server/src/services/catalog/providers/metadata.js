@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function createMetadataProviders({
   config,
   fetchJson,
@@ -179,4 +177,4 @@ function createMetadataProviders({
   return { tvmazeShowMeta, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRating, omdbAgeRating };
 }
 
-module.exports = { createMetadataProviders };
+export { createMetadataProviders };

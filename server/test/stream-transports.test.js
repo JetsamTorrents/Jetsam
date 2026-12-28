@@ -1,13 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const test = require("node:test");
-const streams = require("../src/services/streamManager");
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import streams from "../src/services/streamManager.js";
 
 test("WSS media segment reader decrypts the existing AES-128 HLS segment", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jetsam-media-ws-"));

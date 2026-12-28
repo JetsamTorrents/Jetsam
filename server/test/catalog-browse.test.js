@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const catalog = require('../src/services/catalog');
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import catalog from "../src/services/catalog.js";
+
 
 function cachedMovie(index) {
   return {

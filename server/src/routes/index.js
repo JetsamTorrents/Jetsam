@@ -1,22 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const registerSystemRoutes = require("./system");
-const registerKidsModeRoutes = require("./kids-mode");
-const registerAuthRoutes = require("./auth");
-const registerLibraryRoutes = require("./library");
-const registerSocialRoutes = require("./social");
-const registerAdminRoutes = require("./admin");
-const registerAdminSystemRoutes = require("./admin-system");
-const registerLegacyRoutes = require("./legacy");
-const registerCatalogRoutes = require("./catalog");
-const registerMediaRoutes = require("./media");
+import registerSystemRoutes from "./system.js";
+import registerKidsModeRoutes from "./kids-mode.js";
+import registerAuthRoutes from "./auth.js";
+import registerLibraryRoutes from "./library.js";
+import registerSocialRoutes from "./social.js";
+import registerAdminRoutes from "./admin.js";
+import registerAdminSystemRoutes from "./admin-system.js";
+import registerLegacyRoutes from "./legacy.js";
+import registerCatalogRoutes from "./catalog.js";
+import registerMediaRoutes from "./media.js";
 
 function dependencies(context, names) {
   return Object.fromEntries(names.map((name) => [name, context[name]]));
 }
 
-module.exports = function registerRoutes(app, context) {
+export default function registerRoutes(app, context) {
   registerSystemRoutes(app, dependencies(context, [
     "getSetting",
   ]));

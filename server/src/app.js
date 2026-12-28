@@ -1,57 +1,25 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const express = require("express");
-const crypto = require("crypto");
-const config = require("./config");
-const { parseCookies } = require("./utils/cookies");
-const streamToken = require("./utils/streamToken");
-const customSources = require("./services/customSources");
-const { createAuthService } = require("./services/auth");
-const { createPartyManager } = require("./services/partyManager");
-const { createSocialService } = require("./services/social");
-const { createAdminService } = require("./services/admin");
-const { createPublicCatalogService } = require("./services/publicCatalog");
-const catalog = require("./services/catalog");
-const { createKidsMode, isKidsSafeItem } = require("./services/kidsMode");
-const streams = require("./services/streamManager");
-const subtitles = require("./services/subtitles");
-const { createSiteSettings } = require("./services/siteSettings");
-
-function wrapAsyncHandler(handler) {
-  return function wrappedAsyncHandler(...args) {
-    const next = args[handler.length === 4 ? 3 : 2];
-    try {
-      const result = handler.apply(this, args);
-      if (result && typeof result.then === "function") {
-        result.catch((error) => {
-          if (typeof next === "function") next(error);
-          else console.error("Unhandled async route error:", error);
-        });
-      }
-      return result;
-    } catch (error) {
-      if (typeof next === "function") return next(error);
-      throw error;
-    }
-  };
-}
-
-function wrapRouteArgument(argument) {
-  if (Array.isArray(argument)) return argument.map(wrapRouteArgument);
-  return typeof argument === "function" ? wrapAsyncHandler(argument) : argument;
-}
-
-function installAsyncRouteHandlers(app) {
-  for (const method of ["get", "post", "put", "patch", "delete", "options", "head"]) {
-    const register = app[method].bind(app);
-    app[method] = (routePath, ...handlers) => register(routePath, ...handlers.map(wrapRouteArgument));
-  }
-}
+import express from "express";
+import crypto from "node:crypto";
+import config from "./config/index.js";
+import { parseCookies } from "./utils/cookies.js";
+import streamToken from "./utils/streamToken.js";
+import customSources from "./services/customSources.js";
+import { createAuthService } from "./services/auth.js";
+import { createPartyManager } from "./services/partyManager.js";
+import { createSocialService } from "./services/social.js";
+import { createAdminService } from "./services/admin.js";
+import { createPublicCatalogService } from "./services/publicCatalog.js";
+import catalog from "./services/catalog.js";
+import { createKidsMode, isKidsSafeItem } from "./services/kidsMode.js";
+import streams from "./services/streamManager.js";
+import subtitles from "./services/subtitles.js";
+import { createSiteSettings } from "./services/siteSettings.js";
+import registerRoutes from "./routes/index.js";
 
 function createApp(db) {
   const app = express();
-  installAsyncRouteHandlers(app);
   const IMG_DIR = config.paths.images;
 
   const publicCatalog = createPublicCatalogService({ db, catalog });
@@ -75,6 +43,7 @@ function createApp(db) {
     currentTokenHash,
     currentUser,
     hashPassword,
+    ipBlocked,
     ipMatchesBlock,
     isAdminUser,
     isBannedUser,
@@ -97,6 +66,49 @@ function createApp(db) {
     verifyTotp,
   } = createAuthService({ db, parseCookies, getSetting });
   const adminGuards = [requireHttpsForAuth, requireAuth, requireAdmin];
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin || "";
+    if (config.corsOrigins.includes(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Stream-Token");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
+      res.setHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
+    }
+    if (req.method === "OPTIONS") return res.sendStatus(204);
+    next();
+  });
+
+  // Stream status, heartbeats, playlists and segments must never be served
+  // from an HTTP cache: they are live session state, not static assets.
+  app.use((req, res, next) => {
+    if (req.path.startsWith("/api/stream")) {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
+    }
+    next();
+  });
+
+  // Health remains reachable for monitoring while configured IP blocks are enforced.
+  app.use(async (req, res, next) => {
+    if (req.path === "/api/health") return next();
+    if (await ipBlocked(req.ip)) return res.status(403).json({ error: "Access denied" });
+    next();
+  });
+
+  // Maintenance mode leaves the admin, auth, health and settings endpoints available.
+  app.use(async (req, res, next) => {
+    if (!req.path.startsWith("/api/")) return next();
+    if (req.path.startsWith("/api/admin") || req.path.startsWith("/api/auth/") || req.path === "/api/health" || req.path === "/api/site-settings") return next();
+    if ((await getSetting("maintenance", "0")) === "1" && !isAdminUser(await currentUser(req))) {
+      return res.status(503).json({ error: "Site is under maintenance", maintenance: true });
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: "2mb" }));
 
   const partyManager = createPartyManager({ db, currentUser });
 
@@ -228,7 +240,7 @@ function createApp(db) {
     verifyTotp,
     streamToken,
   };
-  require("./routes")(app, routeContext);
+  registerRoutes(app, routeContext);
 
   app.use((req, res) => res.status(404).json({ error: "not found" }));
   app.use((err, req, res, next) => { console.error(err); res.status(500).json({ error: "server error" }); });
@@ -255,4 +267,4 @@ function createApp(db) {
   };
 }
 
-module.exports = createApp;
+export default createApp;

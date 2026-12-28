@@ -63,4 +63,4 @@ function loadDatabaseConfig(env = process.env) {
   });
 }
 
-module.exports = { loadDatabaseConfig };
+export { loadDatabaseConfig };

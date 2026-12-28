@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function createAdminService({ db, streams, publicUser, isBannedUser, getSetting, sessionDays }) {
   async function adminUserRow(id) { return await db.prepare("SELECT * FROM users WHERE id=?").get(id); }
   async function destroyUserStreams(userId) {
@@ -66,4 +64,4 @@ function createAdminService({ db, streams, publicUser, isBannedUser, getSetting,
   };
 }
 
-module.exports = { createAdminService };
+export { createAdminService };

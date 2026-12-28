@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function createPartyManager({ db, currentUser }) {
   const PARTY_HOST_TIMEOUT = 30000;
   const PARTY_MEMBER_TIMEOUT = 25000;
@@ -205,4 +203,4 @@ function createPartyManager({ db, currentUser }) {
   };
 }
 
-module.exports = { createPartyManager };
+export { createPartyManager };

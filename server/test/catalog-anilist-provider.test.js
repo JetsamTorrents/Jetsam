@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { createAniListProvider } = require("../src/services/catalog/providers/anilist");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createAniListProvider } from "../src/services/catalog/providers/anilist.js";
 
 test("AniList provider maps metadata and clamps requested page sizes", async () => {
   let request;

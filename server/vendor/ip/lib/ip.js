@@ -1,7 +1,8 @@
-const ip = exports;
-const { Buffer } = require('buffer');
-const os = require('os');
-const ipaddr = require('ipaddr.js');
+import { Buffer } from 'node:buffer';
+import os from 'node:os';
+import ipaddr from 'ipaddr.js';
+
+const ip = {};
 
 ip.toBuffer = function (ip, buff, offset) {
   offset = ~~offset;
@@ -496,3 +497,5 @@ ip.normalizeToLong = function (addr) {
 
   return val >>> 0;
 };
+
+export default ip;

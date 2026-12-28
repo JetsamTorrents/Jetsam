@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
-module.exports = function registerSocialRoutes(app, context) {
+export default function registerSocialRoutes(app, context) {
   const { PARTY_HOST_TIMEOUT, areFriends, catalog, crypto, customSources, db, filterKidsRows, kidsModeGuard, kidsModeAllowsPublicId, logActivity, normalizePartyCode, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, rateLimit, requireAuth, resolvePublicItemKey, suggestionRow } = context;
 
   async function partyAllowed(req, party) {

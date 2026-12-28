@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const { WebSocketServer } = require("ws");
+import { WebSocketServer } from "ws";
 
 function wrapAsyncEvent(handler, label) {
   return (...args) => {
@@ -17,7 +16,7 @@ function wrapAsyncEvent(handler, label) {
   };
 }
 
-module.exports = function attachRealtime(httpServer, context) {
+export default function attachRealtime(httpServer, context) {
   const {
     config,
     currentUser,

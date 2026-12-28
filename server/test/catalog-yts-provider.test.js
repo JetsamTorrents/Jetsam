@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { createYtsProvider } = require("../src/services/catalog/providers/yts");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createYtsProvider } from "../src/services/catalog/providers/yts.js";
 
 test("YTS provider falls back to the next host and remembers a working host", async () => {
   const calls = [];
