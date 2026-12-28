@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 const DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
 
 class BoundedChunkStore {
@@ -90,4 +88,4 @@ class BoundedChunkStore {
   destroy(cb = () => {}) { this.close(cb); }
 }
 
-module.exports = { BoundedChunkStore };
+export { BoundedChunkStore };

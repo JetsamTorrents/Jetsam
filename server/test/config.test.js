@@ -1,16 +1,20 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const assert = require('node:assert/strict');
-const path = require('node:path');
-const { spawnSync } = require('node:child_process');
-const test = require('node:test');
 
-const configPath = path.resolve(__dirname, '../src/config');
-const projectRoot = path.resolve(__dirname, '../..');
+import assert from "node:assert/strict";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+
+const configPath = fileURLToPath(new URL('../src/config/index.js', import.meta.url));
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 function loadConfig(overrides = {}) {
   const result = spawnSync(process.execPath, [
+    '--input-type=module',
     '-e',
-    'process.stdout.write(JSON.stringify(require(process.argv[1])))',
+    'const { default: config } = await import(process.argv[1]); process.stdout.write(JSON.stringify(config))',
     configPath,
   ], {
     encoding: 'utf8',

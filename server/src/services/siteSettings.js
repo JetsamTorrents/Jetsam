@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function createSiteSettings(db, streams) {
   async function getSetting(key, fallback) {
     const row = await db.prepare("SELECT value FROM site_settings WHERE key=?").get(key);
@@ -31,4 +29,4 @@ function createSiteSettings(db, streams) {
   return { getSetting, setSetting, applyRuntimeSettings };
 }
 
-module.exports = { createSiteSettings };
+export { createSiteSettings };

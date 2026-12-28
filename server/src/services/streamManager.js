@@ -1,16 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const fs = require("fs");
-const path = require("path");
-const crypto = require("crypto");
-const { spawn } = require("child_process");
-const config = require("../config");
-const { pickTorrentFile, parseFileEpisode } = require("./stream/torrentFiles");
-const { BoundedChunkStore } = require("./stream/chunkStore");
 
-let WebTorrentLib = null;
-try { WebTorrentLib = require("webtorrent"); } catch (_) {}
-let Piece = null;
-try { Piece = require("torrent-piece"); } catch (_) {}
+import config from "../config/index.js";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import { pickTorrentFile, parseFileEpisode } from "./stream/torrentFiles.js";
+import { BoundedChunkStore } from "./stream/chunkStore.js";
+import WebTorrent from "webtorrent";
+import Piece from "torrent-piece";
+
 
 const TMP_ROOT = config.paths.sessions;
 let MAX_ENCODES = 2;
@@ -29,8 +28,7 @@ let activeGenerations = 0;
 const runtime = new Map();
 
 function getClient() {
-  if (!WebTorrentLib) throw httpErr(500, "webtorrent not installed");
-  if (!client) client = new WebTorrentLib({ maxConns: 120, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0 });
+  if (!client) client = new WebTorrent({ maxConns: 120, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0 });
   return client;
 }
 function httpErr(status, msg) { const e = new Error(msg); e.status = status; return e; }
@@ -93,25 +91,7 @@ function resetTorrentPiece(rt, index) {
   const t = rt.torrent;
   if (!t || t.destroyed || !t.bitfield || !t.pieces) return;
   const len = index === t.pieces.length - 1 ? t.lastPieceLength : t.pieceLength;
-  if (Piece) {
-    t.pieces[index] = new Piece(len);
-  } else {
-    t.pieces[index] = {
-      length: len,
-      missing: len,
-      _flushed: false,
-      reserve: () => -1,
-      reserveRemaining: () => -1,
-      cancel: () => {},
-      cancelRemaining: () => {},
-      set: () => false,
-      flush: () => null,
-      init: () => false,
-      chunkLength: (i) => (i === 0 ? len : 0),
-      chunkLengthRemaining: (i) => Math.max(0, len - i * 16384),
-      chunkOffset: (i) => i * 16384,
-    };
-  }
+  t.pieces[index] = new Piece(len);
   if (t._reservations) t._reservations[index] = [];
   try { t.bitfield.set(index, false); } catch (_) {}
   t.done = false;
@@ -1186,7 +1166,7 @@ function setLimits(maxSessions, maxEncodes) {
   const me = parseInt(maxEncodes, 10);
   if (Number.isFinite(me)) MAX_ENCODES = Math.min(8, Math.max(1, me));
 }
-module.exports = {
+export default {
   createStream,
   destroyStream,
   validateToken,

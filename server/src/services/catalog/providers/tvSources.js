@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function createTvSources({ fetchJson, fetchText, decodeEntities, magnetFromHash, hashFromMagnet, slugify }) {
   function eztvItem(t) {
     const magnet = t.magnet_url || magnetFromHash(hashFromMagnet(t.magnet_url), t.title);
@@ -123,4 +121,4 @@ function createTvSources({ fetchJson, fetchText, decodeEntities, magnetFromHash,
   return { eztvItem, eztvList, parseLimeRows, limeSearch, limeMovieItems };
 }
 
-module.exports = { createTvSources };
+export { createTvSources };

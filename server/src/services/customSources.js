@@ -1,4 +1,3 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
-module.exports = new Map();
+const customSources = new Map();
+export default customSources;

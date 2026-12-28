@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function createSocialService({ db }) {
   async function reactionTotals(itemKey) {
     const row = (await db.prepare("SELECT SUM(CASE WHEN value>0 THEN 1 ELSE 0 END) AS likes, SUM(CASE WHEN value<0 THEN 1 ELSE 0 END) AS dislikes FROM reactions WHERE item_key=?").get(itemKey)) || {};
@@ -167,4 +165,4 @@ function createSocialService({ db }) {
   };
 }
 
-module.exports = { createSocialService };
+export { createSocialService };

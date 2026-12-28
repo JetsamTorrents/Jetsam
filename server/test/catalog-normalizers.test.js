@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const {
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
   cleanNyaaQuery,
   dubTagsForTitle,
   normalizeName,
@@ -13,7 +12,7 @@ const {
   parseRelease,
   releaseMatchesTitle,
   animeSeasonParse,
-} = require("../src/services/catalog/normalizers");
+} from "../src/services/catalog/normalizers.js";
 
 test("release parser extracts season, episode, title and quality", () => {
   assert.deepEqual(parseRelease("The Office S02E03 1080p WEB-DL"), {

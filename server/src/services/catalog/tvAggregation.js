@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function createTvAggregator({
   parseRelease,
   hashFromMagnet,
@@ -175,4 +173,4 @@ function createTvAggregator({
   return { aggregateEztv };
 }
 
-module.exports = { createTvAggregator };
+export { createTvAggregator };

@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const { createSiteSettings } = require("../src/services/siteSettings");
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createSiteSettings } from "../src/services/siteSettings.js";
 
 function makeSettings(rows = {}) {
   const writes = [];

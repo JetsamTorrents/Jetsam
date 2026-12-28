@@ -29,8 +29,8 @@ for command in git npm node rsync flock curl systemctl; do
     exit 1
   }
 done
-node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 12)) process.exit(1)' || {
-  echo "[jetsam-deploy] Node.js 22.12 or newer is required." >&2
+node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 14)) process.exit(1)' || {
+  echo "[jetsam-deploy] Node.js 22.14 or newer is required." >&2
   exit 1
 }
 if [[ "$(id -u)" -ne 0 ]]; then

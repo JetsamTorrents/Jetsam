@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { BoundedChunkStore } = require("../src/services/stream/chunkStore");
-const { parseFileEpisode, pickTorrentFile } = require("../src/services/stream/torrentFiles");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { BoundedChunkStore } from "../src/services/stream/chunkStore.js";
+import { parseFileEpisode, pickTorrentFile } from "../src/services/stream/torrentFiles.js";
 
 function callStore(store, method, ...args) {
   return new Promise((resolve, reject) => {

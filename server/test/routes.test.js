@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const registerRoutes = require("../src/routes");
+import assert from "node:assert/strict";
+import test from "node:test";
+import registerRoutes from "../src/routes/index.js";
 
 function collectRoutes() {
   const routes = [];

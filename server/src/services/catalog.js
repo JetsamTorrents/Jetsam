@@ -1,16 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const crypto = require("crypto");
-const config = require("../config");
-const { normalizeName, slugify, parseRelease, parseJikanAge, normalizeStoredRating, cleanNyaaQuery, parseAnimeRelease, animeTitles, releaseMatchesTitle, dubTagsForTitle, animeSeasonParse, animeBaseKey } = require("./catalog/normalizers");
-const { createYtsProvider } = require("./catalog/providers/yts");
-const { createNyaaProvider } = require("./catalog/providers/nyaa");
-const { createAniListProvider } = require("./catalog/providers/anilist");
-const { createMetadataProviders } = require("./catalog/providers/metadata");
-const { createTvSources } = require("./catalog/providers/tvSources");
-const { createTvAggregator } = require("./catalog/tvAggregation");
 
-
-
+import crypto from "node:crypto";
+import config from "../config/index.js";
+import { normalizeName, slugify, parseRelease, parseJikanAge, normalizeStoredRating, cleanNyaaQuery, parseAnimeRelease, animeTitles, releaseMatchesTitle, dubTagsForTitle, animeSeasonParse, animeBaseKey } from "./catalog/normalizers.js";
+import { createYtsProvider } from "./catalog/providers/yts.js";
+import { createNyaaProvider } from "./catalog/providers/nyaa.js";
+import { createAniListProvider } from "./catalog/providers/anilist.js";
+import { createMetadataProviders } from "./catalog/providers/metadata.js";
+import { createTvSources } from "./catalog/providers/tvSources.js";
+import { createTvAggregator } from "./catalog/tvAggregation.js";
 
 
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
@@ -1260,4 +1258,4 @@ async function cachedByIds(db, ids) {
   }
   return out;
 }
-module.exports = { getHome, browseCatalog, searchAll, getItem, getItemByPublicId, resolveKeyToPublicId, cacheItem, magnetFromHash, hashFromMagnet, aggregateEztv, eztvList, parseRelease, resolveStreamSource, resolveStreamInfo, sourceIdForMagnet, magnetForSource, bestMagnet, sourceEntry, parseAnimeRelease, animeEpisodeItems, cachedByIds, nextEpisodeFor, parentEpisodeList, parentItem, enrichHistory, groupAnimeItems, withAnimeSiblings, animeSeasonParse };
+export default { getHome, browseCatalog, searchAll, getItem, getItemByPublicId, resolveKeyToPublicId, cacheItem, magnetFromHash, hashFromMagnet, aggregateEztv, eztvList, parseRelease, resolveStreamSource, resolveStreamInfo, sourceIdForMagnet, magnetForSource, bestMagnet, sourceEntry, parseAnimeRelease, animeEpisodeItems, cachedByIds, nextEpisodeFor, parentEpisodeList, parentItem, enrichHistory, groupAnimeItems, withAnimeSiblings, animeSeasonParse };

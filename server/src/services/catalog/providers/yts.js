@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, youtubeTrailerUrl }) {
   const fallbacks = [
     ...(config.integrations.ytsBaseHost ? [config.integrations.ytsBaseHost] : []),
@@ -97,4 +95,4 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
   return { ytsFetchJson, ytsItem, ytsList, ytsListPages };
 }
 
-module.exports = { createYtsProvider };
+export { createYtsProvider };

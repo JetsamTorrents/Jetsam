@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const fs = require("node:fs");
-const path = require("node:path");
-const crypto = require("node:crypto");
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
 
-module.exports = function registerCatalogRoutes(app, context) {
+export default function registerCatalogRoutes(app, context) {
   const {
     IMG_DIR,
     buildHomeGenreRows,
@@ -350,7 +350,7 @@ module.exports = function registerCatalogRoutes(app, context) {
   function compressImage(buf, isBackdrop) {
     return new Promise((resolve) => {
       try {
-        const { spawn } = require("child_process");
+
         const width = isBackdrop ? 960 : 320;
         const child = spawn(config.paths.ffmpeg, [
           "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
@@ -381,7 +381,7 @@ module.exports = function registerCatalogRoutes(app, context) {
       try {
         const cached = path.join(IMG_DIR, key + ".jpg");
         try { return resolve(fs.readFileSync(cached)); } catch (_) {}
-        const { spawn } = require("child_process");
+
         const child = spawn(config.paths.ffmpeg, [
           "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
           "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2", "pipe:1",

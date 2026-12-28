@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 function createNyaaProvider({ fetchText, decodeEntities, magnetFromHash, hashFromMagnet, cleanNyaaQuery }) {
   function parseNyaaRss(xml) {
     const items = [];
@@ -129,4 +127,4 @@ function createNyaaProvider({ fetchText, decodeEntities, magnetFromHash, hashFro
   return { nyaaSearch, nyaaSearchPaged, subspleaseRecentReleases };
 }
 
-module.exports = { createNyaaProvider };
+export { createNyaaProvider };

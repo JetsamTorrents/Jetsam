@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const crypto = require("node:crypto");
+import crypto from "node:crypto";
 
 function createAuthService({ db, parseCookies, getSetting }) {
   function sha256(s) { return crypto.createHash("sha256").update(String(s)).digest("hex"); }
@@ -173,49 +172,6 @@ function createAuthService({ db, parseCookies, getSetting }) {
   // player page recreates streams legitimately), per IP when anonymous.
   function streamRateKey(req) { return req.user ? "stream:u" + req.user.id : "stream:" + req.ip; }
   
-  app.use((req, res, next) => {
-    const origin = req.headers.origin || "";
-    const allowed = config.corsOrigins;
-    if (allowed.includes(origin)) {
-      res.setHeader("Access-Control-Allow-Origin", origin);
-      res.setHeader("Access-Control-Allow-Credentials", "true");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Stream-Token");
-      res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
-      res.setHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
-    }
-    if (req.method === "OPTIONS") return res.sendStatus(204);
-    next();
-  });
-  
-  // Stream status, heartbeats, playlists and segments must never be served
-  // from an HTTP cache: they are live session state, not static assets.
-  app.use((req, res, next) => {
-    if (req.path.startsWith("/api/stream")) {
-      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
-      res.setHeader("Pragma", "no-cache");
-      res.setHeader("Expires", "0");
-    }
-    next();
-  });
-  // IP blocks (admin panel): exact IPs and IPv4 CIDRs, optional expiry.
-  // Health stays reachable for monitoring; everything else is denied.
-  app.use(async (req, res, next) => {
-    if (req.path === "/api/health") return next();
-    if (await ipBlocked(req.ip)) return res.status(403).json({ error: "Access denied" });
-    next();
-  });
-  // Maintenance mode (admin panel): API returns 503 for non-admins. Auth
-  // endpoints stay reachable so an admin can sign in and turn it off.
-  app.use(async (req, res, next) => {
-    if (!req.path.startsWith("/api/")) return next();
-    if (req.path.startsWith("/api/admin") || req.path.startsWith("/api/auth/") || req.path === "/api/health" || req.path === "/api/site-settings") return next();
-    if ((await getSetting("maintenance", "0")) === "1") {
-      if (!isAdminUser(await currentUser(req))) return res.status(503).json({ error: "Site is under maintenance", maintenance: true });
-    }
-    next();
-  });
-  app.use(express.json({ limit: "2mb" }));
-  
   // Block auth writes and me on plain HTTP — only allow HTTPS for account actions.
   function isRequestHttps(req) {
     return (req.headers["x-forwarded-proto"] || req.protocol || "http").startsWith("https");
@@ -291,4 +247,4 @@ function createAuthService({ db, parseCookies, getSetting }) {
   };
 }
 
-module.exports = { createAuthService };
+export { createAuthService };

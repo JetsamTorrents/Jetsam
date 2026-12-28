@@ -1,8 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const path = require('node:path');
-const { loadDatabaseConfig } = require('../database/config');
 
-const serverRoot = path.resolve(__dirname, '../..');
+import path from "node:path";
+import { loadDatabaseConfig } from "../database/config.js";
+import { fileURLToPath } from "node:url";
+
+
+const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultHome = path.resolve(serverRoot, '..');
 const projectRoot = process.env.JETSAM_HOME
   ? path.resolve(defaultHome, process.env.JETSAM_HOME)
@@ -35,7 +38,7 @@ const corsOrigins = (process.env.CORS_ORIGINS
   .map((origin) => origin.trim())
   .filter(Boolean);
 
-module.exports = {
+export default {
   server: {
     host: process.env.HOST || '127.0.0.1',
     port: Number(process.env.PORT || 8787),

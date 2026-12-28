@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
 const VIDEO_RE = /\.(mkv|mp4|webm|avi|mov|m4v)$/i;
 
 // Episode number embedded in a torrent filename ("Show - 07 [1080p].mkv",
@@ -38,4 +36,4 @@ function pickTorrentFile(files, wantedEpisode, wantedSeason) {
   return best || sorted[0];
 }
 
-module.exports = { parseFileEpisode, pickTorrentFile };
+export { parseFileEpisode, pickTorrentFile };

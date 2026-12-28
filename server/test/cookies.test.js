@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const { parseCookies } = require("../src/utils/cookies");
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseCookies } from "../src/utils/cookies.js";
 
 test("cookie parser decodes values and ignores malformed segments", () => {
   assert.deepEqual(parseCookies({ headers: { cookie: "session=a%20b; theme=dark; invalid; =empty" } }), {

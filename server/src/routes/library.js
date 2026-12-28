@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
-module.exports = function registerLibraryRoutes(app, context) {
+export default function registerLibraryRoutes(app, context) {
   const { addWatchSeconds, catalog, db, filterKidsRows, filterKidsItems, kidsModeGuard, kidsModeAllowsPublicId, logActivity, optionalAuth, publicItems, reactionTotals, recommendIds, requireAuth, resolvePublicItemKey, streamToken, streams } = context;
 
 app.get("/api/history", requireAuth, kidsModeGuard, async (req, res) => {

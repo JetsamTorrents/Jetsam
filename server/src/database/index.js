@@ -1,15 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const fs = require("node:fs");
-const path = require("node:path");
-const crypto = require("node:crypto");
-const { DatabaseSync } = require("node:sqlite");
-const config = require("../config");
-const { Cache } = require("./cache");
+
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import config from "../config/index.js";
+import { Cache } from "./cache.js";
+import { assertIdentifier, splitStatements, normalizeSql, mysqlSchema, postgresSchema } from "./dialects.js";
+
 
 const provider = config.database.provider;
 const DB_PATH = provider === "sqlite" ? config.paths.database : null;
-
-const { assertIdentifier, splitStatements, normalizeSql, mysqlSchema, postgresSchema } = require("./dialects");
 
 class Database {
   constructor() {
@@ -22,7 +23,7 @@ class Database {
 
   async connectCache() {
     if (config.database.cache.provider !== "redis") return;
-    const Redis = require("ioredis");
+    const Redis = (await import("ioredis")).default;
     this.cacheClient = new Redis(config.database.cache.url, {
       lazyConnect: true,
       enableReadyCheck: true,
@@ -49,7 +50,7 @@ class Database {
       return;
     }
     if (provider === "mysql" || provider === "mariadb") {
-      const mysql = require("mysql2/promise");
+      const mysql = (await import("mysql2/promise")).default;
       const url = new URL(config.database.url);
       if (!["mysql:", "mariadb:"].includes(url.protocol)) throw new Error("JETSAM_DATABASE_URL must use mysql:// or mariadb://");
       this.pool = mysql.createPool({
@@ -73,7 +74,7 @@ class Database {
       return;
     }
     if (provider === "postgres") {
-      const { Pool } = require("pg");
+      const { Pool } = await import("pg");
       this.pool = new Pool({
         connectionString: config.database.url,
         min: config.database.pool.min,
@@ -200,7 +201,7 @@ class Database {
 }
 
 const db = new Database();
-const BASE_SCHEMA = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
+const BASE_SCHEMA = fs.readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
 
 async function ensureColumn(table, column, definition) {
   const columns = await db.columns(table);
@@ -328,4 +329,4 @@ const ready = initialize().catch(async (error) => {
   throw error;
 });
 
-module.exports = { db, DB_PATH, ready, provider };
+export { db, DB_PATH, ready, provider };

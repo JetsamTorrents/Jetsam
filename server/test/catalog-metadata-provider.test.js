@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { createMetadataProviders } = require("../src/services/catalog/providers/metadata");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createMetadataProviders } from "../src/services/catalog/providers/metadata.js";
 
 test("TVMaze metadata provider normalizes show details", async () => {
   const provider = createMetadataProviders({

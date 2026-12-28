@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const streams = require("../src/services/streamManager");
+import test from "node:test";
+import assert from "node:assert/strict";
+import streams from "../src/services/streamManager.js";
+import { EventEmitter } from "node:events";
 
 test("shutdown marks active database sessions as ended", async () => {
   const calls = [];
@@ -26,7 +26,7 @@ test("shutdown marks active database sessions as ended", async () => {
 });
 
 test("shutdown waits for active FFmpeg children to close", async () => {
-  const { EventEmitter } = require("node:events");
+
   const child = new EventEmitter();
   child.exitCode = null;
   child.signalCode = null;
@@ -57,7 +57,7 @@ test("shutdown waits for active FFmpeg children to close", async () => {
 });
 
 test("shutdown still releases child processes when session persistence fails", async () => {
-  const { EventEmitter } = require("node:events");
+
   const child = new EventEmitter();
   child.exitCode = null;
   child.signalCode = null;

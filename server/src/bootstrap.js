@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const config = require("./config");
-const { db, ready: databaseReady } = require("./database");
-const streams = require("./services/streamManager");
-const { ensureMediaTools } = require("./services/mediaTools");
-const createApp = require("./app");
+import config from "./config/index.js";
+import { db, ready as databaseReady } from "./database/index.js";
+import streams from "./services/streamManager.js";
+import { ensureMediaTools } from "./services/mediaTools.js";
+import createApp from "./app.js";
+import attachRealtime from "./realtime/index.js";
 
 async function startServer() {
   await databaseReady;
@@ -78,7 +78,7 @@ async function startServer() {
     }
     throw error;
   }
-  const shutdownRealtime = require("./realtime")(httpServer, runtime.realtimeContext);
+  const shutdownRealtime = attachRealtime(httpServer, runtime.realtimeContext);
 
   let shutdownPromise = null;
   async function shutdown() {
@@ -111,4 +111,4 @@ async function startServer() {
   return { httpServer, shutdown };
 }
 
-module.exports = startServer;
+export default startServer;

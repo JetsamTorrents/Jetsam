@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const startServer = require("./bootstrap");
+import startServer from "./bootstrap.js";
 
 async function main() {
   let lifecycle;
