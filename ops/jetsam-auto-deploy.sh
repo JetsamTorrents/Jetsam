@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-CONFIG_FILE="${JETSAM_DEPLOY_CONFIG:-/etc/jetsam-auto-deploy.conf}"
+CONFIG_FILE="\${JETSAM_DEPLOY_CONFIG:-/etc/jetsam-auto-deploy.conf}"
 if [[ ! -r "$CONFIG_FILE" ]]; then
   echo "[jetsam-deploy] Missing config: $CONFIG_FILE" >&2
   exit 1
@@ -14,14 +14,14 @@ fi
 # shellcheck source=/dev/null
 source "$CONFIG_FILE"
 
-: "${APP_DIR:?Set APP_DIR in the deployment config}"
-: "${REPO_DIR:?Set REPO_DIR in the deployment config}"
-: "${BACKUP_DIR:?Set BACKUP_DIR in the deployment config}"
-: "${APP_SERVICE:?Set APP_SERVICE in the deployment config}"
-: "${LOCAL_HEALTH_URL:?Set LOCAL_HEALTH_URL in the deployment config}"
-: "${DEPLOY_BRANCH:=main}"
-: "${PUBLIC_HEALTH_URL:=}"
-: "${REPOSITORY_URL:=https://github.com/JetsamTorrents/Jetsam.git}"
+: "\${APP_DIR:?Set APP_DIR in the deployment config}"
+: "\${REPO_DIR:?Set REPO_DIR in the deployment config}"
+: "\${BACKUP_DIR:?Set BACKUP_DIR in the deployment config}"
+: "\${APP_SERVICE:?Set APP_SERVICE in the deployment config}"
+: "\${LOCAL_HEALTH_URL:?Set LOCAL_HEALTH_URL in the deployment config}"
+: "\${DEPLOY_BRANCH:=main}"
+: "\${PUBLIC_HEALTH_URL:=}"
+: "\${REPOSITORY_URL:=https://github.com/JetsamTorrents/Jetsam.git}"
 
 for command in git npm node rsync flock curl systemctl; do
   command -v "$command" >/dev/null 2>&1 || {
@@ -37,7 +37,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   command -v sudo >/dev/null 2>&1 || { echo "[jetsam-deploy] sudo is required to restart the app service." >&2; exit 1; }
 fi
 
-LOCK_FILE="${LOCK_FILE:-$APP_DIR/.deploy.lock}"
+LOCK_FILE="\${LOCK_FILE:-$APP_DIR/.deploy.lock}"
 DEPLOYED_SHA_FILE="$APP_DIR/.deployed-sha"
 log() { printf '[jetsam-deploy] %s\n' "$*"; }
 restart_app() {
@@ -89,7 +89,7 @@ while IFS= read -r path; do
     server/package.json|server/package-lock.json)
       log "Backend dependencies changed; use a reviewed dependency rollout."
       exit 1 ;;
-    README*|LICENSE*|docs/*|ops/*|.github/*|server/test/*)
+    README*|LICENSE*|docs/*|ops/*|.github/*|server/test/*|frontend/.env.example|server/.env.example|api/*|vercel.json|wrangler.jsonc|cloudflare/*|package.json|package-lock.json)
       ;;
     *)
       log "Unsupported deployment path '$path'; refusing partial rollout."
