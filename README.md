@@ -5,13 +5,24 @@
 
 Jetsam is a media catalogue and player. The official instance is [jetsam.of.to](https://jetsam.of.to).
 
+## Features
+
+- Catalogue browsing, search, and metadata lookups
+- Accounts, sessions, and two-factor authentication
+- Favorites, watchlists, history, and reactions
+- Friends, suggestions, watch parties, and chat
+- Subtitle lookup integrations and optional trailer support
+- Administrative account, database, and system tools
+
+Only index, access, or distribute media that you own or are authorized to use. Follow applicable law and the terms of the services you configure.
+
 ## Self-hosting
 
 Start with the [self-hosting and deployment guide](ops/README-auto-deploy.md). The GitHub Actions workflow is an optional deployment mechanism for an already-installed instance; it does not provision a server.
 
 ## Development
 
-Requirements: Node.js 22.12 or newer and npm.
+Requirements: Node.js 22.14 or newer and npm.
 
 Backend:
 
@@ -37,6 +48,8 @@ Open [http://localhost:5173](http://localhost:5173). The Vite dev server proxies
 Jetsam reads configuration from the process environment; it does not load `.env` files itself. See [server/.env.example](server/.env.example) and [frontend/.env.example](frontend/.env.example).
 
 SQLite is the default database. MySQL, MariaDB and PostgreSQL are supported. MongoDB is not implemented. Redis and automatic FFmpeg setup are optional.
+
+FFmpeg is optional for catalogue-only use. Run `npm run setup:ffmpeg` from `server/` for the checksum-verified installer, or opt in to startup downloads with `JETSAM_AUTO_DOWNLOAD_FFMPEG=true`. Existing system binaries and explicit `JETSAM_FFMPEG_PATH` / `JETSAM_FFPROBE_PATH` settings take precedence.
 
 ## Project links
 
