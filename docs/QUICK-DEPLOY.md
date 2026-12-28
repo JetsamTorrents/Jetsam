@@ -8,30 +8,30 @@ Jetsam's Quick Deploy options publish the Vue frontend and keep backend traffic 
 
 The button opens Vercel's project creation flow at the repository root.
 
-1. Set \`JETSAM_API_ORIGIN\` to the HTTPS origin of the API server, such as \`https://jetsam.of.to\`. If left unset, the proxy defaults to the official API.
-2. Keep the build command \`npm run build\` and output directory \`frontend/dist\`.
+1. Set `JETSAM_API_ORIGIN` to the HTTPS origin of the API server, such as `https://jetsam.of.to`. If left unset, the proxy defaults to the official API.
+2. Keep the build command `npm run build` and output directory `frontend/dist`.
 3. Deploy the project.
 
-The root \`api/[...path].js\` Node.js Function proxies API requests and WebSocket upgrades to the configured backend. It validates the browser's incoming origin against the Vercel deployment host before forwarding, preserves session cookies and request data, and presents the configured API origin to the backend. Vercel supports WebSockets on Functions, but connections are subject to the function duration limits for the selected plan. Test long playback sessions on a preview deployment before relying on this hosting option.
+The root `api/[...path].js` Node.js Function proxies API requests and WebSocket upgrades to the configured backend. It validates the browser's incoming origin against the Vercel deployment host before forwarding, preserves session cookies and request data, and presents the configured API origin to the backend. Vercel supports WebSockets on Functions, but connections are subject to the function duration limits for the selected plan. Test long playback sessions on a preview deployment before relying on this hosting option.
 
-Changing \`JETSAM_API_ORIGIN\` requires a new deployment. Use an origin only, with no API path suffix, credentials, query string, or fragment.
+Changing `JETSAM_API_ORIGIN` requires a new deployment. Use an origin only, with no API path suffix, credentials, query string, or fragment.
 
 ## Cloudflare Workers
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam)
 
-The repository includes a root \`wrangler.jsonc\`, a small API proxy in \`cloudflare/worker.js\`, and root npm scripts that Cloudflare's Deploy button can detect.
+The repository includes a root `wrangler.jsonc`, a small API proxy in `cloudflare/worker.js`, and root npm scripts that Cloudflare's Deploy button can detect.
 
 1. Choose the GitHub repository and your Cloudflare account in the deployment flow.
-2. The default \`JETSAM_API_ORIGIN\` is \`https://jetsam.of.to\`, so the deployed frontend uses the official API unless you change it.
-3. For your own backend, change the Worker variable \`JETSAM_API_ORIGIN\` in Workers & Pages > your Worker > Settings > Variables and Secrets. Set it to the backend's HTTPS origin.
-4. The setup flow should detect \`npm run build\` and \`npm run deploy\`. If it does not, set those as the Workers Builds build and deploy commands.
+2. The default `JETSAM_API_ORIGIN` is `https://jetsam.of.to`, so the deployed frontend uses the official API unless you change it.
+3. For your own backend, change the Worker variable `JETSAM_API_ORIGIN` in Workers & Pages > your Worker > Settings > Variables and Secrets. Set it to the backend's HTTPS origin.
+4. The setup flow should detect `npm run build` and `npm run deploy`. If it does not, set those as the Workers Builds build and deploy commands.
 
-The Worker runs before static assets only for \`/api\` and \`/api/*\`. It validates the browser origin, then forwards HTTP requests, cookies, request bodies, query strings, and WebSocket upgrade requests to the configured API origin. Other requests are served from the built frontend assets, with SPA route fallback enabled.
+The Worker runs before static assets only for `/api` and `/api/*`. It validates the browser origin, then forwards HTTP requests, cookies, request bodies, query strings, and WebSocket upgrade requests to the configured API origin. Other requests are served from the built frontend assets, with SPA route fallback enabled.
 
 ## Backend requirements
 
-The frontend expects the full Jetsam API at the configured origin. Keep the backend on a host suitable for a persistent Node.js service and configure its database and storage separately. A self-hosted backend must include the configured API origin in \`CORS_ORIGINS\`. Do not point the frontend at a static-site URL or an API that implements only a subset of Jetsam's routes.
+The frontend expects the full Jetsam API at the configured origin. Keep the backend on a host suitable for a persistent Node.js service and configure its database and storage separately. A self-hosted backend must include the configured API origin in `CORS_ORIGINS`. Do not point the frontend at a static-site URL or an API that implements only a subset of Jetsam's routes.
 
 For a private, fully self-hosted installation, start with the [server deployment guide](../ops/README-auto-deploy.md) and the [backend environment example](../server/.env.example).
 
@@ -39,11 +39,11 @@ For a private, fully self-hosted installation, start with the [server deployment
 
 From the repository root:
 
-\`\`\`bash
+```bash
 npm install
 npm test
 npm run build
 npx wrangler deploy --dry-run
-\`\`\`
+```
 
 For Vercel, use the deployment preview to verify API routes and WebSocket playback before assigning a production domain.
