@@ -139,7 +139,7 @@ function youtubeTrailerUrl(id) {
   const vid = String(id || "").trim();
   return /^[A-Za-z0-9_-]{6,20}$/.test(vid) ? `https://www.youtube.com/watch?v=${vid}` : null;
 }
-const { ytsFetchJson, ytsItem, ytsList, ytsListPages, ytsRtMeta } = createYtsProvider({
+const { ytsFetchJson, ytsItem, ytsList, ytsListPages, ytsRtMeta, enrichMovieMeta } = createYtsProvider({
   config,
   fetchJson,
   magnetFromHash,
@@ -1181,6 +1181,41 @@ async function getItem(db, kind, source, sourceId) {
         }
       }
       const isShowLevelMeta = (cached.episodeList && cached.episodeList.length) || (kind === "tv" && source === "show");
+      if (kind === "movie" && cached.imdbId && (!cached.poster || !cached.backdrop || !cached.logo || !cached.banner || cached.rtCriticsScore == null || cached.rtAudienceScore == null)) {
+        const fresh = await enrichMovieMeta(cached).catch(() => null);
+        if (fresh) {
+          if (!cached.poster && fresh.poster) { cached.poster = fresh.poster; healed = true; }
+          if (!cached.backdrop && fresh.backdrop) { cached.backdrop = fresh.backdrop; healed = true; }
+          if (!cached.logo && fresh.logo) { cached.logo = fresh.logo; healed = true; }
+          if (!cached.banner && fresh.banner) { cached.banner = fresh.banner; healed = true; }
+          if (!cached.tmdbId && fresh.tmdbId) { cached.tmdbId = fresh.tmdbId; healed = true; }
+          if (!cached.overview && fresh.overview) { cached.overview = fresh.overview; healed = true; }
+          if (cached.rating == null && fresh.rating != null) { cached.rating = fresh.rating; healed = true; }
+          if (!cached.year && fresh.year) { cached.year = fresh.year; healed = true; }
+          if (!cached.runtime && fresh.runtime) { cached.runtime = fresh.runtime; healed = true; }
+          if (!(cached.genres && cached.genres.length) && fresh.genres && fresh.genres.length) { cached.genres = fresh.genres; healed = true; }
+        }
+        const cinemeta = await cinemetaMeta("movie", cached.imdbId).catch(() => null);
+        if (cinemeta) {
+          if (!cached.poster && cinemeta.poster) { cached.poster = cinemeta.poster; healed = true; }
+          if (!cached.backdrop && cinemeta.backdrop) { cached.backdrop = cinemeta.backdrop; healed = true; }
+          if (!cached.logo && cinemeta.logo) { cached.logo = cinemeta.logo; healed = true; }
+          if (!cached.overview && cinemeta.overview) { cached.overview = cinemeta.overview; healed = true; }
+          if (cached.rating == null && cinemeta.rating != null) { cached.rating = cinemeta.rating; healed = true; }
+          if (!cached.year && cinemeta.year) { cached.year = cinemeta.year; healed = true; }
+          if (!(cached.genres && cached.genres.length) && cinemeta.genres && cinemeta.genres.length) { cached.genres = cinemeta.genres; healed = true; }
+          if (!cached.runtime && cinemeta.runtime) { cached.runtime = cinemeta.runtime; healed = true; }
+        }
+        if (cached.source === "yts" && (cached.rtCriticsScore == null || cached.rtAudienceScore == null)) {
+          const rt = await ytsRtMeta(cached.imdbId).catch(() => null);
+          if (rt) {
+            if (cached.rtCriticsScore == null && rt.rtCriticsScore != null) { cached.rtCriticsScore = rt.rtCriticsScore; healed = true; }
+            if (!cached.rtCriticsRating && rt.rtCriticsRating) { cached.rtCriticsRating = rt.rtCriticsRating; healed = true; }
+            if (cached.rtAudienceScore == null && rt.rtAudienceScore != null) { cached.rtAudienceScore = rt.rtAudienceScore; healed = true; }
+            if (!cached.rtAudienceRating && rt.rtAudienceRating) { cached.rtAudienceRating = rt.rtAudienceRating; healed = true; }
+          }
+        }
+      }
       if (isShowLevelMeta && kind === "tv" && (cached.rating == null || !cached.poster || !cached.year || !cached.logo || !cached.backdrop || (!cached.banner && config.integrations.fanartApiKey))) {
         const fresh = await tvmazeShowMeta(cached.title).catch(() => null);
         if (fresh) {

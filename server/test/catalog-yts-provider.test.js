@@ -44,7 +44,7 @@ test("YTS provider falls back to the next host and remembers a working host", as
 
 test("YTS detail metadata is enriched by TMDB and OMDb without replacing torrent sources", async () => {
   const provider = createYtsProvider({
-    config: { integrations: { ytsBaseHost: "api.example", tmdbApiKey: "tmdb-key", omdbApiKey: "omdb-key" } },
+    config: { integrations: { ytsBaseHost: "api.example", tmdbApiKey: "tmdb-key", omdbApiKey: "omdb-key", fanartApiKey: "fanart-key" } },
     fetchJson: async (url) => {
       if (url.includes("api.example")) {
         return { status: "ok", data: { movie: {
@@ -56,8 +56,14 @@ test("YTS detail metadata is enriched by TMDB and OMDb without replacing torrent
       if (url.includes("/find/tt1234567")) return { movie_results: [{ id: 99 }] };
       if (url.includes("/movie/99")) return {
         poster_path: "/poster.jpg", backdrop_path: "/backdrop.jpg",
+        images: { logos: [{ iso_639_1: "en", file_path: "/logo.png", vote_average: 8.2 }] },
         overview: "TMDB overview", release_date: "2023-05-01", runtime: 111,
         vote_average: 7.8, vote_count: 500, genres: [{ name: "Drama" }],
+      };
+      if (url.includes("webservice.fanart.tv/v3.2/movies/99")) return {
+        hdmovielogo: [{ lang: "en", likes: "12", url: "https://assets.example/movie-logo.png" }],
+        moviebanner: [{ lang: "en", likes: "8", url: "https://assets.example/movie-banner.jpg" }],
+        moviebackground: [{ lang: "", likes: "5", url: "https://assets.example/movie-background.jpg" }],
       };
       if (url.includes("omdbapi.com")) return {
         Response: "True", Rated: "PG-13", Plot: "OMDb plot", imdbRating: "7.9", imdbVotes: "2,000",
@@ -73,7 +79,9 @@ test("YTS detail metadata is enriched by TMDB and OMDb without replacing torrent
   const response = await provider.ytsFetchJson("/movie_details.json?movie_id=7");
   const item = provider.ytsItem(response.data.movie);
   assert.equal(item.poster, "https://image.tmdb.org/t/p/w500/poster.jpg");
-  assert.equal(item.backdrop, "https://image.tmdb.org/t/p/w1280/backdrop.jpg");
+  assert.equal(item.backdrop, "https://assets.example/movie-background.jpg");
+  assert.equal(item.logo, "https://assets.example/movie-logo.png");
+  assert.equal(item.banner, "https://assets.example/movie-banner.jpg");
   assert.equal(item.overview, "TMDB overview");
   assert.equal(item.rating, 7.8);
   assert.equal(item.ageRating, "PG-13");
