@@ -80,3 +80,29 @@ test("YTS detail metadata is enriched by TMDB and OMDb without replacing torrent
   assert.equal(item.runtime, 111);
   assert.equal(item.magnets.length, 1);
 });
+
+
+test("YTS metadata ignores external ratings without enough votes", async () => {
+  const provider = createYtsProvider({
+    config: { integrations: { ytsBaseHost: "api.example", tmdbApiKey: "tmdb-key", omdbApiKey: "omdb-key" } },
+    fetchJson: async (url) => {
+      if (url.includes("api.example")) return { status: "ok", data: { movie: {
+        id: 8, title: "Niche Example", title_long: "Niche Example (2024)", imdb_code: "tt7654321", rating: 10,
+      } } };
+      if (url.includes("/find/tt7654321")) return { movie_results: [{ id: 101 }] };
+      if (url.includes("/movie/101")) return {
+        vote_average: 10, vote_count: 8, release_date: "2024-01-01", genres: [],
+      };
+      if (url.includes("omdbapi.com")) return {
+        Response: "True", Rated: "N/A", imdbRating: "10.0", imdbVotes: "42",
+      };
+      throw new Error("Unexpected provider URL: " + url);
+    },
+    magnetFromHash: () => null,
+    cleanAgeRating: (rating) => rating || null,
+    youtubeTrailerUrl: () => null,
+  });
+
+  const response = await provider.ytsFetchJson("/movie_details.json?movie_id=8");
+  assert.equal(provider.ytsItem(response.data.movie).rating, null);
+});

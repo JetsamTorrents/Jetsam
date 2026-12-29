@@ -104,3 +104,23 @@ test("Kitsu enriches missing anime metadata without replacing AniList fields", a
   assert.equal(item.duration, 24);
   assert.equal(item.format, "TV");
 });
+
+
+test("Kitsu does not turn a missing average rating into zero", async () => {
+  const provider = createMetadataProviders({
+    config: { integrations: { omdbApiKey: "" } },
+    fetchJson: async () => ({
+      data: [{ id: "43", attributes: { canonicalTitle: "Unrated Example", averageRating: null } }],
+      included: [],
+    }),
+    fetchText: async () => "",
+    normalizeName: (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+    decodeEntities: (value) => String(value),
+    youtubeTrailerUrl: () => null,
+    parseJikanAge: () => null,
+    cleanAgeRating: () => null,
+  });
+  const item = { title: "Unrated Example", poster: null, overview: "", rating: null, year: null, genres: [], idMal: null };
+  await provider.enrichAnimeAgeRating(item);
+  assert.equal(item.rating, null);
+});
