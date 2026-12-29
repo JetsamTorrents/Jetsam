@@ -102,13 +102,15 @@ test('browse applies genre, decade, and sort before paginating cached rows', asy
   const result = await catalog.browseCatalog(db, 'movie', 1, 48, {
     genre: 'Action',
     decade: '2020',
+    minRating: '8',
     sort: 'rating',
   });
   assert.equal(result.items.length, 1);
   assert.match(capturedSql, /genres LIKE \?/);
   assert.match(capturedSql, /CAST\(year AS INTEGER\) >= \? AND CAST\(year AS INTEGER\) < \?/);
+  assert.match(capturedSql, /rating >= \?/);
   assert.match(capturedSql, /ORDER BY rating DESC/);
-  assert.deepEqual(capturedArgs, ['movie', '%"Action"%', 2020, 2030, 49, 0]);
+  assert.deepEqual(capturedArgs, ['movie', '%"Action"%', 2020, 2030, 8, 49, 0]);
 });
 
 test('browse ignores unsupported filters instead of interpolating them into SQL', async () => {
