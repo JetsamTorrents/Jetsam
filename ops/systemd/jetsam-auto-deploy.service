@@ -1,12 +1,16 @@
 [Unit]
-Description=Deploy Jetsam from GitHub main after validation
+Description=Deploy Jetsam from its configured Git branch
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
-User=root
-ExecStart=/usr/local/sbin/jetsam-auto-deploy
+User=jetsam-deploy
+Group=jetsam-deploy
+EnvironmentFile=/etc/jetsam-auto-deploy.conf
+RuntimeDirectory=jetsam-auto-deploy
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/bin/jetsam-auto-deploy
 TimeoutStartSec=20min
 Nice=10
 IOSchedulingClass=best-effort

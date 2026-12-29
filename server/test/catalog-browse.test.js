@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const catalog = require('../src/services/catalog');
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import catalog from "../src/services/catalog.js";
+
 
 function cachedMovie(index) {
   return {
@@ -76,9 +78,69 @@ test('an uncached page retains the upstream fallback on a fresh or partial cache
   }
 });
 
+
+test('browse applies genre, decade, and sort before paginating cached rows', async () => {
+  let capturedSql = '';
+  let capturedArgs = [];
+  const row = { ...cachedMovie(77), genres: JSON.stringify(['Action', 'Adventure']), year: 2024, rating: 8.4 };
+  const db = {
+    prepare(sql) {
+      return {
+        async all(...args) {
+          if (sql.includes('FROM dmca_suppressions')) return [];
+          if (sql.includes('FROM catalog_cache')) {
+            capturedSql = sql;
+            capturedArgs = args;
+            return [row];
+          }
+          throw new Error('Unexpected query: ' + sql);
+        },
+      };
+    },
+  };
+
+  const result = await catalog.browseCatalog(db, 'movie', 1, 48, {
+    genre: 'Action',
+    decade: '2020',
+    minRating: '8',
+    sort: 'rating',
+  });
+  assert.equal(result.items.length, 1);
+  assert.match(capturedSql, /genres LIKE \?/);
+  assert.match(capturedSql, /CAST\(year AS INTEGER\) >= \? AND CAST\(year AS INTEGER\) < \?/);
+  assert.match(capturedSql, /rating >= \?/);
+  assert.match(capturedSql, /ORDER BY rating DESC/);
+  assert.deepEqual(capturedArgs, ['movie', '%"Action"%', 2020, 2030, 8, 49, 0]);
+});
+
+test('browse ignores unsupported filters instead of interpolating them into SQL', async () => {
+  let capturedSql = '';
+  const db = {
+    prepare(sql) {
+      capturedSql = sql;
+      return {
+        async all() {
+          if (sql.includes('FROM dmca_suppressions')) return [];
+          if (sql.includes('FROM catalog_cache')) return [cachedMovie(78)];
+          throw new Error('Unexpected query: ' + sql);
+        },
+      };
+    },
+  };
+
+  await catalog.browseCatalog(db, 'movie', 1, 48, {
+    genre: "Action' OR 1=1 --",
+    decade: 'DROP TABLE',
+    sort: 'rating; DROP TABLE catalog_cache',
+  });
+  assert.doesNotMatch(capturedSql, /genres LIKE/);
+  assert.match(capturedSql, /ORDER BY updated_at DESC/);
+  assert.doesNotMatch(capturedSql, /DROP TABLE/);
+});
+
 test('anime season grouping preserves the raw-page hasMore flag', async () => {
   const rows = [];
-  for (let series = 1; series <= 24; series += 1) {
+  for (let series = 1; series <= 25; series += 1) {
     for (let season = 1; season <= 2; season += 1) {
       const id = (series * 10 + season).toString().padStart(8, '0');
       rows.push({
@@ -104,7 +166,8 @@ test('anime season grouping preserves the raw-page hasMore flag', async () => {
         async all(...args) {
           if (sql.includes('FROM dmca_suppressions')) return [];
           if (sql.includes("FROM catalog_cache") && sql.includes("source='anilist'")) {
-            const [limit, offset] = args;
+            const [kind, limit, offset] = args;
+            assert.equal(kind, "anime");
             return rows.slice(offset, offset + limit);
           }
           throw new Error('Unexpected query: ' + sql);
@@ -116,7 +179,7 @@ test('anime season grouping preserves the raw-page hasMore flag', async () => {
   global.fetch = async () => { throw new Error('upstream fetch must not block cached browsing'); };
   try {
     const result = await catalog.browseCatalog(db, 'anime', 1, 48);
-    assert.equal(result.items.length, 24);
+    assert.equal(result.items.length, 25);
     assert.equal(result.hasMore, true);
     assert.equal(result.items[0].seasonsCount, 2);
   } finally {

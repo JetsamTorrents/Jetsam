@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const crypto = require("node:crypto");
+import crypto from "node:crypto";
 
 const ALLOWED_RATINGS = new Set(["G", "PG", "TV-G", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-PG"]);
 
@@ -213,4 +212,4 @@ function createKidsMode({ db, getSetting, currentUser, parseCookies, normalizeAg
   return { enabled, safePublicId, allowsPublicId, filterRows, filterItems, safeTrailer, middleware, invalidate, invalidateAll };
 }
 
-module.exports = { ALLOWED_RATINGS, isKidsSafeItem, rowIsSafe, createKidsMode };
+export { ALLOWED_RATINGS, isKidsSafeItem, rowIsSafe, createKidsMode };

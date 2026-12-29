@@ -1,6 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const crypto = require("crypto");
-const config = require("../config");
+
+import crypto from "node:crypto";
+import config from "../config/index.js";
+import { normalizeName, slugify, parseRelease, parseJikanAge, normalizeStoredRating, cleanNyaaQuery, parseAnimeRelease, animeTitles, releaseMatchesTitle, dubTagsForTitle, animeSeasonParse, animeBaseKey } from "./catalog/normalizers.js";
+import { createYtsProvider } from "./catalog/providers/yts.js";
+import { createInternetArchiveProvider } from "./catalog/providers/internetArchive.js";
+import { createNyaaProvider } from "./catalog/providers/nyaa.js";
+import { createAniListProvider } from "./catalog/providers/anilist.js";
+import { createMetadataProviders } from "./catalog/providers/metadata.js";
+import { createTvSources } from "./catalog/providers/tvSources.js";
+import { createTvAggregator } from "./catalog/tvAggregation.js";
+
+
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
 const TRACKERS = [
   "udp://tracker.opentrackr.org:1337/announce",
@@ -35,37 +46,6 @@ async function fetchJson(url, opts = {}) {
   const text = await fetchText(url, opts);
   return JSON.parse(text);
 }
-// YTS base host rotates frequently (ISP blocks / takedowns). The API base is
-// configurable via YTS_BASE_HOST, with an ordered fallback list. Selection is
-// sticky: once a host answers, it is remembered and tried first next time; if
-// it fails, we fall through to the rest.
-const YTS_FALLBACKS = [
-  ...(config.integrations.ytsBaseHost ? [config.integrations.ytsBaseHost] : []),
-  "movies-api.accel.li",
-  "yts.pw",
-  "yts.am", "yts.ag", "yts.gg", "yts.lt",
-  "yts.rs",
-];
-const YTS_HOSTS = [...new Set(YTS_FALLBACKS.map((s) => String(s).trim()).filter(Boolean))];
-let ytsGoodHost = null;
-async function ytsFetchJson(path) {
-  const order = ytsGoodHost ? [ytsGoodHost, ...YTS_HOSTS.filter((h) => h !== ytsGoodHost)] : YTS_HOSTS;
-  let lastErr;
-  for (const host of order) {
-    try {
-      const data = await fetchJson(`https://${host}/api/v2${path}`);
-      // Accept either legacy shape (data.movies) or the new Mongo shape.
-      // Detail responses carry data.movie instead of data.movies.
-      if (data && data.data && (Array.isArray(data.data.movies) || data.data.movie)) {
-        ytsGoodHost = host;
-        return data;
-      }
-      throw new Error(`unexpected YTS shape from ${host}`);
-    } catch (e) { lastErr = e; }
-  }
-  ytsGoodHost = null;
-  throw lastErr || new Error("all YTS hosts failed");
-}
 function magnetFromHash(hash, title) {
   if (!hash) return null;
   const dn = title ? `&dn=${encodeURIComponent(title)}` : "";
@@ -90,35 +70,28 @@ async function mintPublicId(db) {
 }
 async function cacheItem(db, item) {
   if (!item || !item.key) return;
-  try {
-    const existing = await db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(item.key);
-    if (existing && existing.public_id) item.publicId = existing.public_id;
-    else if (!item.publicId) item.publicId = await mintPublicId(db);
-    await db.prepare(`INSERT INTO catalog_cache(key,public_id,kind,source,source_id,title,year,poster,overview,rating,genres,meta,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(key) DO UPDATE SET public_id=excluded.public_id,title=excluded.title,year=excluded.year,poster=excluded.poster,
-      overview=excluded.overview,rating=excluded.rating,genres=excluded.genres,meta=excluded.meta,updated_at=excluded.updated_at`)
-      .run(
-      item.key,
-      item.publicId,
-      item.kind,
-      item.source,
-      String(item.sourceId),
-      item.title,
-      item.year || null,
-      item.poster || null,
-      item.overview || "",
-      item.rating ?? null,
-      JSON.stringify(item.genres || []),
-      JSON.stringify({ magnets: item.magnets || [], episodes: item.episodes || null, format: item.format || null, runtime: item.runtime ?? null, duration: item.duration ?? null, episodeList: item.episodeList || [], network: item.network || null, showStatus: item.showStatus || null, tvmazeId: item.tvmazeId || null, ageRating: item.ageRating || null, imdbId: item.imdbId || null, trailerUrl: item.trailerUrl || null, backdrop: item.backdrop || null, season: item.season ?? null, episode: item.episode ?? null, rangeFrom: item.rangeFrom ?? null, rangeTo: item.rangeTo ?? null, idMal: item.idMal || null, altTitles: item.altTitles || [] }),
-      Date.now()
-    );
-  } catch (_) {
-    try {
-      const row = await db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(item.key);
-      if (row && row.public_id) item.publicId = row.public_id;
-    } catch (_) {}
-  }
+  const existing = await db.prepare("SELECT public_id FROM catalog_cache WHERE key=?").get(item.key);
+  if (existing && existing.public_id) item.publicId = existing.public_id;
+  else if (!item.publicId) item.publicId = await mintPublicId(db);
+  await db.prepare(`INSERT INTO catalog_cache(key,public_id,kind,source,source_id,title,year,poster,overview,rating,genres,meta,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(key) DO UPDATE SET public_id=excluded.public_id,title=excluded.title,year=excluded.year,poster=excluded.poster,
+    overview=excluded.overview,rating=excluded.rating,genres=excluded.genres,meta=excluded.meta,updated_at=excluded.updated_at`)
+    .run(
+    item.key,
+    item.publicId,
+    item.kind,
+    item.source,
+    String(item.sourceId),
+    item.title,
+    item.year || null,
+    item.poster || null,
+    item.overview || "",
+    item.rating ?? null,
+    JSON.stringify(item.genres || []),
+    JSON.stringify({ magnets: item.magnets || [], episodes: item.episodes || null, format: item.format || null, runtime: item.runtime ?? null, duration: item.duration ?? null, episodeList: item.episodeList || [], network: item.network || null, showStatus: item.showStatus || null, tvmazeId: item.tvmazeId || null, ageRating: item.ageRating || null, imdbId: item.imdbId || null, trailerUrl: item.trailerUrl || null, backdrop: item.backdrop || null, season: item.season ?? null, episode: item.episode ?? null, rangeFrom: item.rangeFrom ?? null, rangeTo: item.rangeTo ?? null, idMal: item.idMal || null, altTitles: item.altTitles || [] }),
+    Date.now()
+  );
 }
 function rowToItem(row) {
   if (!row) return null;
@@ -166,711 +139,59 @@ function youtubeTrailerUrl(id) {
   const vid = String(id || "").trim();
   return /^[A-Za-z0-9_-]{6,20}$/.test(vid) ? `https://www.youtube.com/watch?v=${vid}` : null;
 }
-function ytsItem(m) {
-  // Legacy YTS uses `id`, the newer Mongo-backed mirror uses `_id`.
-  const id = m.id ?? m._id ?? m.tmdb_id;
-  const magnets = (m.torrents || []).map((t) => ({
-    label: `${t.quality || ""} ${t.type || ""}`.trim() || "YTS",
-    magnet: magnetFromHash(t.hash, m.title_long || m.title),
-    hash: t.hash, seeds: t.seeds || 0, peers: t.peers || 0, size: t.size || "", quality: t.quality || "", source: "YTS",
-  })).filter((x) => x.magnet);
-  return { key: `movie:yts:${id}`, kind: "movie", source: "yts", sourceId: id,
-    title: m.title_long || m.title, year: m.year || null,
-    poster: m.large_cover_image || m.medium_cover_image || null,
-    backdrop: m.background_image_original || m.background_image || m.large_screenshot_image1 || null,
-    overview: m.summary || m.description_full || "", rating: m.rating ?? null,
-    ageRating: cleanAgeRating(m.mpa_rating, "movie"),
-    imdbId: m.imdb_code || null,
-    trailerUrl: youtubeTrailerUrl(m.yt_trailer_code),
-    runtime: m.runtime || null,
-    genres: m.genres || [], magnets };
-}
-async function ytsList(params) {
-  const qs = new URLSearchParams({ limit: "48", sort_by: "download_count", with_rt_ratings: "false", ...params });
-  const data = await ytsFetchJson(`/list_movies.json?${qs}`);
-  if (data.status && data.status !== "ok" && !data.data) throw new Error("YTS status " + data.status);
-  return ((data.data && data.data.movies) || []).map(ytsItem);
-}
-async function ytsListPages(pages, limit = "50") {
-  const results = await Promise.allSettled((pages || []).map((p) => ytsList({ page: String(p), limit: String(limit) })));
-  const seen = new Set();
-  const out = [];
-  for (const r of results) {
-    if (r.status !== "fulfilled") continue;
-    for (const it of r.value) {
-      const k = it.key || it.publicId || it.title;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      out.push(it);
-    }
-  }
-  return out;
-}
-function eztvItem(t) {
-  const magnet = t.magnet_url || magnetFromHash(hashFromMagnet(t.magnet_url), t.title);
-  const hash = hashFromMagnet(magnet);
-  const sizeBytes = t.size_bytes ? `${(Number(t.size_bytes) / 1073741824).toFixed(2)} GB` : "";
-  // EZTV no longer reliably hosts per-torrent images; use the API's image_url
-  // when it exists, otherwise leave poster null (client shows a title card).
-  const poster = t.image_url || null;
-  const titleStr = String(t.title || "");
-  const qm = titleStr.match(/\b(2160p|1080p|720p|480p|4K)\b/i);
-  const quality = qm ? qm[1].toUpperCase() : "";
-  return { key: `tv:eztv:${hash || t.id}`, kind: "tv", source: "eztv", sourceId: hash || String(t.id || ""),
-    title: t.title || "", year: null, poster,
-    overview: "", rating: null, genres: [], magnets: magnet ? [{ label: sizeBytes || "EZTV", magnet, hash, seeds: t.seeds || 0, peers: t.peers || 0, size: sizeBytes, quality, source: "EZTV" }] : [] };
-}
-async function eztvList(params = {}) {
-  const domains = ["eztv.re", "eztv.yt", "eztvx.to"];
-  let lastErr;
-  for (const d of domains) {
-    try {
-      const qs = new URLSearchParams({ limit: "48", ...params });
-      const data = await fetchJson(`https://${d}/api/get-torrents?${qs}`);
-      const list = data.torrents || [];
-      if (list.length) return list.map(eztvItem);
-    } catch (e) { lastErr = e; }
-  }
-  throw lastErr || new Error("EZTV empty");
-}
-// LimeTorrents: a general-purpose index EZTV/YTS don't cover (e.g. Korean /
-// Asian dramas like "Teach You a Lesson"). Search pages are seed-sorted and
-// every row carries an itorrents.net download link whose URL path is the
-// info hash, so magnets can be built without fetching detail pages.
-function parseLimeRows(html) {
-  const out = [];
-  const re = /<a href="https?:\/\/itorrents\.net\/torrent\/([A-Fa-f0-9]{40})\.torrent[^"]*"[^>]*><\/a><a href="\/[^"]+-torrent-\d+\.html">([^<]+)<\/a>/g;
-  let m;
-  const hits = [];
-  while ((m = re.exec(String(html || "")))) hits.push(m);
-  for (let i = 0; i < hits.length; i++) {
-    const hit = hits[i];
-    const seg = String(html).slice(hit.index, hits[i + 1] ? hits[i + 1].index : hit.index + 1500);
-    const size = (seg.match(/<td class="tdnormal">\s*([^<]*\d(?:\.\d+)?\s*(?:GiB|MiB|KiB|GB|MB)[^<]*?)<\/td>/) || [])[1] || "";
-    const category = ((seg.match(/in ([^<]+)<\/a>/) || [])[1] || "").trim();
-    const seeds = Number((seg.match(/<td class="tdseed">\s*(\d+)\s*<\/td>/) || [])[1] || 0);
-    const peers = Number((seg.match(/<td class="tdleech">\s*(\d+)\s*<\/td>/) || [])[1] || 0);
-    const title = decodeEntities(hit[2]).replace(/\s+/g, " ").trim();
-    const hash = hit[1].toLowerCase();
-    if (!title || !hash) continue;
-    out.push({ title, magnet: magnetFromHash(hash, title), hash, seeds, peers, size: String(size).trim(), source: "LimeTorrents", category });
-  }
-  return out;
-}
-async function limeSearch(query, pages = 1) {
-  const slug = String(query || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  if (!slug) return [];
-  const byHash = new Map();
-  for (let p = 1; p <= Math.max(1, Number(pages) || 1); p++) {
-    try {
-      const html = await fetchText(`https://www.limetorrents.fun/search/all/${slug}/seeds/${p}/`, {
-        timeout: 20000,
-        headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36", Accept: "text/html" },
-      });
-      for (const rel of parseLimeRows(html)) if (!byHash.has(rel.hash)) byHash.set(rel.hash, rel);
-    } catch (_) { break; }
-  }
-  return [...byHash.values()];
-}
-// Group LimeTorrents movie releases by title+year into catalogue movie
-// items (usually several qualities/uploaders per film).
-function limeMovieItems(releases) {
-  const byKey = new Map();
-  // Cut a release name at the first quality/codec/group token: everything
-  // from there on ("2024 YTS.MX", "DDP5.1 -GalaxyRG") is release junk, not
-  // part of the film's title.
-  const JUNK_AT = /\b(2160p|1080p|720p|480p|4K|WEB[- ]?DL|WEBRip|BluRay|BDRip|HDRip|BRRip|DVDRip|HDR10\+?|HDR|DV|REMUX|x264|x265|XviD|HEVC|H\.?264|AAC|DTS|TrueHD|DDP\d|DD5|Atmos|TRUEFRENCH|FRENCH|YTS\.?MX|YIFY|GalaxyRG|RARBG|FGT|EXTREME|Proper|REPACK|10bit|10-bit)\b/i;
-  for (const rel of releases || []) {
-    if (!rel.magnet) continue;
-    // Movies rail only: LimeTorrents categories keep ebooks/software/games
-    // and TV episodes out of the movie results (the "math" junk flood).
-    if (!/movie/i.test(String(rel.category || ""))) continue;
-    if (/\bS\d{1,3}E\d{1,4}\b/i.test(rel.title)) continue;
-    if (/\bseason\s*\d/i.test(rel.title) && !/\b(movie|film)\b/i.test(rel.title)) continue;
-    if (/\b(crack|keygen|portable|EPUB|PDF|\.zip\b|NDS\b|ESPALNDS|100% Working|EXTENDED GRAPHICS)/i.test(rel.title)) continue;
-    const yearM = rel.title.match(/\b(19|20)\d{2}\b/);
-    const year = yearM ? Number(yearM[0]) : null;
-    let base = rel.title;
-    const junkM = base.match(JUNK_AT);
-    if (junkM) base = base.slice(0, junkM.index);
-    if (year) {
-      const yIdx = base.search(/\b(19|20)\d{2}\b/);
-      if (yIdx > 0) base = base.slice(0, yIdx);
-    }
-    base = base
-      .replace(/[\[\]()]/g, " ")
-      .replace(/[.\-_]+/g, " ")
-      .replace(/\s+/g, " ")
-      .replace(/[\s.\-]+$/, "")
-      .trim();
-    if (!base || base.length < 2) continue;
-    const slug = slugify(base);
-    const gk = `${slug}:${year || ""}`;
-    if (!byKey.has(gk)) {
-      byKey.set(gk, {
-        key: `movie:lime:${slug}:${year || "x"}`, kind: "movie", source: "lime", sourceId: `${slug}:${year || ""}`,
-        title: year ? `${base} (${year})` : base, year, poster: null, backdrop: null, overview: "",
-        rating: null, ageRating: null, imdbId: null, trailerUrl: null, genres: [], magnets: [],
-        _slug: slug, _year: year,
-      });
-    }
-    const qm = rel.title.match(/\b(2160p|1080p|720p|480p|4K)\b/i);
-    byKey.get(gk).magnets.push({
-      label: rel.size || "LimeTorrents", magnet: rel.magnet, hash: rel.hash,
-      seeds: rel.seeds || 0, peers: rel.peers || 0, size: rel.size || "",
-      quality: qm ? qm[1].toUpperCase() : "", source: "LimeTorrents",
-    });
-  }
-  return [...byKey.values()];
-}
-function normalizeName(s) {
-  return String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
-}
-function slugify(s) { return normalizeName(s).replace(/ /g, "-"); }
-function parseRelease(title) {
-  const t = String(title || "");
-  let season = 0;
-  let episode = 0;
-  let code = "";
-  let showPart = t;
-  const se = t.match(/\bS(\d{1,3})E(\d{1,3})\b/i);
-  const alt = t.match(/\b(\d{1,2})x(\d{2,3})\b/);
-  const epCode = t.match(/(?:^|[\s._\-])EP?\s*(\d{1,4})\b/i);
-  const date = t.match(/\b((?:19|20)\d{2})[ ._-](\d{2})[ ._-](\d{2})\b/);
-  const m = se || alt;
-  if (m) {
-    season = Number(m[1]);
-    episode = Number(m[2]);
-    code = `s${String(season).padStart(2, "0")}e${String(episode).padStart(2, "0")}`;
-    showPart = t.slice(0, m.index);
-  } else if (epCode && Number(epCode[1]) < 1900) {
-    // Bare episode codes ("Show EP123", "Show E08"): season unknown (0), but
-    // the release still groups under its show instead of being dropped.
-    season = 0;
-    episode = Number(epCode[1]);
-    code = `s00e${String(episode).padStart(2, "0")}`;
-    showPart = t.slice(0, epCode.index);
-  } else if (date) {
-    code = `d${date[1]}-${date[2]}-${date[3]}`;
-    showPart = t.slice(0, date.index);
-  } else {
-    return null;
-  }
-  let showClean = showPart.replace(/[.]+/g, " ").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
-  showClean = showClean.replace(/\b(720p|1080p|2160p|480p|4k|hdtv|web|webrip|web-dl|bluray|bdrip|dvdrip|x264|x265|hevc|h\.?264|h\.?265|aac|ac3|dts)\b.*$/i, "").trim();
-  const yearM = showClean.match(/\s+((?:19|20)\d{2})\s*$/);
-  const showTitle = (yearM ? showClean.slice(0, yearM.index) : showClean).trim() || t.trim();
-  const slug = slugify(showTitle);
-  if (!slug) return null;
-  const qm = t.match(/\b(2160p|1080p|720p|480p|4K)\b/i);
-  return { season, episode, code, showTitle, slug, quality: qm ? qm[1].toUpperCase() : "" };
-}
-function stripHtml(s) {
-  return decodeEntities(String(s || "").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
-}
-async function tvmazeShowMeta(showTitle) {
-  const queries = [];
-  const addQ = (q) => { const v = String(q || "").trim(); if (v && !queries.includes(v)) queries.push(v); };
-  addQ(showTitle);
-  addQ(String(showTitle || "").replace(/\b(AU|US|UK)\s*$/i, "").trim());
-  addQ(String(showTitle || "").split(" ").slice(0, 4).join(" "));
-  addQ(String(showTitle || "").split(" ").slice(0, 2).join(" "));
-  const target = normalizeName(showTitle);
-  let best = null;
-  let bestScore = -1;
-  for (const q of queries) {
-    try {
-      const list = await fetchJson(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`, { timeout: 6000 });
-      for (const hit of list || []) {
-        const show = hit && hit.show;
-        if (!show) continue;
-        const name = normalizeName(show.name || "");
-        let score = 0;
-        if (name === target) score = 100;
-        else if (name && target.includes(name)) score = 80 + name.length;
-        else if (target && name.includes(target)) score = 70;
-        else {
-          const a = new Set(target.split(" ").filter(Boolean));
-          const b = new Set(name.split(" ").filter(Boolean));
-          score = [...a].filter((x) => b.has(x)).length * 10;
-        }
-        if (score > bestScore) { bestScore = score; best = show; }
-      }
-      if (bestScore >= 80) break;
-    } catch (_) {}
-  }
-  if (!best) return null;
-  return {
-    id: best.id || null,
-    poster: (best.image && (best.image.original || best.image.medium)) || null,
-    overview: stripHtml(best.summary),
-    // TVMaze ratings are already on a 0-10 scale. (An earlier build divided
-    // by 10; the API normalizes legacy cached values on the way out.)
-    rating: best.rating && best.rating.average ? Number(best.rating.average) : null,
-    year: best.premiered ? Number(String(best.premiered).slice(0, 4)) : null,
-    genres: best.genres || [],
-    status: best.status || null,
-    network: (best.network && best.network.name) || (best.webChannel && best.webChannel.name) || null,
-    ageRating: (best.genres || []).includes("Adult") ? "18+" : null,
-    imdbId: (best.externals && best.externals.imdb) || null,
-    trailerUrl: null,
-  };
-}
-const trailerCache = new Map();
-// Movies carry a real promo id (YTS yt_trailer_code) and AniList carries one
-// too, but TVMaze has no trailer ids at all — and the public Invidious
-// instances this used before are now down or gated. YouTube's own search
-// results page is the reliable source left: each result is a videoId followed
-// shortly by its title run, which is regular enough to pair up with a regex.
-// Pick the best-scoring trailer-looking result; callers persist a hit with
-// cacheItem and the client only ever shows a real watch link.
-function pickTrailerFromResults(html, title) {
-  const re = /"videoId":"([A-Za-z0-9_-]{11})"[\s\S]{0,600}?"title":\{"runs":\[\{"text":"([^"]+)"/g;
-  const wanted = new Set(normalizeName(title).split(" ").filter((w) => w.length >= 3));
-  const seen = new Set();
-  let best = null;
-  let m;
-  let order = 0;
-  while ((m = re.exec(html)) && order < 40) {
-    order++;
-    const [id, rawTitle] = [m[1], m[2]];
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const t = String(rawTitle || "");
-    const low = t.toLowerCase();
-    let score = 0;
-    if (/trailer|teaser/.test(low)) score += 50;
-    else if (/\bpv\b|preview|promo/.test(low)) score += 25;
-    else continue; // a review/clip is not a trailer link
-    if (/official|aniplex|crunchyroll|disney|netflix|hulu|hbo|prime video|trailer/.test(low)) score += 10;
-    const nt = normalizeName(t);
-    for (const w of wanted) if (nt.includes(w)) score += 12;
-    // Non-English dubs usually mean a different territory's channel bytes;
-    // only accept one if nothing better exists (score still beats nothing).
-    if (/deutsch|german|staffel|spanisch|español|français/.test(low)) score -= 35;
-    if (/\d{4}/.test(t) && /trailer/i.test(t)) score += 2;
-    if (!best || score > best.score) best = { id, score };
-  }
-  return best && best.score > 0 ? youtubeTrailerUrl(best.id) : null;
-}
-async function findYoutubeTrailer(title, kindHint) {
-  const clean = String(title || "").replace(/\s+/g, " ").trim();
-  if (!clean) return null;
-  const key = normalizeName(clean) + "|" + (kindHint || "");
-  const hit = trailerCache.get(key);
-  if (hit && Date.now() - hit.at < 6 * 3600000) return hit.url;
-  const queries = [`${clean} official trailer`];
-  // Anime promos are usually labelled PV/teaser, rarely "official trailer".
-  if (kindHint === "anime") queries.push(`${clean} PV`, `${clean} teaser trailer`);
-  else queries.push(`${clean} trailer`);
-  for (const query of queries) {
-    try {
-      const html = await fetchText(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, {
-        timeout: 10000,
-        headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36", Accept: "text/html" },
-      });
-      const url = pickTrailerFromResults(html, clean);
-      if (url) {
-        trailerCache.set(key, { at: Date.now(), url });
-        return url;
-      }
-    } catch (_) {}
-    // A hit on an early query wins; don't burn two more page fetches on a miss
-    // unless the first query found nothing at all.
-  }
-  trailerCache.set(key, { at: Date.now(), url: null });
-  return null;
-}
-const tvmazeEpisodeCache = new Map();
-async function tvmazeEpisodeMeta(tvmazeId, season, episode) {
-  if (!tvmazeId || !season || !episode) return null;
-  const key = `${tvmazeId}:${season}x${episode}`;
-  const hit = tvmazeEpisodeCache.get(key);
-  if (hit && Date.now() - hit.at < 3600000) return hit.meta;
-  try {
-    const ep = await fetchJson(`https://api.tvmaze.com/shows/${tvmazeId}/episodebynumber?season=${season}&number=${episode}`, { timeout: 6000 });
-    const meta = {
-      poster: (ep.image && (ep.image.original || ep.image.medium)) || null,
-      title: ep.name || null,
-      overview: stripHtml(ep.summary),
-      airdate: ep.airdate || null,
-    };
-    tvmazeEpisodeCache.set(key, { at: Date.now(), meta });
-    return meta;
-  } catch (_) {
-    return null;
-  }
-}
-function parseJikanAge(rating) {
-  const m = String(rating || "").match(/^([A-Za-z0-9+]+)\s*-/);
-  if (!m) return null;
-  const token = m[1].toUpperCase();
-  if (token === "RX") return "18+";
-  if (token === "R+") return "17+";
-  if (token === "R") return "17+";
-  if (["G", "PG", "PG-13"].includes(token)) return token;
-  return null;
-}
-async function enrichAnimeAgeRating(item) {
-  if (!item || item.ageRating || !item.idMal) return;
-  try {
-    const j = await fetchJson(`https://api.jikan.moe/v4/anime/${item.idMal}`, { timeout: 4000 });
-    const age = parseJikanAge(j && j.data && j.data.rating);
-    if (age) item.ageRating = age;
-  } catch (_) {}
-}
-async function omdbAgeRating(imdbId) {
-  const key = config.integrations.omdbApiKey;
-  if (!key || !imdbId) return null;
-  try {
-    const j = await fetchJson(`https://www.omdbapi.com/?i=${encodeURIComponent(imdbId)}&apikey=${encodeURIComponent(key)}`, { timeout: 6000 });
-    const rated = cleanAgeRating(j && j.Rated);
-    return rated;
-  } catch (_) {
-    return null;
-  }
-}
-function normalizeStoredRating(v) {
-  const n = Number(v);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return Math.round((n <= 1 ? n * 10 : n) * 10) / 10;
-}
-async function aggregateEztv(db, releases) {
-  const shows = new Map();
-  for (const r of releases || []) {
-    const p = parseRelease(r.title);
-    if (!p) continue;
-    // EZTV list entries are release items carrying a magnets[] array
-    // (usually one magnet per release at a given quality).
-    const magnets = Array.isArray(r.magnets) && r.magnets.length ? r.magnets : (r.magnet ? [r] : []);
-    if (!shows.has(p.slug)) shows.set(p.slug, { slug: p.slug, showTitle: p.showTitle, episodes: new Map() });
-    const show = shows.get(p.slug);
-    if (!show.episodes.has(p.code)) {
-      show.episodes.set(p.code, {
-        season: p.season,
-        episode: p.episode,
-        code: p.code,
-        label: p.code.startsWith("d") ? p.code.slice(1) : p.code.toUpperCase(),
-        magnets: [],
-      });
-    }
-    const ep = show.episodes.get(p.code);
-    for (const m of magnets) {
-      if (!m || !m.magnet) continue;
-      const mh = String(m.hash || hashFromMagnet(m.magnet) || "").toLowerCase();
-      if (mh && ep.magnets.some((x) => String(x.hash || "").toLowerCase() === mh)) continue;
-      ep.magnets.push({
-        label: m.label || m.size || p.quality || "Source",
-        magnet: m.magnet,
-        hash: m.hash || "",
-        seeds: m.seeds || 0,
-        peers: m.peers || 0,
-        size: m.size || "",
-        quality: m.quality || p.quality || "",
-        source: m.source || "EZTV",
-      });
-    }
-  }
-  const showList = [...shows.values()];
-  await Promise.all(showList.map(async (show) => {
-    let meta = null;
-    try {
-      const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:show:${show.slug}`);
-      if (row && row.poster) meta = rowToItem(row);
-    } catch (_) {}
-    if (!meta || !(meta.tvmazeId || meta.id) || meta.rating == null) {
-      try {
-        const fresh = await tvmazeShowMeta(show.showTitle);
-        if (fresh) meta = fresh;
-      } catch (_) {}
-    }
-    show.meta = meta || {};
-    show.tvmazeId = (meta && (meta.tvmazeId || meta.id)) || null;
-    show.poster = meta && meta.poster ? meta.poster : null;
-    show.overview = meta && meta.overview ? meta.overview : "";
-    show.rating = meta ? normalizeStoredRating(meta.rating) : null;
-    show.year = meta && meta.year ? meta.year : null;
-    show.genres = meta && meta.genres ? meta.genres : [];
-    show.ageRating = (meta && meta.ageRating) || ((meta && meta.genres || []).includes("Adult") ? "18+" : null);
-    show.imdbId = (meta && meta.imdbId) || null;
-    show.trailerUrl = (meta && meta.trailerUrl) || null;
-    if (!show.trailerUrl) {
-      try { show.trailerUrl = await findYoutubeTrailer(show.showTitle, "tv"); } catch (_) {}
-    }
-    if (!show.ageRating && show.imdbId) {
-      try { show.ageRating = await omdbAgeRating(show.imdbId); } catch (_) {}
-    }
-  }));
-  // Episode stills/titles from TVMaze where available; the UI falls back
-  // to a numbered placeholder when a still is missing.
-  await Promise.all(showList.map(async (show) => {
-    await Promise.all([...show.episodes.values()].map(async (ep) => {
-      try {
-        const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:eztv:${show.slug}:${ep.code}`);
-        if (row) {
-          const it = rowToItem(row);
-          if (it.backdrop || it.overview) {
-            ep.meta = {
-              poster: it.backdrop || null,
-              title: (String(it.title || "").split(" — ").slice(1).join(" — ") || null),
-              overview: it.overview || "",
-            };
-            return;
-          }
-        }
-      } catch (_) {}
-      ep.meta = await tvmazeEpisodeMeta(show.tvmazeId, ep.season, ep.episode);
-    }));
-  }));
-  const out = [];
-  for (const show of showList) {
-    const eps = [...show.episodes.values()].sort((a, b) => a.season - b.season || a.episode - b.episode || String(a.code).localeCompare(String(b.code)));
-    const episodeItems = await Promise.all(eps.map(async (ep) => {
-      const magnets = [...ep.magnets].sort((a, b) => (b.seeds || 0) - (a.seeds || 0));
-      const epTitle = ep.meta && ep.meta.title ? ep.meta.title : ep.label;
-      const title = `${show.showTitle} — ${epTitle}`;
-      const still = ep.meta && ep.meta.poster ? ep.meta.poster : null;
-      const item = {
-        key: `tv:eztv:${show.slug}:${ep.code}`,
-        kind: "tv",
-        source: "eztv",
-        sourceId: `${show.slug}:${ep.code}`,
-        title,
-        year: show.year,
-        poster: still || show.poster,
-        overview: (ep.meta && ep.meta.overview) || show.overview,
-        rating: show.rating,
-        ageRating: show.ageRating || null,
-        imdbId: show.imdbId || null,
-        trailerUrl: show.trailerUrl || null,
-        backdrop: still || null,
-        season: ep.season,
-        episode: ep.episode,
-        genres: show.genres,
-        magnets,
-        episodes: null,
-      };
-      await cacheItem(db, item);
-      return { ...ep, title, publicId: item.publicId, still };
-    }));
-    // Merge with any previously discovered episodes for this show so a
-    // home-page refresh (latest releases only) does not shrink the
-    // episode guide built from earlier searches.
-    const mergedEntries = new Map();
-    try {
-      const prev = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:show:${show.slug}`);
-      if (prev) {
-        const prevItem = rowToItem(prev);
-        for (const e of prevItem.episodeList || []) {
-          if (e && e.code && e.publicId) mergedEntries.set(e.code, e);
-        }
-      }
-    } catch (_) {}
-    for (const ep of episodeItems) {
-      const entry = { publicId: ep.publicId, season: ep.season, episode: ep.episode, code: ep.code, label: ep.label, title: ep.title, poster: ep.still || null };
-      const prevE = mergedEntries.get(ep.code);
-      if (prevE && !entry.poster && prevE.poster) entry.poster = prevE.poster;
-      mergedEntries.set(ep.code, entry);
-    }
-    const mergedEpisodes = [...mergedEntries.values()].sort((a, b) => a.season - b.season || a.episode - b.episode || String(a.code).localeCompare(String(b.code)));
-    const showItem = {
-      key: `tv:show:${show.slug}`,
-      kind: "tv",
-      source: "show",
-      sourceId: show.slug,
-      title: show.showTitle,
-      year: show.year,
-      poster: show.poster,
-      overview: show.overview,
-      rating: show.rating,
-      ageRating: show.ageRating || null,
-      imdbId: show.imdbId || null,
-      trailerUrl: show.trailerUrl || null,
-      backdrop: null,
-      genres: show.genres,
-      episodes: mergedEpisodes.length,
-      magnets: [],
-      episodeList: mergedEpisodes,
-      network: show.meta && show.meta.network ? show.meta.network : null,
-      showStatus: show.meta && show.meta.status ? show.meta.status : null,
-      tvmazeId: show.tvmazeId || null,
-    };
-    await cacheItem(db, showItem);
-    out.push(showItem);
-  }
-  return out;
-}
-const ANILIST_FIELDS = "id idMal title{english romaji native} coverImage{large extraLarge} bannerImage averageScore seasonYear episodes duration genres description format isAdult trailer{id site thumbnail}";
-async function anilistQuery(query, variables) {
-  const text = await fetchText("https://graphql.anilist.co", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }), timeout: 20000,
-  });
-  const j = JSON.parse(text);
-  if (j.errors) throw new Error("AniList " + JSON.stringify(j.errors).slice(0, 200));
-  return j.data;
-}
-function anilistItem(m) {
-  const title = (m.title && (m.title.english || m.title.romaji || m.title.native)) || "Anime";
-  const altTitles = [m.title && m.title.english, m.title && m.title.romaji, m.title && m.title.native]
-    .filter(Boolean)
-    .filter((v, i, a) => a.indexOf(v) === i);
-  return { key: `anime:anilist:${m.id}`, kind: "anime", source: "anilist", sourceId: m.id,
-    title, year: m.seasonYear || null, altTitles,
-    poster: (m.coverImage && (m.coverImage.extraLarge || m.coverImage.large)) || null,
-    backdrop: m.bannerImage || null,
-    ageRating: m.isAdult ? "18+" : null,
-    idMal: m.idMal || null,
-    imdbId: null,
-    // AniList's MediaTrailer.id is the video id; only YouTube ids become a
-    // watch-page trailer link (the client validates youtube.com URLs).
-    trailerUrl: m.trailer && String(m.trailer.site || "").toLowerCase() === "youtube" ? youtubeTrailerUrl(m.trailer.id) : null,
-    overview: decodeEntities(m.description || ""), rating: m.averageScore ? m.averageScore / 10 : null,
-    genres: m.genres || [], episodes: m.episodes || null, format: m.format || null, duration: m.duration || null, magnets: [] };
-}
-async function anilistTrending(page = 1, perPage = 48) {
-  const q = `query($p:Int,$pp:Int){Page(page:$p,perPage:$pp){media(type:ANIME,sort:TRENDING_DESC,isAdult:false){${ANILIST_FIELDS}}}}`;
-  const d = await anilistQuery(q, { p: Math.max(1, Number(page) || 1), pp: Math.min(50, Math.max(1, Number(perPage) || 48)) });
-  return (((d.Page || {}).media) || []).map(anilistItem);
-}
-async function anilistTrendingPages(pages, perPage = 48) {
-  const results = await Promise.allSettled((pages || []).map((p) => anilistTrending(p, perPage)));
-  const seen = new Set();
-  const out = [];
-  for (const r of results) {
-    if (r.status !== "fulfilled") continue;
-    for (const it of r.value) {
-      if (seen.has(it.key)) continue;
-      seen.add(it.key);
-      out.push(it);
-    }
-  }
-  return out;
-}
-async function anilistSearch(q) {
-  const query = `query($s:String){Page(page:1,perPage:32){media(type:ANIME,search:$s,sort:SEARCH_MATCH,isAdult:false){${ANILIST_FIELDS}}}}`;
-  const d = await anilistQuery(query, { s: q });
-  return (((d.Page || {}).media) || []).map(anilistItem);
-}
-function parseNyaaRss(xml) {
-  const items = [];
-  const blocks = String(xml).match(/<item>[\s\S]*?<\/item>/g) || [];
-  for (const b of blocks.slice(0, 100)) {
-    const title = decodeEntities((b.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "");
-    const enc = (b.match(/<enclosure[^>]*url="([^"]+)"/) || [])[1] || "";
-    const link = decodeEntities((b.match(/<link>([\s\S]*?)<\/link>/) || [])[1] || "");
-    // Current Nyaa RSS carries no magnet enclosure: the link is a .torrent
-    // download and the hash lives in <nyaa:infoHash>. Build the magnet from
-    // the hash (older feeds with a magnet enclosure still work via enc).
-    const infoHash = String((b.match(/<nyaa:infoHash>([^<]+)<\/nyaa:infoHash>/) || [])[1] || "").trim();
-    const magnet = enc.startsWith("magnet:") ? enc : (link.startsWith("magnet:") ? link : (infoHash ? magnetFromHash(infoHash, title) : ""));
-    const seeders = Number((b.match(/<nyaa:seeders>([^<]+)<\/nyaa:seeders>/) || [])[1] || 0);
-    const leechers = Number((b.match(/<nyaa:leechers>([^<]+)<\/nyaa:leechers>/) || [])[1] || 0);
-    const size = decodeEntities((b.match(/<nyaa:size>([^<]+)<\/nyaa:size>/) || [])[1] || "");
-    const hash = hashFromMagnet(magnet) || infoHash.toLowerCase();
-    if (!title) continue;
-    items.push({ title, magnet, hash, seeds: seeders, peers: leechers, size });
-  }
-  return items;
-}
-function cleanNyaaQuery(q) {
-  // Curly apostrophes (AniList English titles) make Nyaa return an empty
-  // page; CJK native-title aliases match nothing there either.
-  return String(q || "")
-    .replace(/[’‘′]/g, "'")
-    .replace(/[　-鿿＀-￯]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-async function nyaaSearch(q) {
-  const url = `https://nyaa.si/?page=rss&q=${encodeURIComponent(cleanNyaaQuery(q))}&c=1_2&f=0`;
-  const xml = await fetchText(url, { timeout: 20000 });
-  return parseNyaaRss(xml);
-}
-// Nyaa's RSS feed ignores pagination (always the newest 75), so complete
-// episode collection has to walk the HTML search pages, which carry the same
-// title/magnet/size/seed columns per row. Rows are <tr> chunks containing a
-// /view/<id> title anchor, a magnet anchor, then size/date/seeds/leechers.
-function parseNyaaHtml(html) {
-  const out = [];
-  const chunks = String(html || "").split(/<tr[\s>]/).slice(1);
-  for (const ch of chunks) {
-    const tm = ch.match(/<a href="\/view\/\d+" title="([^"]+)"/);
-    if (!tm) continue;
-    const mm = ch.match(/href="(magnet:[^"]+)"/);
-    if (!mm) continue;
-    const title = decodeEntities(tm[1]);
-    const magnet = mm[1].replace(/&amp;/g, "&").replace(/&quot;/g, '"');
-    const cells = [...ch.matchAll(/<td[^>]*class="text-center"[^>]*>([\s\S]*?)<\/td>/g)]
-      .map((c) => decodeEntities(c[1].replace(/<[^>]+>/g, "")).trim());
-    const sizeIdx = cells.findIndex((c) => /\d+(\.\d+)?\s*(GiB|MiB|KiB)/.test(c));
-    const size = sizeIdx >= 0 ? cells[sizeIdx] : "";
-    const seeds = sizeIdx >= 0 ? Number(cells[sizeIdx + 2]) || 0 : 0;
-    const peers = sizeIdx >= 0 ? Number(cells[sizeIdx + 3]) || 0 : 0;
-    if (!title) continue;
-    out.push({ title, magnet, hash: hashFromMagnet(magnet), seeds, peers, size, source: "Nyaa" });
-  }
-  return out;
-}
-async function nyaaHtmlPage(q, page, sort, order, filter, category) {
-  const cleanQ = cleanNyaaQuery(q);
-  if (!cleanQ) return [];
-  const params = new URLSearchParams({ q: cleanQ, c: String(category || "1_2"), f: String(filter || "0"), p: String(page || 1) });
-  if (sort) params.set("s", sort);
-  if (order) params.set("o", order);
-  const html = await fetchText(`https://nyaa.si/?${params}`, {
-    timeout: 20000,
-    headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36", Accept: "text/html" },
-  });
-  return parseNyaaHtml(html);
-}
-// Walk search pages (newest-first by default) until exhaustion or the page
-// budget runs out; batches run in parallel so a deep walk stays interactive.
-async function nyaaSearchPaged(q, maxPages, opts = {}) {
-  const byHash = new Map();
-  const budget = Math.max(1, Math.floor(Number(maxPages) || 1));
-  for (let start = 1; start <= budget; start += 4) {
-    const pages = [];
-    for (let p = start; p < Math.min(start + 4, budget + 1); p++) pages.push(p);
-    const results = await Promise.allSettled(pages.map((p) => nyaaHtmlPage(q, p, opts.sort, opts.order, opts.filter, opts.category)));
-    let fresh = 0;
-    let anyRows = false;
-    for (const r of results) {
-      if (r.status !== "fulfilled") continue;
-      if (r.value.length) anyRows = true;
-      for (const rel of r.value) {
-        const k = rel.hash || rel.magnet || rel.title;
-        if (k && !byHash.has(k)) { byHash.set(k, rel); fresh++; }
-      }
-    }
-    if (!anyRows || fresh === 0) break;
-  }
-  return [...byHash.values()];
-}
-// Second source: SubsPlease's recent-release RSS (JSON API returns empty
-// from here). Only recent episodes, but with real magnets and no Nyaa noise.
-async function subspleaseRecentReleases() {
-  try {
-    const xml = await fetchText("https://subsplease.org/rss/?r=1080", {
-      timeout: 15000,
-      headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36" },
-    });
-    const out = [];
-    const blocks = String(xml).match(/<item>[\s\S]*?<\/item>/g) || [];
-    for (const b of blocks) {
-      const title = decodeEntities((b.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "");
-      const link = decodeEntities((b.match(/<link>([\s\S]*?)<\/link>/) || [])[1] || "");
-      const magnet = link.startsWith("magnet:") ? link : "";
-      if (!title || !magnet) continue;
-      const encLen = Number((b.match(/<enclosure[^>]*length="(\d+)"/) || [])[1] || 0);
-      out.push({
-        title, magnet, hash: hashFromMagnet(magnet), seeds: 0, peers: 0,
-        size: encLen ? `${(encLen / 1073741824).toFixed(2)} GiB` : "", source: "SubsPlease",
-      });
-    }
-    return out;
-  } catch (_) { return []; }
-}
+const { ytsFetchJson, ytsItem, ytsList, ytsListPages } = createYtsProvider({
+  config,
+  fetchJson,
+  magnetFromHash,
+  cleanAgeRating,
+  youtubeTrailerUrl,
+});
+const { archiveSearch } = createInternetArchiveProvider({
+  fetchJson,
+  magnetFromHash,
+  decodeEntities,
+});
+const { nyaaSearch, nyaaSearchPaged, subspleaseRecentReleases } = createNyaaProvider({
+  fetchText,
+  decodeEntities,
+  magnetFromHash,
+  hashFromMagnet,
+  cleanNyaaQuery,
+});
+const { anilistTrending, anilistTrendingPages, anilistSearch } = createAniListProvider({
+  fetchText,
+  decodeEntities,
+  youtubeTrailerUrl,
+});
+const { tvmazeShowMeta, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRating, omdbAgeRating } = createMetadataProviders({
+  config,
+  fetchJson,
+  fetchText,
+  normalizeName,
+  decodeEntities,
+  youtubeTrailerUrl,
+  parseJikanAge,
+  cleanAgeRating,
+});
+const { eztvList, limeSearch, limeMovieItems } = createTvSources({
+  fetchJson,
+  fetchText,
+  decodeEntities,
+  magnetFromHash,
+  hashFromMagnet,
+  slugify,
+});
+const { aggregateEztv } = createTvAggregator({
+  parseRelease,
+  hashFromMagnet,
+  rowToItem,
+  cacheItem,
+  normalizeStoredRating,
+  tvmazeShowMeta,
+  findYoutubeTrailer,
+  omdbAgeRating,
+  tvmazeEpisodeMeta,
+});
 async function epRowHasSource(db, pid) {
   try {
     const r = await db.prepare("SELECT meta FROM catalog_cache WHERE public_id=?").get(pid);
@@ -932,180 +253,6 @@ function nyaaItem(n) {
 // Nyaa only publishes releases, never series metadata. Parse the release name
 // into show/season/episode so an anime title can present a season and episode
 // list the way TV shows already do, instead of a dropdown of file names.
-function parseAnimeRelease(title) {
-  let t = String(title || "").trim();
-  const extM = t.match(/\.(mkv|mp4|avi|webm|m4v)$/i);
-  if (extM) t = t.slice(0, -extM[0].length);
-  // Strip every leading [group] (box-set names stack several:
-  // "[CJK/Naruto Shippuuden][386-412TV][BOX7][...][MKV]") and remember them;
-  // the readable latin name often lives inside one of those brackets.
-  const leadGroups = [];
-  let gm;
-  while ((gm = t.match(/^\[([^\]]{1,160})\]\s*/))) {
-    leadGroups.push(gm[1].trim());
-    t = t.slice(gm[0].length).trim();
-  }
-  const group = leadGroups[0] || "";
-  const quality = ((title.match(/\b(2160p|1080p|720p|480p|4K)\b/i) || [])[1] || "").toUpperCase();
-  // Repack batches: "Show (01-12)", "[01-12]", "Show 01~12", "[386-412TV]"
-  const batchM = String(title).match(/[\[(](\d{1,3})\s*[-~]\s*(\d{1,3})[A-Za-z]{0,4}[\])]/) || t.match(/\s(\d{1,3})\s*~\s*(\d{1,3})(?=\s|$)/);
-  let season = 0, episode = 0, from = 0, to = 0, rest = t;
-  const seM = t.match(/\bS(\d{1,2})\s*E(\d{1,4})(?:v\d)?\b/i) || t.match(/\b(\d{1,2})x(\d{2,3})\b/);
-  const sM = t.match(/\bS(\d{1,2})\b\s*(?:-|—|ep\.?|episode)?\s*(\d{1,4})(?:v\d)?\b/i);
-  const epM = t.match(/(?:^|\s)[-–—]\s*(\d{1,4})(?:v\d)?(?=\s|\[|\(|$)/);
-  const epWordM = t.match(/\bEpisode\s+(\d{1,4})\b/i);
-  // Bare range packs: "One Piece 1100-1104 (BD ...)", "East Blue (E001-E130)".
-  // Without this they fell through to episode 0 and rendered as Specials.
-  const bareRangeM = t.match(/(?:^|[\s\-–—\(\[])(\d{1,4})\s*[-~]\s*(\d{1,4})(?=[\s\[\(\)]|$)/)
-    || t.match(/\bE(\d{1,4})\s*[-~]\s*E?(\d{1,4})(?=[\s\[\(\)]|$)/i);
-  const validRange = bareRangeM && Number(bareRangeM[2]) - Number(bareRangeM[1]) >= 2 && Number(bareRangeM[2]) > Number(bareRangeM[1]);
-  // Standalone episode codes: "One Piece EP1163", "Show E08", "- EP01"
-  const epCodeM = t.match(/(?:^|[\s\-–—\[])EP?\s*(\d{1,4})(?:v\d)?(?=\s|[\[\(]|$)/i);
-  let bareEpM = null;
-  const seasonHint = t.match(/\b(?:Season|S)\s*(\d{1,2})(?:v\d)?\b/i) || t.match(/\b(\d{1,2})(?:st|nd|rd|th)\s+Season\b/i);
-  if (seM) {
-    season = Number(seM[1]); episode = Number(seM[2]);
-    rest = t.slice(0, seM.index);
-  } else if (sM && !batchM) {
-    season = Number(sM[1]); episode = Number(sM[2]);
-    rest = t.slice(0, sM.index);
-  } else if (validRange && !batchM) {
-    season = seasonHint ? Number(seasonHint[1]) : 1;
-    from = Number(bareRangeM[1]); to = Number(bareRangeM[2]);
-    rest = t.slice(0, bareRangeM.index);
-  } else if (epCodeM && !batchM) {
-    season = seasonHint ? Number(seasonHint[1]) : 1; episode = Number(epCodeM[1]);
-    rest = t.slice(0, epCodeM.index);
-  } else if (epWordM) {
-    season = seasonHint ? Number(seasonHint[1]) : 1; episode = Number(epWordM[1]);
-    rest = t.slice(0, epWordM.index);
-  } else if (epM) {
-    season = seasonHint ? Number(seasonHint[1]) : 1; episode = Number(epM[1]);
-    rest = t.slice(0, epM.index);
-  } else if (!batchM && (bareEpM = t.match(/\s(\d{1,3})(?:v\d)?\s*(?=(?:\s*[\[\(])|(?:\s*$))/))) {
-    // Bare trailing number: "Steel Ball Run - JoJo's Bizarre Adventure 06 (1080p)".
-    // {1,3} digits keeps years (2024) from being read as episode numbers.
-    season = seasonHint ? Number(seasonHint[1]) : 1; episode = Number(bareEpM[1]);
-    rest = t.slice(0, bareEpM.index);
-  } else if (batchM) {
-    from = Number(batchM[1]); to = Number(batchM[2]);
-    rest = t.slice(0, batchM.index);
-  }
-  if (!season && seasonHint) season = Number(seasonHint[1]);
-  if (!season) season = 1;
-  let showTitle = rest
-    .replace(/[._]+/g, " ")
-    .replace(/[\[\(].*?[\]\)]/g, " ")
-    .replace(/\b(?:Season|S)\s*\d{1,2}\s*$/i, "")
-    .replace(/\b(?:Part)\s*\d{1,2}\s*$/i, "")
-    .replace(/\b(?:1080p|720p|2160p|480p|4K|BluRay|BDRip|WEB-?DL|WEB-?Rip|HDTV|HEVC|x264|x265|AAC|FLAC|Dual Audio|English Dub|Multi Sub(?:title)?s?)\b.*$/i, "")
-    .replace(/[\[\(\s\-–—]+$/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!showTitle || /[\[\]]/.test(showTitle) || !/[A-Za-z]/.test(showTitle)) {
-    // Box-set names put the readable title inside a bracket group
-    // ("[CJK/Naruto Shippuuden][...]"): mine the best latin segment instead
-    // of showing the whole filename as the show name.
-    let bestSeg = "";
-    let bestScore = -1;
-    for (const g of leadGroups) {
-      for (const seg of String(g).split("/")) {
-        const s = seg.trim();
-        if (!/[A-Za-z]{3,}/.test(s)) continue;
-        if (/\b(1080p|720p|2160p|480p|BDRip|WEBRip|WEB-?DL|HEVC|x265|FLAC|MKV|BOX\d*|TV|USA\.Ver)\b/i.test(s)) continue;
-        const score = (s.match(/[A-Za-z]/g) || []).length + (/\s/.test(s) ? 10 : 0);
-        if (score > bestScore) { bestScore = score; bestSeg = s; }
-      }
-    }
-    if (bestSeg) showTitle = bestSeg.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
-  }
-  if (!showTitle) showTitle = t.replace(/\s+/g, " ").trim();
-  const slug = slugify(showTitle);
-  if (!slug) return null;
-  return { group, quality, season, episode, from, to, showTitle, slug, isBatch: !episode && !!to, seasonExplicit: !!(seM || sM || seasonHint) };
-}
-function animeTitles(item) {
-  const list = [item && item.title, ...((item && item.altTitles) || [])].filter(Boolean);
-  return list.map((s) => normalizeName(String(s).replace(/\b(?:season|part)\s*\d+\b/gi, "").replace(/\s+/g, " ").trim())).filter(Boolean);
-}
-function releaseMatchesTitle(releaseSlug, item) {
-  // Slugs are hyphenated ("one-piece") while titles normalize to spaced words
-  // ("one piece"); compare in spaced form or multi-word titles never match.
-  const rel = String(releaseSlug || "").replace(/-/g, " ").replace(/\s+/g, " ").trim();
-  if (!rel) return false;
-  const relTokens = rel.split(" ").filter(Boolean);
-  const relSet = new Set(relTokens);
-  const seasonish = (w) => /^(season|part|s\d+|\d+(?:st|nd|rd|th)?|final|the)$/.test(w) || w.length <= 2;
-  const DISCRIMINATORS = new Set(["movie", "film", "ova", "ona", "special", "specials", "episode"]);
-  const titles = animeTitles(item);
-  // Primary-title gate: a movie/special/spin-off entry whose own name extends
-  // the franchise name must not inherit the series' releases just because an
-  // alias (often the bare franchise romaji) matches exactly.
-  const primary = titles[0] || "";
-  if (primary && primary !== rel) {
-    const pTokens = primary.split(" ").filter(Boolean);
-    const pSet = new Set(pTokens);
-    if ([...pSet].some((w) => DISCRIMINATORS.has(w) && !relSet.has(w))) return false;
-    if (primary.startsWith(rel + " ")) {
-      const extra = pTokens.slice(relTokens.length);
-      if (extra.length && !extra.every(seasonish)) return false;
-    } else if (rel.startsWith(primary + " ")) {
-      const extra = relTokens.slice(pTokens.length);
-      if (extra.length > 2 && !extra.every(seasonish)) return false;
-    }
-  }
-  for (const t of titles) {
-    if (!t) continue;
-    if (rel === t) return true;
-    const tTokens = t.split(" ").filter(Boolean);
-    const tSet = new Set(tTokens);
-    const onlyRel = [...relSet].filter((w) => !tSet.has(w) && DISCRIMINATORS.has(w));
-    const onlyTitle = [...tSet].filter((w) => !relSet.has(w) && DISCRIMINATORS.has(w));
-    if (onlyRel.length || onlyTitle.length) continue;
-    if (rel.startsWith(t + " ") || t.startsWith(rel + " ")) {
-      const extra = rel.startsWith(t + " ") ? relTokens.slice(tTokens.length) : tTokens.slice(relTokens.length);
-      if (extra.length <= 2 || extra.every(seasonish)) return true;
-      continue;
-    }
-    // Contiguous subsequence (spin-off names like "Koisuru One Piece"): only
-    // season-ish extras may differ, otherwise it is a different show.
-    const joinedRel = relTokens.join(" ");
-    const joinedT = tTokens.join(" ");
-    if (joinedT.includes(joinedRel) || joinedRel.includes(joinedT)) {
-      const extra = joinedT.includes(joinedRel)
-        ? tTokens.filter((w) => !relSet.has(w))
-        : relTokens.filter((w) => !tSet.has(w));
-      if (extra.every(seasonish)) return true;
-    }
-    if (rel.includes(t) && t.length >= 8) return true;
-    const a = new Set(relTokens.filter((w) => w.length > 1));
-    const b = new Set(tTokens.filter((w) => w.length > 1));
-    if (!a.size || !b.size) continue;
-    const shared = [...a].filter((w) => b.has(w)).length;
-    const jaccard = shared / new Set([...a, ...b]).size;
-    const diff = [...new Set([...a, ...b])].filter((w) => !(a.has(w) && b.has(w)));
-    if (jaccard >= 0.6 && diff.every(seasonish)) return true;
-  }
-  return false;
-}
-// Turn a batch of Nyaa releases into episode rows for one AniList title. Each
-// row is cached as its own item so the player can open it directly.
-// Language/dub tags visible in a release title, for source labels. Latino
-// (Latin American Spanish dub) is distinct from Castilian Spanish (ES).
-function dubTagsForTitle(title) {
-  const t = String(title || "");
-  const tags = [];
-  if (/english dub/i.test(t)) tags.push("EN Dub");
-  if (/latino/i.test(t)) tags.push("Latino Dub");
-  else if (/español|espanol|castellano|spanish/i.test(t)) tags.push("ES Dub");
-  if (/français|francais|french dub/i.test(t) || /\bVF\b/.test(t)) tags.push("FR Dub");
-  if (/deutsch|german dub/i.test(t)) tags.push("DE Dub");
-  if (/italiano|italian dub/i.test(t)) tags.push("IT Dub");
-  if (/português|portugues|portuguese dub/i.test(t)) tags.push("PT Dub");
-  if (/русск/i.test(t)) tags.push("RU Dub");
-  if (/dual[- ]audio/i.test(t)) tags.push(tags.length ? "Dual" : "Dual Audio");
-  return tags.slice(0, 2);
-}
 async function animeEpisodeItems(db, item, releases) {
   const byCode = new Map();
   // If the AniList entry itself names a season ("... Season 2"), only releases
@@ -1344,20 +491,57 @@ async function groupNyaaByShow(db, releases, excludeItems) {
 // straight through their upstream list APIs (and cache as they go); TV pages
 // through grouped shows in the cache, ingesting deeper EZTV pages on demand
 // when the cache runs out. Stable title ordering keeps pages from shuffling.
-async function cachedSlice(db, kind, offset, limit) {
-  let rows = [];
-  try {
-    if (kind === "tv") {
-      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='tv' AND source='show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
-    } else if (kind === "anime") {
-      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='anilist' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
-      if (!rows.length && offset === 0) {
-        rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='nyaa-show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
-      }
-    } else {
-      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind=? ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(kind, limit, offset);
-    }
-  } catch (_) { return []; }
+const BROWSE_GENRES = new Set([
+  "Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary",
+  "Drama", "Family", "Fantasy", "Horror", "Mystery", "Romance",
+  "Sci-Fi", "Thriller", "War", "Western",
+]);
+function normalizeBrowseFilters(filters = {}) {
+  const rawGenre = String(filters.genre || "").trim();
+  const genre = [...BROWSE_GENRES].find((value) => value.toLowerCase() === rawGenre.toLowerCase()) || "";
+  const rawDecade = Number(filters.decade);
+  const decade = Number.isInteger(rawDecade) && rawDecade >= 1920 && rawDecade <= 2090 && rawDecade % 10 === 0
+    ? rawDecade
+    : 0;
+  const rawMinRating = Number(filters.minRating);
+  const minRating = Number.isFinite(rawMinRating) && rawMinRating >= 6 && rawMinRating <= 10 ? rawMinRating : 0;
+  const allowedSorts = new Set(["updated", "year", "rating", "title"]);
+  const sort = allowedSorts.has(String(filters.sort || "")) ? String(filters.sort) : "updated";
+  return { genre, decade, minRating, sort };
+}
+function browseOrder(sort) {
+  if (sort === "year") return "CAST(year AS INTEGER) DESC, LOWER(title) ASC";
+  if (sort === "rating") return "rating DESC, LOWER(title) ASC";
+  if (sort === "title") return "LOWER(title) ASC";
+  return "updated_at DESC, LOWER(title) ASC";
+}
+async function cachedSlice(db, kind, offset, limit, filters = {}) {
+  const normalized = normalizeBrowseFilters(filters);
+  const where = ["kind=?"];
+  const params = [kind];
+  if (kind === "tv") where.push("source='show'");
+  if (kind === "anime") where.push("source='anilist'");
+  if (normalized.genre) {
+    where.push("genres LIKE ?");
+    params.push(`%"${normalized.genre}"%`);
+  }
+  if (normalized.decade) {
+    where.push("CAST(year AS INTEGER) >= ? AND CAST(year AS INTEGER) < ?");
+    params.push(normalized.decade, normalized.decade + 10);
+  }
+  if (normalized.minRating) {
+    where.push("rating >= ?");
+    params.push(normalized.minRating);
+  }
+  params.push(limit, offset);
+  let rows = await db.prepare(
+    `SELECT * FROM catalog_cache WHERE ${where.join(" AND ")} ORDER BY ${browseOrder(normalized.sort)} LIMIT ? OFFSET ?`
+  ).all(...params);
+  if (!rows.length && kind === "anime" && offset === 0 && !normalized.genre && !normalized.decade) {
+    rows = await db.prepare(
+      `SELECT * FROM catalog_cache WHERE kind='anime' AND source='nyaa-show' ORDER BY ${browseOrder(normalized.sort)} LIMIT ? OFFSET ?`
+    ).all(limit, offset);
+  }
   return rows.map(rowToItem).filter(Boolean);
 }
 let tvIngestInFlight = null;
@@ -1371,20 +555,19 @@ async function ingestTvPages(db, pages) {
   try { await tvIngestInFlight; } catch (_) {}
   tvIngestInFlight = null;
 }
-async function browseCatalog(db, kind, page, limit) {
+async function browseCatalog(db, kind, page, limit, filters = {}) {
   const k = kind === "movies" ? "movie" : kind;
   const pg = Math.max(1, Math.floor(Number(page) || 1));
   const lim = Math.min(60, Math.max(1, Math.floor(Number(limit) || 48)));
   const offset = (pg - 1) * lim;
+  const normalized = normalizeBrowseFilters(filters);
 
-  // Browsing must not wait on YTS/AniList. Jetsam already persists catalogue
-  // records in MariaDB; serve that page immediately and let Home's background
-  // refresh keep the shared cache warm. cachedSlice uses a stable title order
-  // so updated_at writes cannot move records between offset-based pages.
-  const cached = await cachedSlice(db, k, offset, lim);
+  // Filter and sort in SQL before pagination so each page is a real slice of
+  // the selected catalogue, not a filtered subset of an unrelated A-Z page.
+  const cached = await cachedSlice(db, k, offset, lim + 1, normalized);
   if (cached.length) {
     const visible = await filterSuppressed(db, k === "anime" ? groupAnimeItems(cached) : cached);
-    return { kind: k, page: pg, limit: lim, hasMore: cached.length === lim, items: visible };
+    return { kind: k, page: pg, limit: lim, hasMore: cached.length > lim, items: visible.slice(0, lim) };
   }
   // A cache miss can still occur on a fresh install or before that page
   // has been ingested. Preserve the provider fallback for that case.
@@ -1413,8 +596,15 @@ async function browseCatalog(db, kind, page, limit) {
       items = await cachedSlice(db, "tv", offset, lim);
     }
   }
-  const visible = await filterSuppressed(db, k === "anime" ? groupAnimeItems(items) : items);
-  return { kind: k, page: pg, limit: lim, hasMore: items.length >= lim, items: visible };
+  let visible = await filterSuppressed(db, k === "anime" ? groupAnimeItems(items) : items);
+  if (normalized.genre) visible = visible.filter((item) => (item.genres || []).some((value) => String(value).toLowerCase() === normalized.genre.toLowerCase()));
+  if (normalized.decade) visible = visible.filter((item) => Number(item.year) >= normalized.decade && Number(item.year) < normalized.decade + 10);
+  if (normalized.minRating) visible = visible.filter((item) => Number(item.rating) >= normalized.minRating);
+  if (normalized.sort === "year") visible.sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0));
+  else if (normalized.sort === "rating") visible.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
+  else if (normalized.sort === "title") visible.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
+  else visible.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  return { kind: k, page: pg, limit: lim, hasMore: items.length >= lim, items: visible.slice(0, lim) };
 }
 
 let homeMemo = { at: 0, data: null };
@@ -1423,15 +613,11 @@ let homeMemo = { at: 0, data: null };
 // their detail/playback resolution returns nothing.
 let suppressionCache = { at: 0, set: new Set() };
 async function suppressedTitleSet(db) {
-  if (suppressionCache.set.size || Date.now() - suppressionCache.at < 60000) {
-    if (Date.now() - suppressionCache.at < 60000) return suppressionCache.set;
-  }
+  if (Date.now() - suppressionCache.at < 60000) return suppressionCache.set;
   const set = new Set();
-  try {
-    for (const r of await db.prepare("SELECT match_text FROM dmca_suppressions LIMIT 2000").all()) {
-      set.add(normalizeName(String(r.match_text || "").replace(/\(\d{4}\)\s*$/, "")));
-    }
-  } catch (_) {}
+  for (const row of await db.prepare("SELECT match_text FROM dmca_suppressions LIMIT 2000").all()) {
+    set.add(normalizeName(String(row.match_text || "").replace(/\(\d{4}\)\s*$/, "")));
+  }
   suppressionCache = { at: Date.now(), set };
   return set;
 }
@@ -1450,19 +636,6 @@ async function filterSuppressed(db, items) {
 // entry), while TV shows combine seasons into one record. Group anime by
 // normalized base title so the catalogue shows one franchise card, and
 // merge sibling seasons into one detail page split by season again.
-function animeSeasonParse(title) {
-  const t = String(title || "").trim();
-  let m = t.match(/^(.*?)[\s:\-]+Season\s+(\d+)\b.*$/i);
-  if (m) return { base: m[1].trim().replace(/[\s:\-]+$/, ""), season: parseInt(m[2], 10) || 1 };
-  m = t.match(/^(.*?)[\s:\-]+(\d+)(?:st|nd|rd|th)\s+Season\b.*$/i);
-  if (m) return { base: m[1].trim().replace(/[\s:\-]+$/, ""), season: parseInt(m[2], 10) || 1 };
-  m = t.match(/^(.*?)\s+(II|III|IV|V)$/);
-  if (m) return { base: m[1].trim(), season: { II: 2, III: 3, IV: 4, V: 5 }[m[2]] || 1 };
-  return { base: t, season: 1 };
-}
-function animeBaseKey(title) {
-  return animeSeasonParse(title).base.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-}
 function groupAnimeItems(items) {
   const list = Array.isArray(items) ? items : [];
   const groups = new Map();
@@ -1637,16 +810,18 @@ async function getHome(db) {
   const pending = (async () => {
     // Coalesce cold-cache reads so concurrent visitors do not each fan out
     // three identical MariaDB queries when the process cache expires.
-    const [movies, tv, anime] = await Promise.all([
+    const [movies, tv, anime, genreMovies] = await Promise.all([
       cachedByKind(db, "movie"),
       cachedByKind(db, "tv"),
       cachedByKind(db, "anime"),
+      cachedSlice(db, "movie", 0, 240, { sort: "updated" }),
     ]);
     const hasCachedItems = movies.length + tv.length + anime.length > 0;
 
     if (hasCachedItems) {
       const result = {
         movies: await filterSuppressed(db, movies),
+        genreMovies: await filterSuppressed(db, genreMovies),
         tv: await filterSuppressed(db, tv),
         anime: await filterSuppressed(db, groupAnimeItems(anime)),
         generatedAt: Date.now(),
@@ -1662,6 +837,7 @@ async function getHome(db) {
     void startHomeRefresh(db);
     return {
       movies: [],
+      genreMovies: [],
       tv: [],
       anime: [],
       generatedAt: Date.now(),
@@ -1681,9 +857,10 @@ async function searchAll(db, q, kind) {
   const want = !kind || kind === "all" ? ["movie", "tv", "anime"] : [kind];
   const jobs = [];
   if (want.includes("movie")) jobs.push((async () => {
-    const [ytsR, limeR] = await Promise.allSettled([
+    const [ytsR, limeR, archiveR] = await Promise.allSettled([
       ytsList({ query_term: q, limit: "32" }),
       limeSearch(q, 1).then((rels) => limeMovieItems(rels)),
+      archiveSearch(q),
     ]);
     const items = ytsR.status === "fulfilled" ? ytsR.value : [];
     if (limeR.status === "fulfilled") {
@@ -1695,6 +872,28 @@ async function searchAll(db, q, kind) {
             if (!match.magnets.some((x) => x.hash && m.hash && String(x.hash).toLowerCase() === m.hash)) match.magnets.push(m);
           }
         } else items.push(li);
+      }
+    }
+    if (archiveR.status === "fulfilled") {
+      for (const archiveItem of archiveR.value) {
+        // Only combine provider records when IA supplies the same stable IMDb
+        // identifier. Title/slug similarity is not enough to prove identity.
+        const imdbId = String(archiveItem.imdbId || "").toLowerCase();
+        const match = imdbId
+          ? items.find((item) => String(item.imdbId || "").toLowerCase() === imdbId)
+          : null;
+        if (match) {
+          if (!Array.isArray(match.magnets)) match.magnets = [];
+          for (const source of archiveItem.magnets || []) {
+            if (!match.magnets.some((existing) => existing.hash && source.hash
+              && String(existing.hash).toLowerCase() === String(source.hash).toLowerCase())) {
+              match.magnets.push(source);
+            }
+          }
+        } else if (!items.some((item) => item.source === "internetarchive"
+          && String(item.sourceId) === String(archiveItem.sourceId))) {
+          items.push(archiveItem);
+        }
       }
     }
     for (const it of items) { delete it._slug; delete it._year; }
@@ -2032,10 +1231,8 @@ async function parentItem(db, item) {
     }
   }
   if (!parentKey) return null;
-  try {
-    const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(parentKey);
-    return rowToItem(row);
-  } catch (_) { return null; }
+  const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(parentKey);
+  return rowToItem(row);
 }
 async function parentEpisodeList(db, item) {
   const parent = await parentItem(db, item);
@@ -2044,24 +1241,28 @@ async function parentEpisodeList(db, item) {
 // Annotate history rows with their parent show context so Continue Watching
 // can group episodes under the show instead of listing single episodes.
 async function enrichHistory(db, rows) {
-  for (const r of rows || []) {
-    r.showId = null; r.showTitle = null; r.showPoster = null;
-    r.season = null; r.episode = null; r.epLabel = null;
-    try {
-      const row = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(r.item_key);
-      const item = rowToItem(row);
-      if (!item) continue;
-      r.season = item.season ?? null;
-      r.episode = item.episode ?? null;
-      if (item.episode != null) r.epLabel = item.season ? `S${item.season} E${item.episode}` : `E${item.episode}`;
-      else if (item.rangeFrom) r.epLabel = `E${item.rangeFrom}–${item.rangeTo}`;
-      const parent = await parentItem(db, item);
-      if (parent && parent.key !== item.key) {
-        r.showId = parent.publicId || null;
-        r.showTitle = parent.title || null;
-        r.showPoster = parent.publicId && parent.poster ? `/api/image?id=${encodeURIComponent(parent.publicId)}` : (r.poster || null);
-      }
-    } catch (_) {}
+  for (const row of rows || []) {
+    row.showId = null;
+    row.showTitle = null;
+    row.showPoster = null;
+    row.season = null;
+    row.episode = null;
+    row.epLabel = null;
+    const cachedRow = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(row.item_key);
+    const item = rowToItem(cachedRow);
+    if (!item) continue;
+    row.season = item.season ?? null;
+    row.episode = item.episode ?? null;
+    if (item.episode != null) row.epLabel = item.season ? `S${item.season} E${item.episode}` : `E${item.episode}`;
+    else if (item.rangeFrom) row.epLabel = `E${item.rangeFrom}–${item.rangeTo}`;
+    const parent = await parentItem(db, item);
+    if (parent && parent.key !== item.key) {
+      row.showId = parent.publicId || null;
+      row.showTitle = parent.title || null;
+      row.showPoster = parent.publicId && parent.poster
+        ? `/api/image?id=${encodeURIComponent(parent.publicId)}`
+        : (row.poster || null);
+    }
   }
   return rows;
 }
@@ -2127,13 +1328,11 @@ async function cachedByIds(db, ids) {
   const out = [];
   for (const id of ids || []) {
     if (!id) continue;
-    let row = null;
-    try { row = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(id); } catch (_) {}
+    const row = await db.prepare("SELECT * FROM catalog_cache WHERE public_id=?").get(id);
     if (!row) continue;
-    const it = rowToItem(row);
-    if (it) out.push(it);
+    const item = rowToItem(row);
+    if (item) out.push(item);
   }
   return out;
 }
-
-module.exports = { getHome, browseCatalog, searchAll, getItem, getItemByPublicId, resolveKeyToPublicId, cacheItem, magnetFromHash, hashFromMagnet, aggregateEztv, eztvList, parseRelease, resolveStreamSource, resolveStreamInfo, sourceIdForMagnet, magnetForSource, bestMagnet, sourceEntry, parseAnimeRelease, animeEpisodeItems, cachedByIds, nextEpisodeFor, parentEpisodeList, parentItem, enrichHistory, groupAnimeItems, withAnimeSiblings, animeSeasonParse };
+export default { getHome, browseCatalog, searchAll, getItem, getItemByPublicId, resolveKeyToPublicId, cacheItem, magnetFromHash, hashFromMagnet, aggregateEztv, eztvList, parseRelease, resolveStreamSource, resolveStreamInfo, sourceIdForMagnet, magnetForSource, bestMagnet, sourceEntry, parseAnimeRelease, animeEpisodeItems, cachedByIds, nextEpisodeFor, parentEpisodeList, parentItem, enrichHistory, groupAnimeItems, withAnimeSiblings, animeSeasonParse };

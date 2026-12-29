@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { isKidsSafeItem, createKidsMode } = require("../src/services/kidsMode");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { isKidsSafeItem, createKidsMode } from "../src/services/kidsMode.js";
 
 function normalizeAgeRating(age, kind) {
   let rating = String(age || "").trim();

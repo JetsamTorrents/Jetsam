@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
-module.exports = function registerKidsModeRoutes(app, context) {
+export default function registerKidsModeRoutes(app, context) {
   const { db, getSetting, invalidateKidsMode, optionalAuth, requireHttpsForAuth, parseCookies } = context;
   const COOKIE = "jetsam_kids_mode";
   const COOKIE_AGE = 31536000;

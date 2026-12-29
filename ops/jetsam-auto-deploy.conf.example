@@ -1,0 +1,19 @@
+# Copy to /etc/jetsam-auto-deploy.conf and edit for your host.
+# Keep this file outside the repository and readable only by the deploy service.
+
+REPOSITORY_URL=https://github.com/JetsamTorrents/Jetsam.git
+# Set this when Node.js is installed through nvm and is not on systemd's PATH.
+# NODE_BIN_DIR=/opt/nvm/versions/node/v22.14.0/bin
+DEPLOY_BRANCH=main
+APP_DIR=/srv/jetsam
+REPO_DIR=/srv/jetsam-deploy/repo
+BACKUP_DIR=/var/backups/jetsam
+LOCK_FILE=/srv/jetsam/.deploy.lock
+APP_SERVICE=jetsam.service
+APP_USER=jetsam
+APP_GROUP=jetsam
+LOCAL_HEALTH_URL=http://127.0.0.1:8787/api/health
+# Optional end-to-end HTTPS check for your own instance.
+# To pin the check to the local reverse proxy, set PUBLIC_HEALTH_RESOLVE too.
+# PUBLIC_HEALTH_URL=https://your-domain.example/
+# PUBLIC_HEALTH_RESOLVE=your-domain.example:443:127.0.0.1

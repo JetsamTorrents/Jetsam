@@ -1,0 +1,22 @@
+{
+  "name": "jetsam-deployment",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Build and deploy the Jetsam static frontend and API proxy.",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "npm ci --prefix frontend && npm run build --prefix frontend",
+    "test": "node --test cloudflare/*.test.js",
+    "deploy": "wrangler deploy",
+    "dev:worker": "npm run build && wrangler dev"
+  },
+  "dependencies": {
+    "http-proxy": "1.18.1"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

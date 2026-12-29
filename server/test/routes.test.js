@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const registerRoutes = require("../src/routes");
+import assert from "node:assert/strict";
+import test from "node:test";
+import registerRoutes from "../src/routes/index.js";
 
 function collectRoutes() {
   const routes = [];
@@ -36,9 +35,11 @@ function collectRoutes() {
 
 test("route modules register the expected endpoints exactly once", () => {
   const routes = collectRoutes();
-  assert.equal(routes.length, 93);
+  assert.equal(routes.length, 125);
   assert.ok(routes.some((route) => route.method === "GET" && route.path === "/api/kids-mode"));
   assert.ok(routes.some((route) => route.method === "POST" && route.path === "/api/kids-mode"));
+  assert.ok(routes.some((route) => route.method === "GET" && route.path === "/api/catalog/home"));
+  assert.ok(routes.some((route) => route.method === "POST" && route.path === "/api/stream"));
 
   const keys = routes.map(({ method, path }) => method + " " + path);
   assert.equal(new Set(keys).size, keys.length);

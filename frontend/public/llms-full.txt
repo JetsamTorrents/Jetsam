@@ -1,13 +1,26 @@
-# Jetsam — about this index
+# Jetsam — service reference
 
-> Jetsam is an index of torrent metadata for movies, TV shows and anime, gathered automatically from public BitTorrent networks (movie, TV and anime indexes). Jetsam does not permanently host media files: playback streams are assembled on demand from peers in the swarm, transcoded in the session, and discarded when the session ends.
+Jetsam is a media catalogue and player for movie, television and anime listings. The web application is client-rendered. Public item identifiers are opaque and do not encode upstream source identifiers.
 
-Canonical base: https://jetsam.of.to/
+Canonical instance: https://jetsam.of.to/
 
-- Home: https://jetsam.of.to/
-- Browse: https://jetsam.of.to/browse/movie , https://jetsam.of.to/browse/tv , https://jetsam.of.to/browse/anime
-- Detail pages use opaque public IDs: /watch/<publicId> and /show/<publicId>
+## Main routes
 
-Listings are generated automatically from public indexes; titles, artwork and descriptions come from those public sources, and availability changes as swarms change. Jetsam does not upload or seed content, operate trackers, or store media files permanently.
+- Home: /
+- Movie catalogue: /browse/movie
+- TV catalogue: /browse/tv
+- Anime catalogue: /browse/anime
+- Movie and anime details: /watch/<publicId>
+- TV show details: /show/<publicId>
 
-Copyright notices: https://jetsam.of.to/dmca (dmca@jetsam.of.to). Please identify the exact item URL on Jetsam. Search-result, category-wide, or whole-site demands are not sufficient to identify a listing; valid, specific notices are suppressed from search and playback, normally within 72 hours.
+## Availability
+
+Catalogue entries and playback availability depend on third-party metadata sources, peer availability and network conditions. A listing does not guarantee that a playable source will be available.
+
+## Policies
+
+- Terms of Service: https://jetsam.of.to/terms
+- Privacy: https://jetsam.of.to/privacy
+- Copyright notice process: https://jetsam.of.to/dmca
+
+The DMCA page is the authoritative source for notice requirements, contact details and the current handling process. This reference intentionally does not restate response-time promises or operational details that may change.

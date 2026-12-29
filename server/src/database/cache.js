@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const crypto = require("node:crypto");
+
+import crypto from "node:crypto";
+
 
 const RATE_LIMIT_SCRIPT = [
   "local now = tonumber(ARGV[1])",
@@ -119,4 +121,4 @@ class Cache {
   }
 }
 
-module.exports = { Cache, RATE_LIMIT_SCRIPT };
+export { Cache, RATE_LIMIT_SCRIPT };

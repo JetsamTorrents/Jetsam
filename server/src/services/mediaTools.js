@@ -1,12 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const crypto = require("node:crypto");
-const fs = require("node:fs");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { Readable, Transform } = require("node:stream");
-const { pipeline } = require("node:stream/promises");
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 const RELEASE_API = "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/tags/latest";
 const USER_AGENT = "Jetsam-MediaTools/1.0";
@@ -270,11 +269,4 @@ async function ensureMediaTools(config, options) {
   }
 }
 
-module.exports = {
-  assetNameFor,
-  binaryEntriesFor,
-  ensureMediaTools,
-  isUsableBinary,
-  safeArchiveEntry,
-  selectReleaseAsset,
-};
+export { assetNameFor, binaryEntriesFor, ensureMediaTools, isUsableBinary, safeArchiveEntry, selectReleaseAsset };

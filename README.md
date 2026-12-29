@@ -1,113 +1,71 @@
 # Jetsam
 
-Jetsam is a self-hosted media catalogue and playback application with a Vue frontend, an Express API, and SQLite persistence.
+[![Open Jetsam](https://img.shields.io/badge/Open_Jetsam-jetsam.of.to-8b5cf6?style=for-the-badge)](https://jetsam.of.to)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam&project-name=jetsam&env=JETSAM_API_ORIGIN&envDescription=HTTPS%20origin%20of%20the%20Jetsam%20API%20server%2C%20for%20example%20https%3A%2F%2Fjetsam.of.to)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam)
+[![Deploy workflow](https://img.shields.io/badge/Deploy_workflow-GitHub_Actions-2088FF?logo=githubactions&logoColor=white&style=for-the-badge)](https://github.com/JetsamTorrents/Jetsam/actions/workflows/deploy.yml)
 
-## Features
+Jetsam is a self-hosted media catalogue and player with a Vue frontend, an Express API, and persistent storage. The official instance is [jetsam.of.to](https://jetsam.of.to).
 
-- Catalogue browsing, search, and metadata lookups
-- User accounts, sessions, and two-factor authentication
-- Favorites, watchlists, history, and reactions
-- Friends, suggestions, watch parties, and chat
-- Subtitle lookup integrations
-- Artwork caching and optional trailer support
-- Administrative account, database, and system tools
+## Quick Deploy
+
+Deploy the frontend to Vercel or Cloudflare. Both options keep API requests on the same browser origin through a platform proxy, including the WebSocket endpoints used by realtime playback features.
+
+| Platform | Quick deploy | What it hosts |
+| --- | --- | --- |
+| Vercel | [Deploy with Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam&project-name=jetsam&env=JETSAM_API_ORIGIN&envDescription=HTTPS%20origin%20of%20the%20Jetsam%20API%20server%2C%20for%20example%20https%3A%2F%2Fjetsam.of.to) | Vue frontend and Node.js API/WebSocket proxy function |
+| Cloudflare Workers | [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam) | Vue frontend assets and an API/WebSocket proxy Worker |
+
+**Important:** Quick Deploy hosts the frontend and its same-origin proxy only. It does not create a private backend, database, or media storage. Both templates default to the official API at `https://jetsam.of.to`. Set `JETSAM_API_ORIGIN` to the HTTPS origin of your own API if you run a separate backend. A self-hosted backend must include that origin in `CORS_ORIGINS`. See the [Quick Deploy guide](docs/QUICK-DEPLOY.md) for setup details and platform limits.
+
+## Links and Resources
+
+| Resource | Link |
+| --- | --- |
+| Official instance | [jetsam.of.to](https://jetsam.of.to) |
+| Source code | [GitHub](https://github.com/JetsamTorrents/Jetsam) |
+| Issues and bug reports | [Issue tracker](https://github.com/JetsamTorrents/Jetsam/issues) |
+| Quick Deploy setup | [Vercel and Cloudflare guide](docs/QUICK-DEPLOY.md) |
+| Self-hosting and server deployment | [Deployment guide](ops/README-auto-deploy.md) |
+| Client support | [Feature parity matrix](docs/FEATURE_PARITY.md) |
+| License | [GPL-3.0-or-later](LICENSE) |
 
 Only index, access, or distribute media that you own or are authorized to use. Follow applicable law and the terms of the services you configure.
 
-## Repository layout
+## Running Locally
 
-Jetsam is a small monorepo: the frontend, API, and deployment files stay together,
-while code inside each application is grouped by responsibility.
+Requirements: Node.js 22.14 or newer and npm.
 
-```text
-.
-├── .github/                 # CI, issue forms, and pull request template
-├── frontend/
-│   ├── public/              # Static assets and site metadata
-│   └── src/
-│       ├── bootstrap/       # Startup and compatibility setup
-│       ├── components/
-│       │   └── player/      # Reusable player UI
-│       ├── i18n/            # Locale dictionaries
-│       ├── router/
-│       ├── stores/          # Pinia state
-│       ├── utils/
-│       └── views/           # Route-level pages
-├── ops/
-│   └── systemd/             # Production service and timer units
-└── server/
-    ├── scripts/             # Maintenance and setup commands
-    ├── src/
-    │   ├── config/           # Runtime and integration configuration
-    │   ├── database/         # Database adapters and schema
-    │   ├── routes/           # Domain route registrars
-    │   ├── services/         # Catalogue, media, playback, and subtitles
-    │   └── utils/            # Request parsing and shared utilities
-    ├── test/                 # Node.js built-in tests
-    └── vendor/               # Small, documented dependency patches
-```
-## Requirements
+Start the API in one terminal:
 
-- Node.js 22.12 or newer
-- npm
-- Optional: FFmpeg and FFprobe for media processing, yt-dlp for trailer retrieval, and the sqlite3 CLI for the admin backup endpoint
-
-## Development
-
-Start the API:
-
-```sh
-cd server
+```bash
+git clone https://github.com/JetsamTorrents/Jetsam.git
+cd Jetsam/server
 npm ci
 npm start
 ```
 
-The API listens on 127.0.0.1:8787 by default. Runtime files are stored under the repository's data/, imgcache/, and tmp/ directories unless overridden.
+Start the frontend in a second terminal:
 
-Start the frontend in another terminal:
-
-```sh
-cd frontend
+```bash
+cd Jetsam/frontend
 npm ci
 npm run dev
 ```
 
-Vite listens on 127.0.0.1:5173 and proxies /api requests to the backend. Set VITE_API_PROXY_TARGET to change the API target.
+Open [http://localhost:5173](http://localhost:5173). The Vite development server proxies `/api` to `http://127.0.0.1:8787` by default. Set `VITE_API_PROXY_TARGET` to change that development target.
 
-Create a production frontend build:
+## Configuration and Database Support
 
-```sh
-cd frontend
-npm ci
-npm run build
-```
+The server reads configuration from its process environment; it does not load `.env` files itself. See [server/.env.example](server/.env.example) for backend settings and [frontend/.env.example](frontend/.env.example) for Vite development settings.
 
-Run backend checks:
+SQLite is the default database. MySQL, MariaDB, and PostgreSQL are supported. MongoDB is not implemented. Redis and automatic FFmpeg setup are optional.
 
-```sh
-cd server
-npm ci
-npm run check
-npm test
-```
+FFmpeg is optional for catalogue-only use. Run `npm run setup:ffmpeg` from `server/` for the checksum-verified installer, or opt in to startup downloads with `JETSAM_AUTO_DOWNLOAD_FFMPEG=true`. Existing system binaries and explicit `JETSAM_FFMPEG_PATH` / `JETSAM_FFPROBE_PATH` settings take precedence.
 
-FFmpeg is optional for catalogue-only use. To install a checksum-verified static GPL build on
-supported Linux hosts, run npm run setup:ffmpeg from server/. Alternatively, set
-JETSAM_AUTO_DOWNLOAD_FFMPEG=true to opt in to downloading FFmpeg and FFprobe at API startup
-when either tool is missing. The default is off; existing system binaries and explicit
-JETSAM_FFMPEG_PATH / JETSAM_FFPROBE_PATH settings take precedence.
+## Updating a Self-hosted Instance
 
-## Configuration
-
-The server reads environment variables directly. It does not load .env files; server/.env.example is a reference for process managers and deployment environments.
-
-Runtime paths are resolved from JETSAM_HOME (default: the repository root), not from the current working directory. The main path settings are JETSAM_DATA_DIR, JETSAM_DB, JETSAM_TMP_DIR, JETSAM_SESSION_DIR, JETSAM_IMG_DIR, JETSAM_TRAILER_DIR, and JETSAM_STORAGE_PATH.
-
-Set JETSAM_YTDLP_PATH, JETSAM_FFMPEG_PATH, and JETSAM_FFPROBE_PATH to executable paths or command names available on PATH. Provider credentials are optional and are listed in the server environment example.
-
-## Contributing
-
-See CONTRIBUTING.md for development and pull request guidance. Report security issues using the process in SECURITY.md.
+For an existing server installation, follow the [self-hosting and automatic deployment guide](ops/README-auto-deploy.md). The GitHub Actions workflow is a manual deployment mechanism for an already-installed instance; it does not provision a server.
 
 ## License
 

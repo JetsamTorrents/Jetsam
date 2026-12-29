@@ -327,23 +327,14 @@ import Hls from "hls.js";
 import { useAuth } from "../stores/auth";
 import { useKidsMode } from "../stores/kidsMode";
 import { setPageMeta, itemJsonLd, absoluteUrl, formatRating, formatEpisodeCount } from "../utils/meta";
-import { flagSvg, LANG_NATIVE } from "../utils/flags";
 import { t } from "../utils/i18n";
 import ItemActions from "../components/ItemActions.vue";
 import TrailerModal from "../components/TrailerModal.vue";
 import PlaybackTransportSelect from "../components/player/PlaybackTransportSelect.vue";
-import {
-  createParty as apiCreateParty,
-  getParty as apiGetParty,
-  joinParty as apiJoinParty,
-  syncParty as apiSyncParty,
-  chatParty as apiChatParty,
-  pingParty as apiPingParty,
-  claimParty as apiClaimParty,
-  endParty as apiEndParty,
-  partyUrl,
-  getGuestId,
-} from "../utils/party";
+import { useSubtitles } from "../features/player/composables/useSubtitles.js";
+import { useWatchParty } from "../features/party/composables/useWatchParty.js";
+import { usePlayerControls } from "../features/player/composables/usePlayerControls.js";
+
 
 const route = useRoute();
 const router = useRouter();
@@ -376,7 +367,7 @@ function setStreamError(msg) {
   // Pin the control bar open on error: the servers button in it is the way
   // out of a dead source, and the auto-hide timer must not bury it.
   controlsVisible.value = true;
-  if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
+  clearControlsTimer()
 }
 function clearStreamState() {
   streamError.value = false;
@@ -401,132 +392,40 @@ const playTime = ref(0);
 const playDuration = ref(0);
 const bufferedEnd = ref(0);
 const draggingSeek = ref(false);
-const subsOpen = ref(false);
-const subsLoading = ref(false);
-const subsSearched = ref(false);
-const preferredLang2 = (navigator.language || "en").slice(0, 2).toLowerCase();
-const PREF3 = {
-  en: "eng", es: "spa", fr: "fre", de: "ger", ar: "ara", pt: "por", hi: "hin", it: "ita", ru: "rus",
-  ko: "kor", ja: "jpn", zh: "zho", nl: "dut", sv: "swe", no: "nor", da: "dan", fi: "fin", pl: "pol", tr: "tur",
-  uk: "ukr", id: "ind", vi: "vie", th: "tha", he: "heb", fa: "per", ur: "urd", bn: "ben", el: "ell", cs: "ces",
-  sk: "slk", sl: "slv", hu: "hun", ro: "ron", bg: "bul", hr: "hrv", sr: "srp", sq: "sqi", et: "est", lv: "lav",
-  lt: "lit", am: "amh", kk: "kaz", uz: "uzb", mn: "mon", is: "isl", ga: "gle", cy: "cym", ca: "cat", eu: "eus",
-  gl: "glg", ms: "may", tl: "fil", sw: "swa", af: "afr", ne: "nep", si: "sin", km: "khm", lo: "lao", my: "mya",
-  ka: "kat", hy: "hye", az: "aze", ta: "tam", te: "tel", ml: "mal", mr: "mar", kn: "kan", gu: "guj", pa: "pan", mk: "mkd",
-};
-const SUB_LANGS = [
-  ["en", "English", "eng"], ["es", "Spanish", "spa"], ["fr", "French", "fre"], ["de", "German", "ger"],
-  ["ar", "Arabic", "ara"], ["pt", "Portuguese", "por"], ["hi", "Hindi", "hin"], ["it", "Italian", "ita"],
-  ["ru", "Russian", "rus"], ["ko", "Korean", "kor"], ["ja", "Japanese", "jpn"], ["zh", "Chinese", "zho"],
-  ["nl", "Dutch", "dut"], ["sv", "Swedish", "swe"], ["no", "Norwegian", "nor"], ["da", "Danish", "dan"],
-  ["fi", "Finnish", "fin"], ["pl", "Polish", "pol"], ["tr", "Turkish", "tur"], ["uk", "Ukrainian", "ukr"],
-  ["id", "Indonesian", "ind"], ["vi", "Vietnamese", "vie"], ["th", "Thai", "tha"], ["he", "Hebrew", "heb"],
-  ["fa", "Persian", "per"], ["ur", "Urdu", "urd"], ["bn", "Bengali", "ben"], ["el", "Greek", "ell"],
-  ["cs", "Czech", "ces"], ["sk", "Slovak", "slk"], ["sl", "Slovenian", "slv"], ["hu", "Hungarian", "hun"],
-  ["ro", "Romanian", "ron"], ["bg", "Bulgarian", "bul"], ["hr", "Croatian", "hrv"], ["sr", "Serbian", "srp"],
-  ["sq", "Albanian", "sqi"], ["et", "Estonian", "est"], ["lv", "Latvian", "lav"], ["lt", "Lithuanian", "lit"],
-  ["am", "Amharic", "amh"], ["kk", "Kazakh", "kaz"], ["uz", "Uzbek", "uzb"], ["mn", "Mongolian", "mon"],
-  ["is", "Icelandic", "isl"], ["ga", "Irish", "gle"], ["cy", "Welsh", "cym"], ["ca", "Catalan", "cat"],
-  ["eu", "Basque", "eus"], ["gl", "Galician", "glg"], ["ms", "Malay", "may"], ["tl", "Filipino", "fil"],
-  ["sw", "Swahili", "swa"], ["af", "Afrikaans", "afr"], ["ne", "Nepali", "nep"], ["si", "Sinhala", "sin"],
-  ["km", "Khmer", "khm"], ["lo", "Lao", "lao"], ["my", "Burmese", "mya"], ["ka", "Georgian", "kat"],
-  ["hy", "Armenian", "hye"], ["az", "Azerbaijani", "aze"], ["ta", "Tamil", "tam"], ["te", "Telugu", "tel"],
-  ["ml", "Malayalam", "mal"], ["mr", "Marathi", "mar"], ["kn", "Kannada", "kan"], ["gu", "Gujarati", "guj"],
-  ["pa", "Punjabi", "pan"], ["mk", "Macedonian", "mkd"],
-].map(([code2, name, code3]) => ({ code2, name, code3 }));
-const subLangOptions = computed(() => {
-  const opts = SUB_LANGS.map((o) => ({ ...o, name: LANG_NATIVE[o.code2] || o.name }));
-  if (preferredLang2 && !opts.some((o) => o.code2 === preferredLang2)) {
-    opts.unshift({ code2: preferredLang2, name: LANG_NATIVE[preferredLang2] || preferredLang2.toUpperCase(), code3: PREF3[preferredLang2] || preferredLang2 });
-  }
-  return opts;
-});
-const langMenuOpen = ref(false);
-const currentLangOpt = computed(() => subLangOptions.value.find((o) => o.code3 === subLang.value) || null);
-const currentLangLabel = computed(() => (subLang.value === "all" ? t("allLangs") : (currentLangOpt.value ? currentLangOpt.value.name : subLang.value.toUpperCase())));
-const currentLangFlag = computed(() => (currentLangOpt.value ? flagHtml(currentLangOpt.value.code2) : ""));
-function pickLang(code3) {
-  subLang.value = code3;
-  langMenuOpen.value = false;
-}
-watch(langMenuOpen, (open) => {
-  if (!open) return;
-  const close = (e) => {
-    if (!e.target.closest || !e.target.closest(".langdd")) {
-      langMenuOpen.value = false;
-      document.removeEventListener("click", close);
-    }
-  };
-  document.addEventListener("click", close);
-});
-const subLang = ref(PREF3[preferredLang2] || "all");
-const subtitleResults = ref([]);
-const activeSubtitleId = ref("");
-const subsError = ref("");
 const controlsVisible = ref(true);
 const theatre = ref(false);
-const activeCueText = ref("");
-const subsAutoLoaded = ref(false);
-function loadSubSettings() {
-  try {
-    const raw = localStorage.getItem("jetsam-sub-settings");
-    if (raw) {
-      const j = JSON.parse(raw);
-      return { size: Number(j.size) || 20, color: j.color || "#ffffff", bg: Number.isFinite(Number(j.bg)) ? Number(j.bg) : 0.65, offset: Number(j.offset) || 0, bold: !!j.bold };
-    }
-  } catch (_) {}
-  return { size: 20, color: "#ffffff", bg: 0.65, offset: 0, bold: false };
-}
-const subSettings = ref(loadSubSettings());
 const serverPanelOpen = ref(false);
 const partyOpen = ref(false);
-const partyBusy = ref(false);
-const partyCode = ref("");
-const pendingParty = ref(false);
-const partyState = ref(null);
-const partyPid = ref("");
-const partyHostPid = ref("");
-const partyChatInput = ref("");
-const partyFriends = ref([]);
-async function loadPartyFriends() {
-  if (!auth.user) return;
-  try {
-    const r = await fetch("/api/friends", { credentials: "include", cache: "no-store" });
-    if (r.ok) partyFriends.value = (await r.json()).friends || [];
-  } catch (_) {}
-}
-async function inviteFriend(f) {
-  if (!partyCode.value) return;
-  try {
-    const r = await fetch(`/api/party/${encodeURIComponent(partyCode.value)}/invite`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ toUserId: f.id }),
-    });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || "invite failed");
-    showToast(`Invited ${f.username}`);
-    refreshParty();
-  } catch (e) { showToast(e.message || "invite failed"); }
-}
-const partyJoinCodeInput = ref("");
-const partyChatLog = ref(null);
-const partyConnecting = ref(false);
-const partyJoinName = ref((() => { try { return localStorage.getItem("jetsam-party-name") || ""; } catch (_) { return ""; } })());
-let partySocket = null;
-let partyPollTimer = null;
-let partyPingTimer = null;
-let partyWsRetryTimer = null;
-let partyWorker = null;
-let partyWorkerUrl = null;
-let partyIntentionalClose = false;
-let applyingParty = false;
+const {
+  subsOpen,
+  subsLoading,
+  subsSearched,
+  subLang,
+  subLangOptions,
+  langMenuOpen,
+  currentLangOpt,
+  currentLangLabel,
+  currentLangFlag,
+  pickLang,
+  subtitleResults,
+  activeSubtitleId,
+  subsError,
+  activeCueText,
+  subsAutoLoaded,
+  subSettings,
+  subOverlayStyle,
+  flagHtml,
+  langName,
+  searchSubtitles,
+  loadSubtitle,
+  clearSubtitles,
+  toggleSubs,
+  updateActiveCue,
+  startSubRenderer,
+  stopSubRenderer,
+} = useSubtitles({ video, item, controlsVisible, serverPanelOpen, partyOpen });
 const toastMsg = ref("");
 let toastTimer = null;
-let controlsTimer = null;
-let subTrackObj = null;
-let subRenderTimer = null;
 let hls = null;
 let mpegtsPlayer = null;
 let mpegtsModulePromise = null;
@@ -555,9 +454,6 @@ let watchAccum = 0;
 let lastPlayPos = null;
 let lastHttpOkAt = 0;
 let lastPongAt = 0;
-let theatreManualOff = false;
-let awaySince = 0;
-let wasPlayingWhenAway = false;
 let wakeLockSentinel = null;
 let keepaliveWorker = null;
 let kaWorkerUrl = null;
@@ -637,15 +533,19 @@ function maybeAutoNext() {
 function epPlaySuffix(ep) {
   return ep && ep.fileEpisode ? `?ep=${encodeURIComponent(ep.fileEpisode)}` : "";
 }
-// Watch party state. partyPid is my participant id returned by the server
-// ('u:<id>' or 'g:<token>'); partyIsHost compares it to the current host.
-const partyIsHost = computed(() => !!partyPid.value && partyPid.value === partyHostPid.value);
-const partyQuery = computed(() => String(route.query.party || "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
-const partyParticipants = computed(() => (partyState.value && partyState.value.participants) || []);
-const partyMessages = computed(() => (partyState.value && partyState.value.messages) || []);
-const partyShareUrl = computed(() => (partyCode.value ? partyUrl(partyCode.value) : ""));
 const detailPath = computed(() => (customId.value ? `/custom/${encodeURIComponent(customId.value)}` : item.value?.publicId ? `/watch/${encodeURIComponent(item.value.publicId)}` : "#"));
 const playPath = computed(() => (item.value?.publicId ? `/watch/${encodeURIComponent(item.value.publicId)}/play` : "#"));
+
+const {
+  partyBusy, partyCode, pendingParty, partyState, partyPid, partyHostPid,
+  partyChatInput, partyFriends, partyJoinCodeInput, partyChatLog, partyIsHost,
+  partyQuery, partyParticipants, partyMessages, partyShareUrl, openParty,
+  copyPartyLink, joinByCode, joinPartyByCode, pushPartyState, stopParty,
+  sendPartyChat, claimHost, endMyParty, leaveParty, inviteFriend, createParty,
+} = useWatchParty({
+  video, item, resumeTime, auth, kidsMode, route, isPlayPage, activeServer,
+  servers, customId, partyOpen, serverPanelOpen, subsOpen, showToast, goPlay,
+});
 // Real trailer link only (resolved server-side). No search-page fallback:
 // movies/TV/anime all carry actual promo ids or a scraped YouTube match.
 const trailerHref = computed(() => item.value?.trailerUrl || "");
@@ -653,627 +553,15 @@ const trailerOpen = ref(false);
 const trailerLabel = computed(() => t("btnTrailer"));
 const playedPct = computed(() => (playDuration.value > 0 ? Math.min(100, Math.max(0, (playTime.value / playDuration.value) * 100)) : 0));
 const bufferedPct = computed(() => (playDuration.value > 0 ? Math.min(100, Math.max(0, (bufferedEnd.value / playDuration.value) * 100)) : 0));
-const LANG_FLAGS = { en: "🇬🇧", es: "🇪🇸", fr: "🇫🇷", de: "🇩🇪", ar: "🇸🇦", pt: "🇵🇹", hi: "🇮🇳", it: "🇮🇹", ru: "🇷🇺", ko: "🇰🇷", ja: "🇯🇵", zh: "🇨🇳", nl: "🇳🇱", sv: "🇸🇪", no: "🇳🇴", da: "🇩🇰", fi: "🇫🇮", pl: "🇵🇱", tr: "🇹🇷", uk: "🇺🇦", id: "🇮🇩", vi: "🇻🇳", th: "🇹🇭", he: "🇮🇱", fa: "🇮🇷", ur: "🇵🇰", bn: "🇧🇩", el: "🇬🇷", cs: "🇨🇿", sk: "🇸🇰", hu: "🇭🇺", ro: "🇷🇴", bg: "🇧🇬", hr: "🇭🇷", sr: "🇷🇸", sl: "🇸🇮", et: "🇪🇪", lv: "🇱🇻", lt: "🇱🇹", am: "🇪🇹", sq: "🇦🇱", bs: "🇧🇦", ms: "🇲🇾", tl: "🇵🇭", sw: "🇰🇪", af: "🇿🇦", ne: "🇳🇵", si: "🇱🇰", km: "🇰🇭", lo: "🇱🇦", my: "🇲🇲", ka: "🇬🇪", hy: "🇦🇲", az: "🇦🇿", kk: "🇰🇿", uz: "🇺🇿", mn: "🇲🇳", is: "🇮🇸", ga: "🇮🇪", mk: "🇲🇰", ca: "🇪🇸", eu: "🇪🇸", gl: "🇪🇸", ta: "🇮🇳", te: "🇮🇳", ml: "🇮🇳", mr: "🇮🇳", kn: "🇮🇳", gu: "🇮🇳", pa: "🇮🇳" };
-const LANG_NAMES = { en: "English", es: "Spanish", fr: "French", de: "German", ar: "Arabic", pt: "Portuguese", hi: "Hindi", it: "Italian", ru: "Russian", ko: "Korean", ja: "Japanese", zh: "Chinese", nl: "Dutch", sv: "Swedish", no: "Norwegian", da: "Danish", fi: "Finnish", pl: "Polish", tr: "Turkish", uk: "Ukrainian", id: "Indonesian", vi: "Vietnamese", th: "Thai", he: "Hebrew", fa: "Persian", ur: "Urdu", bn: "Bengali", el: "Greek", cs: "Czech", sk: "Slovak", hu: "Hungarian", ro: "Romanian", bg: "Bulgarian", hr: "Croatian", sr: "Serbian", sl: "Slovenian", et: "Estonian", lv: "Latvian", lt: "Lithuanian", am: "Amharic", sq: "Albanian", bs: "Bosnian", ms: "Malay", tl: "Filipino", sw: "Swahili", af: "Afrikaans", ne: "Nepali", si: "Sinhala", km: "Khmer", lo: "Lao", my: "Burmese", ka: "Georgian", hy: "Armenian", az: "Azerbaijani", kk: "Kazakh", uz: "Uzbek", mn: "Mongolian", is: "Icelandic", ga: "Irish", mk: "Macedonian", ca: "Catalan", eu: "Basque", gl: "Galician", ta: "Tamil", te: "Telugu", ml: "Malayalam", mr: "Marathi", kn: "Kannada", gu: "Gujarati", pa: "Punjabi", cy: "Welsh" };
-function flagFor(code) {
-  return LANG_FLAGS[normalizeLang(code)] || "🌐";
-}
-function flagHtml(code) {
-  const c = normalizeLang(code);
-  return flagSvg(c) || LANG_FLAGS[c] || "🌐";
-}
-function langName(code) {
-  const c = normalizeLang(code);
-  return LANG_NATIVE[c] || LANG_NAMES[c] || String(code || "").toUpperCase();
-}
-const subOverlayStyle = computed(() => ({
-  fontSize: `${Number(subSettings.value.size) || 20}px`,
-  color: subSettings.value.color || "#ffffff",
-  background: `rgba(0,0,0,${Number.isFinite(Number(subSettings.value.bg)) ? Number(subSettings.value.bg) : 0.65})`,
-  fontWeight: subSettings.value.bold ? 700 : 400,
-  bottom: `${(controlsVisible.value ? 80 : 16) + (Number(subSettings.value.offset) || 0)}px`,
-}));
-watch(subSettings, (v) => {
-  try { localStorage.setItem("jetsam-sub-settings", JSON.stringify(v)); } catch (_) {}
-}, { deep: true });
-function stripCueText(text) {
-  const ta = document.createElement("textarea");
-  ta.innerHTML = String(text || "").replace(/<[^>]*>/g, "");
-  return ta.value.trim();
-}
-function updateActiveCue() {
-  const v = video.value;
-  if (!v) {
-    activeCueText.value = "";
-    return;
-  }
-  if (!subTrackObj) {
-    try {
-      const found = [...(v.textTracks || [])].find((t) => t.kind === "subtitles" || t.kind === "captions");
-      if (found) subTrackObj = found;
-    } catch (_) {}
-  }
-  if (!subTrackObj || !subTrackObj.cues) {
-    activeCueText.value = "";
-    return;
-  }
-  if (subTrackObj.mode === "showing") {
-    try { subTrackObj.mode = "hidden"; } catch (_) {}
-  }
-  const t = v.currentTime;
-  let found = "";
-  const cues = subTrackObj.cues;
-  for (let i = 0; i < cues.length; i++) {
-    const c = cues[i];
-    if (t >= c.startTime && t < c.endTime) { found = stripCueText(c.text); break; }
-    if (c.startTime > t) break;
-  }
-  activeCueText.value = found;
-}
-function startSubRenderer() {
-  if (subRenderTimer) return;
-  subRenderTimer = setInterval(updateActiveCue, 200);
-}
-function stopSubRenderer() {
-  if (subRenderTimer) { clearInterval(subRenderTimer); subRenderTimer = null; }
-}
-function pokeControls() {
-  controlsVisible.value = true;
-  if (controlsTimer) clearTimeout(controlsTimer);
-  const v = video.value;
-  if (v && !v.paused && !subsOpen.value && !serverPanelOpen.value && !partyOpen.value) {
-    controlsTimer = setTimeout(() => {
-      if (video.value && !video.value.paused && !subsOpen.value && !serverPanelOpen.value && !partyOpen.value) {
-        controlsVisible.value = false;
-      }
-    }, 2600);
-  }
-}
-function setTheatre(on) {
-  theatre.value = !!on;
-  document.documentElement.classList.toggle("theatre-mode", !!on);
-}
-function toggleTheatre() {
-  // Pure toggle only: no permission prompt, no capture request.
-  if (theatre.value) {
-    setTheatre(false);
-    theatreManualOff = true;
-    showToast("Theatre mode off");
-  } else {
-    theatreManualOff = false;
-    setTheatre(true);
-    showToast("Theatre mode on. Just the video.");
-  }
-  pokeControls();
-  // Focus the player surface so spacebar/k immediately work for
-  // play/pause instead of scrolling the page or hitting a stale button.
-  if (playerWrap.value) { try { playerWrap.value.focus({ preventScroll: true }); } catch (_) {} }
-}
-// Browsers expose no passive "you are being captured by Discord/OBS" signal
-// (real DRM prevents capture via a protected video path instead of detecting
-// it). The detectable web signals for "went to set up a share, then came
-// back while playing" are tab hide/blur followed by return, so if playback
-// was running when the tab was left for a couple of seconds and is still
-// running on return, force theatre mode on (unless the user turned it off
-// manually for this title).
-function onAwayStart() {
-  const v = video.value;
-  if (v && playing.value && !v.paused) {
-    wasPlayingWhenAway = true;
-    awaySince = Date.now();
-  }
-}
-let lastAutoTheatreAt = 0;
-// Auto-theatre is a one-shot convenience, never a nag: it fires only while
-// the video is actually playing, never while paused (and never resumes
-// playback), never when already on, and at most once every 5 seconds no
-// matter how often blur/focus/capture events flap.
-function autoTheatre() {
-  const v = video.value;
-  if (!v || v.paused || !playing.value || theatre.value || theatreManualOff) return;
-  const now = Date.now();
-  if (now - lastAutoTheatreAt < 5000) return;
-  lastAutoTheatreAt = now;
-  setTheatre(true);
-  showToast("Theatre mode on for screen sharing");
-  pokeControls();
-}
-function onAwayEnd() {
-  if (!wasPlayingWhenAway) return;
-  wasPlayingWhenAway = false;
-  const awayMs = Date.now() - awaySince;
-  if (awayMs >= 2000) autoTheatre();
-}
-function onVisibilityChangeAway() {
-  if (document.hidden) onAwayStart();
-  else onAwayEnd();
-}
-function onCaptureStatus() {
-  autoTheatre();
-}
-function formatTime(sec) {
-  const s = Math.max(0, Math.floor(Number(sec) || 0));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
-}
-function syncPlayerState() {
-  const v = video.value;
-  if (!v) return;
-  isPaused.value = !!v.paused;
-  isMuted.value = !!v.muted;
-  volume.value = typeof v.volume === "number" ? v.volume : 1;
-  playTime.value = Number.isFinite(v.currentTime) ? v.currentTime : 0;
-  playDuration.value = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : expectedDurationSec.value;
-  try {
-    bufferedEnd.value = v.buffered && v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0;
-  } catch (_) {
-    bufferedEnd.value = 0;
-  }
-}
-function blurControlButton(e) {
-  const btn = e.target && e.target.closest ? e.target.closest("button") : null;
-  if (!btn || document.activeElement !== btn) return;
-  // A focused control button re-triggers itself when spacebar is pressed
-  // (the theatre button toggling itself instead of play/pause). Hand
-  // keyboard focus back to the player surface so space/k always mean
-  // play/pause. Toggling theatre must never start or stop playback.
-  btn.blur();
-  if (playerWrap.value) { try { playerWrap.value.focus({ preventScroll: true }); } catch (_) {} }
-}
-function togglePlay() {
-  const v = video.value;
-  if (!v) return;
-  if (v.paused) {
-    try { v.muted = false; v.defaultMuted = false; v.volume = volume.value || 1; } catch (_) {}
-    const p = v.play();
-    if (p && typeof p.then === "function") p.then(() => syncPlayerState()).catch(() => {});
-  } else {
-    v.pause();
-  }
-  if (playerWrap.value) { try { playerWrap.value.focus({ preventScroll: true }); } catch (_) {} }
-}
-function toggleMute() {
-  const v = video.value;
-  if (!v) return;
-  v.muted = !v.muted;
-  if (!v.muted && (!v.volume || v.volume === 0)) {
-    v.volume = 1;
-    volume.value = 1;
-  }
-  syncPlayerState();
-}
-function setVolume() {
-  const v = video.value;
-  if (!v) return;
-  v.volume = Math.min(1, Math.max(0, Number(volume.value) || 0));
-  if (v.volume > 0) v.muted = false;
-  syncPlayerState();
-}
-function toggleFullscreen() {
-  const wrap = playerWrap.value;
-  if (!wrap) return;
-  if (document.fullscreenElement) {
-    document.exitFullscreen?.().catch(() => {});
-  } else {
-    wrap.requestFullscreen?.().catch(() => {});
-  }
-}
-function seekFromEvent(e) {
-  const bar = progressBar.value;
-  const v = video.value;
-  if (!bar || !v || !playDuration.value) return;
-  const rect = bar.getBoundingClientRect();
-  if (!rect.width) return;
-  const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-  playTime.value = ratio * playDuration.value;
-  try { v.currentTime = playTime.value; } catch (_) {}
-}
-function startSeek(e) {
-  draggingSeek.value = true;
-  try { progressBar.value?.setPointerCapture?.(e.pointerId); } catch (_) {}
-  seekFromEvent(e);
-}
-function moveSeek(e) {
-  if (draggingSeek.value) seekFromEvent(e);
-}
-function endSeek() {
-  if (!draggingSeek.value) return;
-  draggingSeek.value = false;
-  sendKeepAlive();
-}
-function onPlayerKeys(e) {
-  const v = video.value;
-  if (!v) return;
-  const tag = (e.target && e.target.tagName) || "";
-  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
-  if (e.key === "Escape" && theatre.value) {
-    e.preventDefault();
-    setTheatre(false);
-    theatreManualOff = true;
-    pokeControls();
-    return;
-  }
-  if (e.key === " " || e.key.toLowerCase() === "k") {
-    // Space/k always toggle playback inside the player, even when a
-    // control button has focus (native button activation would otherwise
-    // re-trigger e.g. the theatre button instead of play/pause).
-    const btn = e.target && e.target.closest ? e.target.closest("button") : null;
-    if (btn && !btn.classList.contains("ctl-btn") && !btn.classList.contains("center-play")) return;
-    e.preventDefault();
-    if (btn) btn.blur();
-    togglePlay();
-  } else if (e.key === "ArrowRight") {
-    e.preventDefault();
-    try { v.currentTime = Math.min(playDuration.value || v.duration || 0, (v.currentTime || 0) + 10); } catch (_) {}
-    sendKeepAlive();
-  } else if (e.key === "ArrowLeft") {
-    e.preventDefault();
-    try { v.currentTime = Math.max(0, (v.currentTime || 0) - 10); } catch (_) {}
-    sendKeepAlive();
-  } else if (e.key.toLowerCase() === "f") {
-    toggleFullscreen();
-  } else if (e.key.toLowerCase() === "m") {
-    toggleMute();
-  } else if (e.key.toLowerCase() === "t") {
-    toggleTheatre();
-  } else if (e.key.toLowerCase() === "s") {
-    toggleServerPanel();
-  }
-}
-function normalizeLang(code) {
-  const map = {
-    eng: "en", spa: "es", fre: "fr", ger: "de", ara: "ar", por: "pt", hin: "hi", ita: "it", rus: "ru", kor: "ko", jpn: "ja", chi: "zh", zho: "zh",
-    dut: "nl", swe: "sv", nor: "no", dan: "da", fin: "fi", pol: "pl", tur: "tr", ukr: "uk", ind: "id", vie: "vi", tha: "th", heb: "he", per: "fa", urd: "ur",
-    ben: "bn", ell: "el", ces: "cs", slk: "sk", slv: "sl", hun: "hu", ron: "ro", bul: "bg", hrv: "hr", srp: "sr", sqi: "sq", est: "et", lav: "lv", lit: "lt",
-    amh: "am", kaz: "kk", uzb: "uz", mon: "mn", isl: "is", gle: "ga", cym: "cy", cat: "ca", eus: "eu", glg: "gl", may: "ms", fil: "tl", tgl: "tl", swa: "sw",
-    afr: "af", nep: "ne", sin: "si", khm: "km", lao: "lo", mya: "my", kat: "ka", hye: "hy", aze: "az", tam: "ta", tel: "te", mal: "ml", mar: "mr", kan: "kn",
-    guj: "gu", pan: "pa", mkd: "mk",
-  };
-  const c = String(code || "").toLowerCase();
-  return map[c] || c;
-}
-function clearSubtitleTracks(v) {
-  if (!v) return;
-  v.querySelectorAll("track").forEach((t) => t.remove());
-  try {
-    for (const t of v.textTracks || []) t.mode = "disabled";
-  } catch (_) {}
-}
-function clearSubtitles() {
-  clearSubtitleTracks(video.value);
-  subTrackObj = null;
-  activeCueText.value = "";
-  stopSubRenderer();
-  activeSubtitleId.value = "";
-  subsError.value = "";
-}
-function subtitleTrackUrl(s) {
-  const raw = String(s?.trackUrl || "");
-  if (!raw.startsWith("/api/subtitles/") || !item.value?.publicId) return raw;
-  const url = new URL(raw, window.location.origin);
-  url.searchParams.set("publicId", item.value.publicId);
-  return url.pathname + url.search;
-}
-async function loadSubtitle(s) {
-  const v = video.value;
-  if (!v || !s) return false;
-  subsError.value = "";
-  try {
-    const r = await fetch(subtitleTrackUrl(s), { credentials: "include", cache: "no-store" });
-    const text = await r.text();
-    if (!r.ok || !/-->/.test(text)) {
-      subsError.value = "That subtitle could not be downloaded from its source. Try another result.";
-      return false;
-    }
-  } catch (_) {
-    subsError.value = "That subtitle could not be downloaded from its source. Try another result.";
-    return false;
-  }
-  clearSubtitleTracks(v);
-  subTrackObj = null;
-  const tr = document.createElement("track");
-  tr.kind = "subtitles";
-  tr.label = s.language || "Subtitle";
-  tr.srclang = normalizeLang(s.language);
-  tr.src = subtitleTrackUrl(s);
-  tr.default = true;
-  v.appendChild(tr);
-  activeSubtitleId.value = s.id;
-  startSubRenderer();
-  updateActiveCue();
-  return true;
-  // Custom-render cues in our own overlay (mode=hidden) so subtitles always
-  // sit above the progress bar and follow the user's style settings.
-  tr.addEventListener("load", () => {
-    try {
-      const found = [...(v.textTracks || [])].find((t) => t.label === tr.label && t.language === tr.srclang);
-      if (found) {
-        found.mode = "hidden";
-        subTrackObj = found;
-        startSubRenderer();
-        updateActiveCue();
-      }
-    } catch (_) {}
-  });
-  setTimeout(() => {
-    try {
-      const found = [...(v.textTracks || [])].find((t) => t.label === tr.label && t.language === tr.srclang);
-      if (found) found.mode = "hidden";
-      subTrackObj = found || subTrackObj;
-      if (subTrackObj) {
-        startSubRenderer();
-        updateActiveCue();
-      }
-    } catch (_) {}
-  }, 250);
-}
-async function searchSubtitles() {
-  if (!item.value || subsLoading.value) return;
-  subsLoading.value = true;
-  subsSearched.value = true;
-  subsError.value = "";
-  try {
-    const qs = new URLSearchParams({ title: item.value.title || "", lang: subLang.value, pref: preferredLang2 });
-    if (item.value.publicId) qs.set("publicId", item.value.publicId);
-    if (item.value.imdbId) qs.set("imdb", item.value.imdbId);
-    if (item.value.year) qs.set("year", String(item.value.year));
-    if (item.value.season) qs.set("season", String(item.value.season));
-    if (item.value.episode) qs.set("episode", String(item.value.episode));
-    const r = await fetch(`/api/subtitles/search?${qs}`, { credentials: "include", cache: "no-store" });
-    const j = await r.json().catch(() => ({}));
-    subtitleResults.value = Array.isArray(j.results) ? j.results : [];
-    // Prefer the viewer's own language: auto-apply the best working match.
-    if (!activeSubtitleId.value && !subsAutoLoaded.value && subtitleResults.value.length) {
-      subsAutoLoaded.value = true;
-      const seenSrc = new Set();
-      const preferred = subtitleResults.value
-        .filter((x) => normalizeLang(x.language) === preferredLang2)
-        .filter((x) => {
-          const src = x.source || "OpenSubtitles";
-          if (seenSrc.has(src)) return false;
-          seenSrc.add(src);
-          return true;
-        })
-        .slice(0, 4);
-      for (const cand of preferred) {
-        if (await loadSubtitle(cand)) break;
-      }
-    }
-  } catch (_) {
-    subtitleResults.value = [];
-  } finally {
-    subsLoading.value = false;
-  }
-}
 function showToast(msg) {
   toastMsg.value = msg;
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toastMsg.value = ""; }, 2600);
 }
-function toggleServerPanel() {
-  controlsVisible.value = true;
-  if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
-  serverPanelOpen.value = !serverPanelOpen.value;
-  if (serverPanelOpen.value) {
-    subsOpen.value = false;
-    partyOpen.value = false;
-  }
-}
 async function pickServer(i) {
   serverPanelOpen.value = false;
   failedServers.delete(sourceKey(i)); // manual choice earns another chance
   await switchServer(i);
-}
-function openParty() {
-  if (!isPlayPage.value) {
-    pendingParty.value = true;
-    goPlay();
-    return;
-  }
-  partyOpen.value = !partyOpen.value;
-  if (partyOpen.value) {
-    serverPanelOpen.value = false;
-    subsOpen.value = false;
-    if (partyCode.value) refreshParty();
-  }
-}
-async function copyPartyLink() {
-  const url = partyShareUrl.value;
-  try {
-    await navigator.clipboard.writeText(url);
-    showToast("Party link copied");
-  } catch (_) {
-    showToast(url || "Copy failed");
-  }
-}
-async function joinByCode() {
-  const code = partyJoinCodeInput.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (!code) return;
-  await joinPartyByCode(code);
-}
-
-// --- Party controller -------------------------------------------------------
-// Party state is authoritative on the server. Host pushes play/pause/seek over
-// a WebSocket (falling back to HTTP polling); followers apply the host's state
-// to their own <video>. Liveness pings keep the host claimable or hand control
-// to a registered member if the host vanishes.
-async function enterParty(code, pid, payload) {
-  partyCode.value = code;
-  partyPid.value = pid || "";
-  partyOpen.value = true;
-  loadPartyFriends();
-  if (payload) applyParty(payload);
-  partyIntentionalClose = false;
-  connectPartySocket();
-  startPartyTimers();
-  startPartyWorker();
-  partyJoinCodeInput.value = "";
-}
-async function joinPartyByCode(code) {
-  if (partyBusy.value) return;
-  partyBusy.value = true;
-  try {
-    const j = await apiJoinParty(code, "");
-    await enterParty(code, j.you, j.party);
-    showToast(`Joined party ${code}`);
-  } catch (e) {
-    showToast(e.message || "could not join party");
-  } finally {
-    partyBusy.value = false;
-  }
-}
-function applyParty(p) {
-  if (!p) return;
-  partyState.value = p;
-  partyHostPid.value = p.hostPid || "";
-  if (p.you) partyPid.value = p.you;
-  if (!partyIsHost.value) reconcilePlayback(p);
-}
-function reconcilePlayback(p) {
-  const v = video.value;
-  if (!v || applyingParty) return;
-  const target = Math.max(0, Number(p.position) || 0);
-  const drift = Math.abs((v.currentTime || 0) - target);
-  if (!p.playing) {
-    if (!v.paused) { applyingParty = true; try { v.pause(); } catch (_) {} applyingParty = false; }
-    if (drift > 0.6) { try { v.currentTime = target; } catch (_) {} }
-  } else {
-    if (v.paused) { applyingParty = true; try { const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (_) {} applyingParty = false; }
-    // Only correct meaningful drift so ordinary buffering jitter is ignored.
-    if (drift > 3) { try { v.currentTime = target; } catch (_) {} }
-  }
-}
-function partyCurrentState() {
-  const v = video.value;
-  return {
-    position: Math.max(0, Number(v && Number.isFinite(v.currentTime) ? v.currentTime : (resumeTime.value || 0)) || 0),
-    playing: v ? !v.paused : false,
-    rate: v && Number.isFinite(v.playbackRate) ? v.playbackRate : 1,
-  };
-}
-let lastPartySyncAt = 0;
-function pushPartyState(force) {
-  if (!partyCode.value || !partyIsHost.value) return;
-  const now = Date.now();
-  if (!force && now - lastPartySyncAt < 800) return;
-  lastPartySyncAt = now;
-  const state = partyCurrentState();
-  if (partySocket && partySocket.readyState === WebSocket.OPEN) {
-    try { partySocket.send(JSON.stringify({ type: "sync", ...state })); return; } catch (_) {}
-  }
-  apiSyncParty(partyCode.value, state).then((j) => { if (j && j.party) applyParty(j.party); }).catch(() => {});
-}
-function connectPartySocket() {
-  if (!partyCode.value || partyIntentionalClose) return;
-  if (partySocket && (partySocket.readyState === WebSocket.OPEN || partySocket.readyState === WebSocket.CONNECTING)) return;
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const url = `${proto}//${window.location.host}/api/party/${encodeURIComponent(partyCode.value)}/ws?guest=${encodeURIComponent(getGuestId())}`;
-  let socket;
-  try { socket = new WebSocket(url); } catch (_) { schedulePartyRetry(); return; }
-  partySocket = socket;
-  partyConnecting.value = true;
-  socket.onopen = () => { partyConnecting.value = false; };
-  socket.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data);
-      if (data.type === "party") applyParty(data.party);
-      else if (data.type === "ended") { showToast("The watch party ended"); stopParty(false); }
-    } catch (_) {}
-  };
-  socket.onerror = () => {};
-  socket.onclose = () => {
-    if (partySocket === socket) partySocket = null;
-    partyConnecting.value = false;
-    if (!partyIntentionalClose && partyCode.value) schedulePartyRetry();
-  };
-}
-function schedulePartyRetry() {
-  if (partyWsRetryTimer || partyIntentionalClose || !partyCode.value) return;
-  if (!partyPollTimer) partyPollTimer = setInterval(refreshParty, 2500);
-  partyWsRetryTimer = setTimeout(() => {
-    partyWsRetryTimer = null;
-    connectPartySocket();
-  }, 4000);
-}
-async function refreshParty() {
-  if (!partyCode.value) return;
-  try {
-    const j = await apiGetParty(partyCode.value);
-    if (partySocket && partySocket.readyState === WebSocket.OPEN) {
-      // socket is live; polling is only for safety
-      if (j.party) { partyState.value = j.party; partyHostPid.value = j.party.hostPid || ""; }
-    } else {
-      applyParty(j.party);
-    }
-  } catch (e) {
-    if (/not found/i.test(e.message || "")) { showToast("The watch party ended"); stopParty(false); }
-  }
-}
-function startPartyTimers() {
-  stopPartyTimers();
-  partyPingTimer = setInterval(() => {
-    if (!partyCode.value) return;
-    apiPingParty(partyCode.value).catch(() => {});
-    if (partyIsHost.value) pushPartyState(false);
-  }, 6000);
-}
-function stopPartyTimers() {
-  if (partyPollTimer) { clearInterval(partyPollTimer); partyPollTimer = null; }
-  if (partyPingTimer) { clearInterval(partyPingTimer); partyPingTimer = null; }
-  if (partyWsRetryTimer) { clearTimeout(partyWsRetryTimer); partyWsRetryTimer = null; }
-}
-function stopParty(destroyStream) {
-  partyIntentionalClose = true;
-  stopPartyTimers();
-  stopPartyWorker();
-  if (partySocket) { try { partySocket.close(); } catch (_) {} partySocket = null; }
-  partyState.value = null;
-  partyPid.value = "";
-  partyHostPid.value = "";
-  partyCode.value = "";
-  partyChatInput.value = "";
-  partyOpen.value = false;
-  if (destroyStream) { /* stream stays; leaving party does not stop watching */ }
-}
-async function sendPartyChat() {
-  if (kidsMode.enabled) return;
-  const text = partyChatInput.value.trim();
-  if (!text || !partyCode.value) return;
-  partyChatInput.value = "";
-  try {
-    if (partySocket && partySocket.readyState === WebSocket.OPEN) {
-      partySocket.send(JSON.stringify({ type: "chat", body: text }));
-    } else {
-      await apiChatParty(partyCode.value, text);
-      refreshParty();
-    }
-  } catch (e) {
-    showToast(e.message || "message failed");
-  }
-}
-async function claimHost() {
-  if (!partyCode.value) return;
-  try {
-    const j = await apiClaimParty(partyCode.value);
-    if (j && j.party) { applyParty(j.party); partyPid.value = j.you || partyPid.value; }
-    showToast("You are now the host");
-  } catch (e) {
-    showToast(e.message || "could not claim host");
-  }
-}
-async function endMyParty() {
-  if (!partyCode.value) return;
-  try { await apiEndParty(partyCode.value); } catch (_) {}
-  showToast("Party ended");
-  stopParty(false);
-  partyOpen.value = false;
-}
-function leaveParty() {
-  stopParty(false);
-  partyOpen.value = false;
-  showToast("Left the party");
 }
 async function shareVideo() {
   const url = window.location.href;
@@ -1346,37 +634,6 @@ function stopKeepaliveWorker() {
   if (kaWorkerUrl) { URL.revokeObjectURL(kaWorkerUrl); kaWorkerUrl = null; }
 }
 
-// Party liveness worker. Same reasoning as the stream keepalive: browsers
-// throttle main-thread timers in background tabs, so the host's presence ping
-// has to come from a worker or a backgrounded host would look gone and get
-// replaced. The worker only proves presence; the main thread still pushes
-// playback state when it can.
-const PARTY_WORKER_CODE = [
-  "let iv=null,c=null;",
-  "function beep(){if(!c)return;fetch('/api/party/'+encodeURIComponent(c.code)+'/ping',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({guestId:c.guestId})}).catch(function(){});}",
-  "onmessage=function(e){var d=e.data||{};",
-  "if(d.type==='start'){c={code:d.code,guestId:d.guestId};if(iv)clearInterval(iv);iv=setInterval(beep,6000);}",
-  "else if(d.type==='stop'){c=null;if(iv){clearInterval(iv);iv=null;}}",
-  "};"
-].join("\n");
-function startPartyWorker() {
-  stopPartyWorker();
-  if (typeof Worker === "undefined" || !partyCode.value) return;
-  try {
-    partyWorkerUrl = URL.createObjectURL(new Blob([PARTY_WORKER_CODE], { type: "application/javascript" }));
-    partyWorker = new Worker(partyWorkerUrl);
-    partyWorker.postMessage({ type: "start", code: partyCode.value, guestId: getGuestId() });
-  } catch (_) { partyWorker = null; }
-}
-function stopPartyWorker() {
-  if (partyWorker) {
-    try { partyWorker.postMessage({ type: "stop" }); } catch (_) {}
-    try { partyWorker.terminate(); } catch (_) {}
-    partyWorker = null;
-  }
-  if (partyWorkerUrl) { URL.revokeObjectURL(partyWorkerUrl); partyWorkerUrl = null; }
-}
-
 // --- Screen wake lock: keep the headset/phone from dimming or locking while
 // a title is playing. Only available in secure contexts (HTTPS) and only
 // while the document is visible; the OS drops it on tab hide, so it is
@@ -1427,14 +684,6 @@ function closePopout() {
   router.push(detailPath.value);
 }
 
-function toggleSubs() {
-  subsOpen.value = !subsOpen.value;
-  if (subsOpen.value) {
-    serverPanelOpen.value = false;
-    partyOpen.value = false;
-    if (!subsSearched.value) searchSubtitles();
-  }
-}
 function currentPosition() {
   const v = video.value;
   if (v && Number.isFinite(v.currentTime) && v.currentTime > 0) return v.currentTime;
@@ -1515,7 +764,7 @@ function retryCurrentServer() {
 
 function openServerPanelFromError() {
   controlsVisible.value = true;
-  if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
+  clearControlsTimer()
   serverPanelOpen.value = true;
   subsOpen.value = false;
   partyOpen.value = false;
@@ -1570,6 +819,49 @@ const expectedDurationSec = computed(() => {
   const minutes = Number(i.runtime || i.duration || 0);
   return minutes > 0 ? minutes * 60 : 0;
 });
+const {
+  pokeControls,
+  setTheatre,
+  toggleTheatre,
+  onAwayStart,
+  onAwayEnd,
+  onVisibilityChangeAway,
+  onCaptureStatus,
+  formatTime,
+  syncPlayerState,
+  blurControlButton,
+  togglePlay,
+  toggleMute,
+  setVolume,
+  toggleFullscreen,
+  startSeek,
+  moveSeek,
+  endSeek,
+  onPlayerKeys,
+  clearControlsTimer,
+  resetTheatrePreference,
+  toggleServerPanel,
+} = usePlayerControls({
+  video,
+  playerWrap,
+  progressBar,
+  controlsVisible,
+  isPaused,
+  playing,
+  isMuted,
+  volume,
+  playTime,
+  playDuration,
+  bufferedEnd,
+  draggingSeek,
+  theatre,
+  serverPanelOpen,
+  subsOpen,
+  partyOpen,
+  expectedDurationSec,
+  sendKeepAlive,
+  showToast,
+});
 function clearIntroSegment() {
   if (introRequestController) {
     try { introRequestController.abort(); } catch (_) {}
@@ -1620,8 +912,7 @@ function skipIntro() {
 async function loadCustom() {
   loading.value = true; error.value = ""; revealed.value = false; activeServer.value = 0; resumeTime.value = 0;
   stop();
-  theatreManualOff = false;
-  wasPlayingWhenAway = false;
+  resetTheatrePreference();
   const id = customId.value;
   if (!/^[a-f0-9]{24}$/.test(id)) { error.value = "Invalid torrent"; loading.value = false; return; }
   try {
@@ -1654,8 +945,7 @@ async function loadItem() {
   if (customId.value) return loadCustom();
   loading.value = true; error.value = ""; revealed.value = false; spoilerRevealed.value = false; activeServer.value = 0; resumeTime.value = 0;
   stop();
-  theatreManualOff = false;
-  wasPlayingWhenAway = false;
+  resetTheatrePreference();
   let publicId = routePublicId();
   if (!publicId) { error.value = "Invalid item"; loading.value = false; return; }
   // Legacy bookmarks used internal kind:source:id keys in the URL. Resolve
@@ -1716,7 +1006,7 @@ async function loadItem() {
     // Navigating to a different title without a party link leaves the party;
     // the server sweep then hands control off or ends it.
     if (partyCode.value && !partyQuery.value && partyState.value && partyState.value.itemKey && partyState.value.itemKey !== item.value.publicId) {
-      stopParty(false);
+      stopParty();
     }
     const canonical = `${window.location.origin}${isPlayPage.value ? playPath.value : detailPath.value}`;
     setPageMeta({
@@ -1948,8 +1238,7 @@ function teardown() {
   activeSubtitleId.value = "";
   serverPanelOpen.value = false;
   controlsVisible.value = true;
-  if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
-  subTrackObj = null;
+  clearControlsTimer()
   activeCueText.value = "";
   subsAutoLoaded.value = false;
   stopSubRenderer();
@@ -2042,6 +1331,23 @@ function startSourceWatchdogs(index, generation, startPosition) {
   }, 5000);
 }
 
+function detectClientCodecs() {
+  const video = document.createElement("video");
+  const mediaSource = window.MediaSource || window.WebKitMediaSource;
+  const supports = (mime) => {
+    try {
+      return video.canPlayType(mime) !== ""
+        || !!(mediaSource && typeof mediaSource.isTypeSupported === "function" && mediaSource.isTypeSupported(mime));
+    } catch (_) {
+      return false;
+    }
+  };
+  return {
+    video: supports('video/mp4; codecs="avc1.42E01E"') ? ["h264"] : [],
+    audio: supports('audio/mp4; codecs="mp4a.40.2"') ? ["aac"] : [],
+  };
+}
+
 async function startServer(i, startAt, generation = playbackGeneration) {
   const m = servers.value[i];
   if (!m || generation !== playbackGeneration) return;
@@ -2066,6 +1372,7 @@ async function startServer(i, startAt, generation = playbackGeneration) {
       title: item.value.title,
       startPosition,
       durationSec: expectedDurationSec.value,
+      clientCapabilities: detectClientCodecs(),
     };
     if (customId.value) {
       body.customId = customId.value;
@@ -2234,7 +1541,7 @@ async function switchToWss(startPosition = currentPosition(), generation = playb
     if (event.type === "play") pokeControls();
     if (event.type === "pause") {
       controlsVisible.value = true;
-      if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
+      clearControlsTimer()
     }
     sendKeepAlive();
     if (partyIsHost.value) pushPartyState(true);
@@ -2322,7 +1629,7 @@ function attachHls(url, startPosition = 0) {
     if (e && e.type === "play" && playerWrap.value) { try { playerWrap.value.focus({ preventScroll: true }); } catch (_) {} }
     if (e && e.type === "pause") {
       controlsVisible.value = true;
-      if (controlsTimer) { clearTimeout(controlsTimer); controlsTimer = null; }
+      clearControlsTimer()
     }
     sendKeepAlive();
     if (partyIsHost.value) pushPartyState(true);
@@ -2495,37 +1802,6 @@ function pollStatus(url) {
   }, 2000);
 }
 
-async function createParty() {
-  if (partyBusy.value) return;
-  if (!isPlayPage.value) {
-    openParty();
-    return;
-  }
-  if (!auth.user) {
-    showToast("Sign in to start a watch party");
-    return;
-  }
-  const m = servers.value[activeServer.value] || servers.value[0];
-  if (!m) {
-    showToast("No sources to share");
-    return;
-  }
-  partyBusy.value = true;
-  partyOpen.value = true;
-  try {
-    const partyBody = customId.value
-      ? { customId: customId.value, kind: item.value.kind, title: item.value.title }
-      : { itemKey: item.value.publicId, sourceId: m.id || undefined, kind: item.value.kind, title: item.value.title, poster: item.value.poster };
-    const j = await apiCreateParty(partyBody);
-    await enterParty(j.party.code, j.you, j.party);
-    showToast("Party created. Share the link to invite friends.");
-  } catch (e) {
-    showToast(e.message || "party failed");
-  } finally {
-    partyBusy.value = false;
-  }
-}
-
 document.addEventListener("visibilitychange", onVisibilityChangeAway);
 window.addEventListener("blur", onAwayStart);
 window.addEventListener("focus", onAwayEnd);
@@ -2538,7 +1814,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("blur", onAwayStart);
   window.removeEventListener("focus", onAwayEnd);
   try { document.removeEventListener("capturestatuschange", onCaptureStatus); } catch (_) {}
-  stopParty(false);
+  clearControlsTimer();
+  stopParty();
   stop();
 });
 </script>

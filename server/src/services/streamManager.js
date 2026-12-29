@@ -1,20 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const fs = require("fs");
-const path = require("path");
-const crypto = require("crypto");
-const { spawn } = require("child_process");
-const config = require("../config");
 
-let WebTorrentLib = null;
-try { WebTorrentLib = require("webtorrent"); } catch (_) {}
-let Piece = null;
-try { Piece = require("torrent-piece"); } catch (_) {}
+import config from "../config/index.js";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import { pickTorrentFile, parseFileEpisode } from "./stream/torrentFiles.js";
+import { BoundedChunkStore } from "./stream/chunkStore.js";
+import { selectCodecProfile } from "./stream/codecProfile.js";
+import WebTorrent from "webtorrent";
+import Piece from "torrent-piece";
+
 
 const TMP_ROOT = config.paths.sessions;
-let MAX_ENCODES = 2;
-let MAX_SESSIONS = 4;
+let MAX_ENCODES = 1;
+let MAX_SESSIONS = 2;
 const SEG_TIME = 2;
-const SOURCE_CACHE_BYTES = 128 * 1024 * 1024;
 const MAX_SEGMENT_BYTES = 48 * 1024 * 1024;
 const KEEP_BEHIND_SEGMENTS = 6;
 // Must cover everything hls.js can ask for ahead of a heartbeat. When this is
@@ -23,49 +24,12 @@ const KEEP_BEHIND_SEGMENTS = 6;
 // refetches the same segment forever.
 const KEEP_AHEAD_SEGMENTS = 36;
 const PREFETCH_AHEAD_SEGMENTS = 24;
-const VIDEO_RE = /\.(mkv|mp4|webm|avi|mov|m4v)$/i;
-// Episode number embedded in a torrent filename ("Show - 07 [1080p].mkv",
-// "Show S02E07", "Show EP1163"). Used to pick the right file inside
-// multi-episode pack torrents instead of blindly taking the largest file.
-function parseFileEpisode(name) {
-  const n = String(name || "");
-  let m = n.match(/\bS(\d{1,2})E(\d{1,4})\b/i);
-  if (m) return { season: Number(m[1]), episode: Number(m[2]) };
-  m = n.match(/\bEP(\d{1,4})\b/i);
-  if (m) return { episode: Number(m[1]) };
-  m = n.match(/(?:^|[\s._\-–—\[])E(\d{1,4})(?:v\d)?(?=[\s._\-)\[]|$)/i);
-  if (m) return { episode: Number(m[1]) };
-  m = n.match(/[-–—. ]\s*(\d{1,4})(?:v\d)?(?=[\s._\-)\[]|$)/);
-  if (m) return { episode: Number(m[1]) };
-  return null;
-}
-function pickTorrentFile(files, wantedEpisode, wantedSeason) {
-  const vids = (files || []).filter((f) => VIDEO_RE.test(f.name));
-  if (!vids.length) return null;
-  const sorted = [...vids].sort((a, b) => (b.length || 0) - (a.length || 0));
-  const want = Number(wantedEpisode);
-  if (!Number.isFinite(want) || want <= 0) return sorted[0];
-  const wseason = Number(wantedSeason) || 0;
-  let best = null, bestScore = -1;
-  for (const f of sorted) {
-    const pe = parseFileEpisode(f.name);
-    if (!pe || pe.episode !== want) continue;
-    let score = 100 + Math.min(10, (f.length || 0) / 1e8);
-    if (wseason && pe.season === wseason) score += 40;
-    else if (wseason && pe.season && pe.season !== wseason) score -= 50;
-    else if (pe.season) score += 5;
-    if (score > bestScore) { bestScore = score; best = f; }
-  }
-  return best || sorted[0];
-}
-
 let client = null;
 let activeGenerations = 0;
 const runtime = new Map();
 
 function getClient() {
-  if (!WebTorrentLib) throw httpErr(500, "webtorrent not installed");
-  if (!client) client = new WebTorrentLib({ maxConns: 120, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0 });
+  if (!client) client = new WebTorrent({ maxConns: 24, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0 });
   return client;
 }
 function httpErr(status, msg) { const e = new Error(msg); e.status = status; return e; }
@@ -124,116 +88,11 @@ function pruneLegacyChunks(rt, keepIdx) {
   }
 }
 
-class BoundedChunkStore {
-  constructor(chunkLength, opts = {}) {
-    this.chunkLength = Number(chunkLength);
-    this.length = Number(opts.length) || Infinity;
-    this.maxBytes = Number(opts.maxBytes) || SOURCE_CACHE_BYTES;
-    this.chunks = new Map();
-    this.bytes = 0;
-    this.closed = false;
-    this.getProtected = typeof opts.getProtected === "function" ? opts.getProtected : () => new Set();
-    this.onEvict = typeof opts.onEvict === "function" ? opts.onEvict : () => {};
-    if (this.length !== Infinity) {
-      this.lastChunkLength = (this.length % this.chunkLength) || this.chunkLength;
-      this.lastChunkIndex = Math.ceil(this.length / this.chunkLength) - 1;
-    }
-    if (typeof opts.onStore === "function") {
-      try { opts.onStore(this); } catch (_) {}
-    }
-  }
-
-  put(index, buf, cb = () => {}) {
-    if (this.closed) return queueMicrotask(() => cb(new Error("Chunk store closed")));
-    const isLast = index === this.lastChunkIndex;
-    if (isLast && this.lastChunkLength && buf.length !== this.lastChunkLength) {
-      return queueMicrotask(() => cb(new Error("Last chunk length mismatch")));
-    }
-    if (!isLast && buf.length !== this.chunkLength) {
-      return queueMicrotask(() => cb(new Error("Chunk length mismatch")));
-    }
-    const prev = this.chunks.get(index);
-    if (prev) this.bytes -= prev.buf.length;
-    this.chunks.set(index, { buf, lastAccess: Date.now() });
-    this.bytes += buf.length;
-    this._evictToFit(index);
-    queueMicrotask(() => cb(null));
-  }
-
-  get(index, opts, cb = () => {}) {
-    if (typeof opts === "function") return this.get(index, null, opts);
-    if (this.closed) return queueMicrotask(() => cb(new Error("Chunk store closed")));
-    const entry = this.chunks.get(index);
-    if (!entry) {
-      const err = new Error("Chunk not found");
-      err.notFound = true;
-      return queueMicrotask(() => cb(err));
-    }
-    entry.lastAccess = Date.now();
-    let buf = entry.buf;
-    const offset = (opts && opts.offset) || 0;
-    const len = (opts && opts.length) || (buf.length - offset);
-    if (offset !== 0 || len !== buf.length) buf = buf.slice(offset, offset + len);
-    queueMicrotask(() => cb(null, buf));
-  }
-
-  _evictToFit(exclude) {
-    if (this.bytes <= this.maxBytes) return;
-    const protectedPieces = new Set(this.getProtected() || []);
-    const candidates = [...this.chunks.entries()]
-      .filter(([idx]) => idx !== exclude && !protectedPieces.has(idx))
-      .sort((a, b) => a[1].lastAccess - b[1].lastAccess);
-    for (const [idx, entry] of candidates) {
-      if (this.bytes <= this.maxBytes) break;
-      this.chunks.delete(idx);
-      this.bytes -= entry.buf.length;
-      try { this.onEvict(idx); } catch (_) {}
-    }
-  }
-
-  evictUnprotected(exclude = null) {
-    const protectedPieces = new Set(this.getProtected() || []);
-    for (const [idx, entry] of [...this.chunks.entries()]) {
-      if (idx === exclude || protectedPieces.has(idx)) continue;
-      this.chunks.delete(idx);
-      this.bytes -= entry.buf.length;
-      try { this.onEvict(idx); } catch (_) {}
-    }
-  }
-
-  close(cb = () => {}) {
-    this.closed = true;
-    this.chunks.clear();
-    this.bytes = 0;
-    queueMicrotask(() => cb(null));
-  }
-
-  destroy(cb = () => {}) { this.close(cb); }
-}
-
 function resetTorrentPiece(rt, index) {
   const t = rt.torrent;
   if (!t || t.destroyed || !t.bitfield || !t.pieces) return;
   const len = index === t.pieces.length - 1 ? t.lastPieceLength : t.pieceLength;
-  if (Piece) {
-    t.pieces[index] = new Piece(len);
-  } else {
-    t.pieces[index] = {
-      length: len,
-      missing: len,
-      _flushed: false,
-      reserve: () => -1,
-      reserveRemaining: () => -1,
-      cancel: () => {},
-      cancelRemaining: () => {},
-      set: () => false,
-      flush: () => null,
-      init: () => false,
-      chunkLength: (i) => (i === 0 ? len : 0),
-      chunkLengthRemaining: (i) => Math.max(0, len - i * 16384),
-      chunkOffset: (i) => i * 16384,
-    };
-  }
+  t.pieces[index] = new Piece(len);
   if (t._reservations) t._reservations[index] = [];
   try { t.bitfield.set(index, false); } catch (_) {}
   t.done = false;
@@ -594,6 +453,7 @@ async function generateSegment(db, rt, idx) {
     fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
     const playlistTmp = path.join(workDir, "playlist.m3u8");
     const segPattern = path.join(workDir, "seg%05d.ts");
+    const profile = rt.codecProfile || selectCodecProfile(rt.probe, rt.clientCapabilities, SEG_TIME);
     const args = [
       "-hide_banner", "-loglevel", "warning",
       "-ss", String(startSec),
@@ -601,18 +461,32 @@ async function generateSegment(db, rt, idx) {
       "-t", String(segDur),
       "-map", "0:v:0", "-map", "0:a:0?",
       "-sn", "-dn",
-      "-vf", "scale=min(1024\\,iw):-2", "-r", "30",
-      "-force_key_frames", `expr:gte(t,n_forced*${SEG_TIME})`,
-      "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2",
-      "-crf", "26", "-maxrate", "2000k", "-bufsize", "4000k",
-      "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+    ];
+    if (profile.video === "copy") {
+      args.push("-c:v", "copy");
+    } else {
+      args.push(
+        "-vf", "scale=min(1024\\,iw):-2", "-r", "30",
+        "-force_key_frames", "expr:gte(t,n_forced*" + SEG_TIME + ")",
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2",
+        "-crf", "26", "-maxrate", "2000k", "-bufsize", "4000k",
+      );
+    }
+    if (profile.audio === "copy") {
+      args.push("-c:a", "copy");
+    } else if (profile.audio === "aac") {
+      args.push("-c:a", "aac", "-b:a", "128k", "-ac", "2");
+    } else {
+      args.push("-an");
+    }
+    args.push(
       "-output_ts_offset", String(startSec),
-      "-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod",
+      "-f", "hls", "-hls_time", String(SEG_TIME), "-hls_playlist_type", "vod",
       "-hls_flags", "independent_segments",
       "-hls_key_info_file", rt.keyInfo,
       "-hls_segment_filename", segPattern,
       "-start_number", "0", playlistTmp,
-    ];
+    );
     await runFfmpegSegment(rt, idx, args, { workDir, stallMs: 45000, maxMs: 300000 });
     if (rt.destroyed || rt.cancelledGenerationIdx === idx) throw cancelledError();
     const produced = fs.readdirSync(workDir).filter((x) => x.endsWith(".ts")).sort();
@@ -645,29 +519,52 @@ async function generateSegment(db, rt, idx) {
 
 function probeSource(rt) {
   return new Promise((resolve) => {
-    if (!rt.sourceUrl) return resolve(0);
+    if (!rt.sourceUrl) return resolve(null);
     const child = spawn(config.paths.ffprobe, [
       "-hide_banner", "-loglevel", "error",
-      "-probesize", "5M", "-analyzeduration", "5M",
-      "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height",
+      "-probesize", "2M", "-analyzeduration", "2M",
+      "-read_intervals", "%+12",
+      "-show_frames",
+      "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height:frame=media_type,key_frame,best_effort_timestamp_time",
       "-of", "json", rt.sourceUrl,
     ], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
-    const timer = setTimeout(() => {
+    let settled = false;
+    let timer;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(value);
+    };
+    timer = setTimeout(() => {
       try { child.kill("SIGKILL"); } catch (_) {}
-      resolve(rt.expectedDuration || 0);
-    }, 30000);
-    child.stdout.on("data", (d) => { out += d.toString(); });
-    child.on("error", () => { clearTimeout(timer); resolve(rt.expectedDuration || 0); });
+      finish(null);
+    }, 12000);
+    child.stdout.on("data", (d) => {
+      out += d.toString();
+      if (out.length > 2 * 1024 * 1024) {
+        try { child.kill("SIGKILL"); } catch (_) {}
+        finish(null);
+      }
+    });
+    child.on("error", () => finish(null));
     child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code !== 0) return resolve(rt.expectedDuration || 0);
+      if (code !== 0) return finish(null);
       try {
         const j = JSON.parse(out);
-        const d = Number(j.format && j.format.duration);
-        resolve(Number.isFinite(d) && d > 0 ? d : (rt.expectedDuration || 0));
+        const duration = Number(j.format && j.format.duration);
+        const keyframeTimes = (Array.isArray(j.frames) ? j.frames : [])
+          .filter((frame) => frame.media_type === "video" && Number(frame.key_frame) === 1)
+          .map((frame) => Number(frame.best_effort_timestamp_time))
+          .filter(Number.isFinite);
+        finish({
+          duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+          streams: Array.isArray(j.streams) ? j.streams : [],
+          keyframeTimes,
+        });
       } catch (_) {
-        resolve(rt.expectedDuration || 0);
+        finish(null);
       }
     });
   });
@@ -686,7 +583,7 @@ async function setDuration(db, rt, duration) {
 
 async function createStream(
   db,
-  { magnet, torrentBuffer, title, userId, itemKey = null, startPosition = 0, durationSec = 0, wantedEpisode = 0, wantedSeason = 0 }
+  { magnet, torrentBuffer, title, userId, itemKey = null, startPosition = 0, durationSec = 0, wantedEpisode = 0, wantedSeason = 0, clientCapabilities = null }
 ) {
   if (!magnet && !torrentBuffer) throw httpErr(400, "magnet or torrent file required");
   if (magnet && !/^magnet:\?xt=urn:btih:/i.test(String(magnet).trim())) throw httpErr(400, "invalid magnet link");
@@ -762,6 +659,9 @@ async function createStream(
     ready: false,
     duration: 0,
     expectedDuration,
+    clientCapabilities,
+    probe: null,
+    codecProfile: null,
     segmentCount: 0,
     segmentDurations: new Map(),
     currentPosition: startPos,
@@ -790,7 +690,7 @@ async function createStream(
     torrent = c.add(input, {
       store: BoundedChunkStore,
       storeOpts: {
-        maxBytes: SOURCE_CACHE_BYTES,
+        maxBytes: 24 * 1024 * 1024,
         getProtected: () => rt.protectedPieces,
         onEvict: (pieceIndex) => resetTorrentPiece(rt, pieceIndex),
         onStore: (store) => { rt.chunkStore = store; },
@@ -861,7 +761,9 @@ async function createStream(
       try { for (const p of rt.protectedPieces) torrent.select(p, p, true); } catch (_) {}
       const probed = await probeSource(rt);
       if (rt.destroyed || torrent.destroyed) return;
-      const dur = probed || expectedDuration || 0;
+      rt.probe = probed;
+      rt.codecProfile = selectCodecProfile(probed, clientCapabilities, SEG_TIME);
+      const dur = (probed && probed.duration) || expectedDuration || 0;
       if (dur > 0) {
         await setDuration(db, rt, dur);
       } else {
@@ -1105,16 +1007,15 @@ async function destroyStream(db, id, keepRow) {
     runtime.delete(id);
   }
   try { fs.rmSync(path.join(TMP_ROOT, id), { recursive: true, force: true }); } catch (_) {}
-  try { await db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE id=?").run(Date.now(), id); } catch (_) {}
+  await db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE id=?").run(Date.now(), id);
   if (keepRow === false) {
-    try { await db.prepare("DELETE FROM stream_sessions WHERE id=?").run(id); } catch (_) {}
+    await db.prepare("DELETE FROM stream_sessions WHERE id=?").run(id);
   }
 }
 
 async function sweep(db) {
   const cutoff = Date.now() - 30000;
-  let rows = [];
-  try { rows = await db.prepare("SELECT id FROM stream_sessions WHERE status='active' AND last_seen<?").all(cutoff); } catch (_) {}
+  const rows = await db.prepare("SELECT id FROM stream_sessions WHERE status='active' AND last_seen<?").all(cutoff);
   for (const r of rows) {
     const rt = runtime.get(r.id);
     // A stream that is actively encoding a segment, has queued work, or was
@@ -1127,25 +1028,56 @@ async function sweep(db) {
         // Refresh the persisted clock only. Do not touch rt.lastSeen here, or a
         // stream that is merely alive-in-DB would keep re-arming itself forever
         // and never be reaped after the client actually leaves.
-        try { await db.prepare("UPDATE stream_sessions SET last_seen=? WHERE id=?").run(Date.now(), r.id); } catch (_) {}
+        await db.prepare("UPDATE stream_sessions SET last_seen=? WHERE id=?").run(Date.now(), r.id);
         continue;
       }
     }
     await destroyStream(db, r.id);
   }
-  let errRows = [];
-  try { errRows = await db.prepare("SELECT id FROM stream_sessions WHERE status='error' AND last_seen<?").all(Date.now() - 600000); } catch (_) {}
+  const errRows = await db.prepare("SELECT id FROM stream_sessions WHERE status='error' AND last_seen<?").all(Date.now() - 600000);
   for (const r of errRows) await destroyStream(db, r.id);
 }
 
 async function cleanupOrphans(db) {
+  fs.mkdirSync(TMP_ROOT, { recursive: true });
+  for (const name of fs.readdirSync(TMP_ROOT)) {
+    if (!runtime.has(name)) fs.rmSync(path.join(TMP_ROOT, name), { recursive: true, force: true });
+  }
+  await db.prepare("UPDATE stream_sessions SET status='ended' WHERE status='active'").run();
+}
+
+async function shutdown(db) {
+  const ids = [...runtime.keys()];
+  const children = [...new Set([...runtime.values()].flatMap((rt) => [rt.activeFfmpeg, rt.legacyChild]).filter(Boolean))];
+  const childrenClosed = Promise.all(children.map((child) => {
+    if (child.exitCode != null || child.signalCode != null) return Promise.resolve();
+    return new Promise((resolve) => child.once("close", resolve));
+  }));
+
+  const errors = [];
+  const destroyed = await Promise.allSettled(ids.map((id) => destroyStream(db, id)));
+  for (const result of destroyed) {
+    if (result.status === "rejected") errors.push(result.reason);
+  }
+
+  await childrenClosed;
   try {
-    fs.mkdirSync(TMP_ROOT, { recursive: true });
-    for (const name of fs.readdirSync(TMP_ROOT)) {
-      if (!runtime.has(name)) fs.rmSync(path.join(TMP_ROOT, name), { recursive: true, force: true });
+    await db.prepare("UPDATE stream_sessions SET status='ended', last_seen=? WHERE status='active'").run(Date.now());
+  } catch (error) {
+    errors.push(error);
+  }
+
+  if (client) {
+    const torrentClient = client;
+    client = null;
+    try {
+      await new Promise((resolve, reject) => torrentClient.destroy((error) => error ? reject(error) : resolve()));
+    } catch (error) {
+      errors.push(error);
     }
-  } catch (_) {}
-  try { await db.prepare("UPDATE stream_sessions SET status='ended' WHERE status='active'").run(); } catch (_) {}
+  }
+
+  if (errors.length) throw new AggregateError(errors, "One or more streams could not be fully shut down");
 }
 
 async function generateLegacyChunk(db, rt, idx) {
@@ -1279,7 +1211,7 @@ function setLimits(maxSessions, maxEncodes) {
   const me = parseInt(maxEncodes, 10);
   if (Number.isFinite(me)) MAX_ENCODES = Math.min(8, Math.max(1, me));
 }
-module.exports = {
+export default {
   createStream,
   destroyStream,
   validateToken,
@@ -1295,6 +1227,7 @@ module.exports = {
   statusOf,
   sweep,
   cleanupOrphans,
+  shutdown,
   checkRate,
   setLimits,
   ensureLegacyChunk,
