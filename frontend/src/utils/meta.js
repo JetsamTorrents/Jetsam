@@ -83,7 +83,6 @@ export function itemJsonLd(item, canonicalUrl) {
     url: canonicalUrl || window.location.href,
     genre: item.genres && item.genres.length ? item.genres : undefined,
     datePublished: item.year ? String(item.year) : undefined,
-    aggregateRating: item.rating ? { "@type": "AggregateRating", ratingValue: Number(item.rating), reviewCount: 1 } : undefined,
     numberOfEpisodes: item.episodeList && item.episodeList.length ? item.episodeList.length : undefined,
   };
 }
