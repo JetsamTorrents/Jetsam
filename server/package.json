@@ -30,5 +30,8 @@
   "overrides": {
     "ip": "file:vendor/ip"
   },
-  "type": "module"
+  "type": "module",
+  "allowScripts": {
+    "node-datachannel@0.32.3": true
+  }
 }
