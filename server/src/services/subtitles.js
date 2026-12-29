@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const zlib = require("zlib");
-const config = require("../config");
+
+import zlib from "node:zlib";
+import config from "../config/index.js";
+
 
 const UA = config.integrations.openSubtitlesUserAgent;
 const RPC_URL = "https://api.opensubtitles.org/xml-rpc";
@@ -692,4 +694,4 @@ async function getSubtitleVtt(id) {
   if (vttCache.size > 100) vttCache.delete(vttCache.keys().next().value);
   return vtt;
 }
-module.exports = { searchSubtitles, getSubtitleVtt, srtToVtt, subtitleCatSearch };
+export default { searchSubtitles, getSubtitleVtt, srtToVtt, subtitleCatSearch };

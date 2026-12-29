@@ -1,14 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const {
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
   assetNameFor,
   binaryEntriesFor,
   safeArchiveEntry,
   selectReleaseAsset,
-} = require("../src/services/mediaTools");
+} from "../src/services/mediaTools.js";
 
 test("FFmpeg archive selection supports Linux x86-64 and ARM64", () => {
   assert.equal(assetNameFor("linux", "x64"), "ffmpeg-master-latest-linux64-gpl.tar.xz");

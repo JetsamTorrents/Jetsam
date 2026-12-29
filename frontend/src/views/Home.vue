@@ -328,10 +328,28 @@ const rows = computed(() => {
   const movies = data.value.movies || [];
   if (movies.length) {
     out.push({ title: t("homeTrending"), anchor: "movies", more: "/browse/movie", items: movies.slice(0, 16) });
-    for (const g of ["Action", "Adventure", "Sci-Fi", "Drama", "Comedy", "Thriller", "Horror", "Animation", "Crime", "Fantasy"]) {
-      const items = movies.filter((m) => (m.genres || []).includes(g));
-      if (items.length >= 4) out.push({ title: g, anchor: g.toLowerCase(), items });
-    }
+  }
+  // The API builds genre shelves from the full cached catalogue, not just the
+  // small trending payload. Using those shelves avoids repeating the same
+  // first-page titles across every genre rail.
+  const seenGenreRails = new Set();
+  for (const rail of Array.isArray(data.value.genreRows) ? data.value.genreRows : []) {
+    const seenItems = new Set();
+    const items = (rail.items || []).filter((item) => {
+      if (!item?.publicId || seenItems.has(item.publicId)) return false;
+      seenItems.add(item.publicId);
+      return true;
+    });
+    const signature = items.map((item) => item.publicId).join("|");
+    if (!rail.genre || items.length < 4 || !signature || seenGenreRails.has(signature)) continue;
+    seenGenreRails.add(signature);
+    const anchor = String(rail.genre).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    out.push({
+      title: rail.genre,
+      anchor,
+      more: `/browse/movie?genre=${encodeURIComponent(rail.genre)}`,
+      items,
+    });
   }
   if (data.value.tv?.length) out.push({ title: t("navTv"), anchor: "tv", more: "/browse/tv", items: data.value.tv });
   if (data.value.anime?.length) out.push({ title: t("navAnime"), anchor: "anime", more: "/browse/anime", items: data.value.anime });

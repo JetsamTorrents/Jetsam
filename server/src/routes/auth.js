@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
-module.exports = function registerAuthRoutes(app, context) {
+export default function registerAuthRoutes(app, context) {
   const { base32Encode, clearSessionCookie, consumeRecoveryCode, crypto, currentTokenHash, currentUser, db, filterKidsRows, getSetting, hashPassword, isBannedUser, kidsModeGuard, logActivity, loginChallenges, makeRecoveryCodes, makeSession, parseCookies, publicUser, rateLimit, requireAuth, requireHttpsForAuth, setSessionCookie, sha256, storeRecoveryCodes, verifyPassword, verifyTotp } = context;
 
 app.post("/api/auth/register", requireHttpsForAuth, async (req, res) => {

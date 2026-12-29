@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
-
-module.exports = function registerSystemRoutes(app, context) {
+export default function registerSystemRoutes(app, context) {
   const { getSetting } = context;
 
 app.get("/api/health", (req, res) => res.json({ ok: true, time: Date.now() }));

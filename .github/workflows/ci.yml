@@ -34,6 +34,8 @@ jobs:
         working-directory: frontend
       - run: npm audit --audit-level=high
         working-directory: frontend
+      - run: npm run check:i18n
+        working-directory: frontend
       - run: npm run build
         working-directory: frontend
 
@@ -44,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [22, 24]
+        node-version: [22.14.0, 24]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,3 +65,21 @@ jobs:
         working-directory: server
       - run: npm test
         working-directory: server
+
+  deployment:
+    name: Deployment targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash -n ops/jetsam-auto-deploy.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - run: npm audit --audit-level=high
+      - run: npm test
+      - run: npm run build
+      - run: npx wrangler deploy --dry-run

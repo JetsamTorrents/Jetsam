@@ -1,0 +1,15 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/config-schema.json",
+  "name": "jetsam-frontend",
+  "main": "./cloudflare/worker.js",
+  "compatibility_date": "2026-12-28",
+  "workers_dev": true,
+  "vars": {
+    "JETSAM_API_ORIGIN": "https://jetsam.of.to"
+  },
+  "assets": {
+    "directory": "./frontend/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api", "/api/*", "/watch/*", "/show/*", "/sitemap.xml"]
+  }
+}

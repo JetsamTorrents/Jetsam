@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-"use strict";
 
-const os = require("node:os");
+import os from "node:os";
 
-module.exports = function registerAdminRoutes(app, context) {
+export default function registerAdminRoutes(app, context) {
   const { adminGuards, adminPublicUser, adminSettingsPayload, adminUserRow, applyRuntimeSettings, catalog, db, destroyUserStreams, hashPassword, invalidateAllKidsMode, ipMatchesBlock, isAdminUser, logActivity, normalizePartyCode, parseCookies, partyEnd, partyGet, sessionDays, setSetting, sha256, streams } = context;
 
 app.get("/api/admin/overview", ...adminGuards, async (req, res) => {

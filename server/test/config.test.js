@@ -1,16 +1,20 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const assert = require('node:assert/strict');
-const path = require('node:path');
-const { spawnSync } = require('node:child_process');
-const test = require('node:test');
 
-const configPath = path.resolve(__dirname, '../src/config');
-const projectRoot = path.resolve(__dirname, '../..');
+import assert from "node:assert/strict";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+
+const configPath = fileURLToPath(new URL('../src/config/index.js', import.meta.url));
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 function loadConfig(overrides = {}) {
   const result = spawnSync(process.execPath, [
+    '--input-type=module',
     '-e',
-    'process.stdout.write(JSON.stringify(require(process.argv[1])))',
+    'const { default: config } = await import(process.argv[1]); process.stdout.write(JSON.stringify(config))',
     configPath,
   ], {
     encoding: 'utf8',
@@ -64,4 +68,15 @@ test('runtime paths and origins can be overridden', () => {
   assert.equal(config.paths.ffprobe, 'ffprobe');
   assert.equal(config.publicUrl, 'https://media.example');
   assert.deepEqual(config.corsOrigins, ['https://app.example', 'https://admin.example']);
+});
+test('database pools use conservative defaults and allow explicit sizing', () => {
+  const defaults = loadConfig();
+  assert.deepEqual(defaults.database.pool, { min: 1, max: 4, queueLimit: 8 });
+
+  const tuned = loadConfig({
+    JETSAM_DATABASE_POOL_MIN: '2',
+    JETSAM_DATABASE_POOL_MAX: '6',
+    JETSAM_DATABASE_QUEUE_LIMIT: '12',
+  });
+  assert.deepEqual(tuned.database.pool, { min: 2, max: 6, queueLimit: 12 });
 });

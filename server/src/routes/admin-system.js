@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-const fs = require('node:fs');
-const path = require('node:path');
-const os = require('node:os');
-const { execFile } = require('node:child_process');
 
-module.exports = function registerAdminSystemRoutes(app, {
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { execFile } from "node:child_process";
+
+
+export default function registerAdminSystemRoutes(app, {
   adminGuards,
   config,
   db,

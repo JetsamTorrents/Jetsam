@@ -7,6 +7,51 @@
         <router-link to="/" class="browse-back"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Jetsam</router-link>
       </div>
 
+      <div class="browse-filters" aria-label="Catalogue filters">
+        <label>
+          <span>Genre</span>
+          <select v-model="genre" @change="reset">
+            <option value="">All genres</option>
+            <option v-for="value in genres" :key="value" :value="value">{{ value }}</option>
+          </select>
+        </label>
+        <label>
+          <span>Decade</span>
+          <select v-model="decade" @change="reset">
+            <option value="">Any decade</option>
+            <option value="2020">2020s</option>
+            <option value="2010">2010s</option>
+            <option value="2000">2000s</option>
+            <option value="1990">1990s</option>
+            <option value="1980">1980s</option>
+            <option value="1970">1970s</option>
+            <option value="1960">1960s</option>
+            <option value="1950">1950s</option>
+            <option value="1940">1940s</option>
+            <option value="1930">1930s</option>
+            <option value="1920">1920s</option>
+          </select>
+        </label>
+        <label>
+          <span>Minimum rating</span>
+          <select v-model="minRating" @change="reset">
+            <option value="0">Any rating</option>
+            <option value="6">6.0+</option>
+            <option value="7">7.0+</option>
+            <option value="8">8.0+</option>
+          </select>
+        </label>
+        <label>
+          <span>Sort</span>
+          <select v-model="sort" @change="reset">
+            <option value="updated">Recently updated</option>
+            <option value="year">Release year</option>
+            <option value="rating">Top rated</option>
+            <option value="title">A-Z</option>
+          </select>
+        </label>
+      </div>
+
       <div class="center-status" v-if="loading && !items.length">
         <div class="spinner"></div>
         <p>{{ t("homeLoading") }}</p>
@@ -79,6 +124,13 @@ const kind = computed(() => {
 const title = computed(() =>
   kind.value === "tv" ? t("navTv") : kind.value === "anime" ? t("navAnime") : t("navMovies")
 );
+const genres = ["Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller", "War", "Western"];
+const genre = ref(String(route.query.genre || ""));
+const decade = ref(String(route.query.decade || ""));
+const allowedSorts = ["updated", "year", "rating", "title"];
+const sort = ref(allowedSorts.includes(String(route.query.sort || "")) ? String(route.query.sort) : "updated");
+const allowedRatings = ["0", "6", "7", "8"];
+const minRating = ref(allowedRatings.includes(String(route.query.rating || "")) ? String(route.query.rating) : "0");
 
 function itemPath(item) {
   const id = item?.publicId || "";
@@ -116,7 +168,7 @@ function posterStyle(item) {
 
 async function loadMore(force = false) {
   if (loading.value && !force) return;
-  if (!hasMore.value && items.value.length) return;
+  if (!hasMore.value) return;
   loading.value = true;
   error.value = "";
   const next = page.value + 1;
@@ -125,7 +177,16 @@ async function loadMore(force = false) {
   activeController = controller;
   const timeout = setTimeout(() => controller.abort(), 20000);
   try {
-    const r = await fetch(`/api/catalog/browse?kind=${encodeURIComponent(kind.value)}&page=${next}&limit=48`, {
+    const params = new URLSearchParams({
+      kind: kind.value,
+      page: String(next),
+      limit: "48",
+      sort: sort.value,
+    });
+    if (genre.value) params.set("genre", genre.value);
+    if (decade.value) params.set("decade", decade.value);
+    if (minRating.value !== "0") params.set("rating", minRating.value);
+    const r = await fetch(`/api/catalog/browse?${params.toString()}`, {
       credentials: "include",
       cache: "no-store",
       signal: controller.signal,
@@ -175,9 +236,10 @@ function reset() {
   hasMore.value = true;
   error.value = "";
   loading.value = true;
+  const selected = [genre.value, decade.value ? `${decade.value}s` : "", minRating.value !== "0" ? `${minRating.value}.0+` : ""].filter(Boolean);
   setPageMeta({
-    title: title.value,
-    description: `Browse all ${title.value.toLowerCase()} on Jetsam.`,
+    title: selected.length ? `${selected.join(" ")} ${title.value}` : title.value,
+    description: `Browse ${selected.join(" ") || "all"} ${title.value.toLowerCase()} on Jetsam, sorted by ${sort.value}.`,
     url: window.location.href,
     robots: "noindex,follow",
   });
@@ -185,7 +247,17 @@ function reset() {
   loadMore(true).then(() => { if (generation === requestGeneration) observeSentinel(); });
 }
 
-watch(() => route.params.kind, reset);
+watch(
+  () => [route.params.kind, route.query.genre, route.query.decade, route.query.sort, route.query.rating],
+  ([, nextGenre, nextDecade, nextSort, nextRating], previous) => {
+    if (!previous) return;
+    genre.value = String(nextGenre || "");
+    decade.value = String(nextDecade || "");
+    sort.value = allowedSorts.includes(String(nextSort || "")) ? String(nextSort) : "updated";
+    minRating.value = allowedRatings.includes(String(nextRating || "")) ? String(nextRating) : "0";
+    reset();
+  }
+);
 onMounted(reset);
 onUnmounted(() => { if (observer) observer.disconnect(); });
 </script>
@@ -197,6 +269,10 @@ onUnmounted(() => { if (observer) observer.disconnect(); });
 .browse-head h1 { font-size: clamp(26px, 4vw, 40px); font-weight: 900; margin: 0; }
 .browse-back { color: rgba(255,255,255,0.7); text-decoration: none; font-weight: 700; font-size: 14px; white-space: nowrap; }
 .browse-back:hover { color: #05d9e8; }
+.browse-filters { display: flex; flex-wrap: wrap; gap: 12px; margin: -8px 0 24px; }
+.browse-filters label { display: grid; gap: 6px; color: rgba(255,255,255,0.62); font-size: 12px; font-weight: 700; }
+.browse-filters select { min-width: 145px; border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; padding: 10px 12px; background: #15151b; color: #fff; font: inherit; font-size: 14px; }
+.browse-filters select:focus-visible { outline: 2px solid #8b5cf6; outline-offset: 2px; }
 .browse-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 18px; }
 .browse-grid .card { min-width: 0; }
 .browse-sentinel { height: 1px; }
