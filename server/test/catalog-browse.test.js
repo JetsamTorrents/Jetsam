@@ -85,12 +85,14 @@ test('browse applies genre, decade, and sort before paginating cached rows', asy
   const row = { ...cachedMovie(77), genres: JSON.stringify(['Action', 'Adventure']), year: 2024, rating: 8.4 };
   const db = {
     prepare(sql) {
-      capturedSql = sql;
       return {
         async all(...args) {
-          capturedArgs = args;
           if (sql.includes('FROM dmca_suppressions')) return [];
-          if (sql.includes('FROM catalog_cache')) return [row];
+          if (sql.includes('FROM catalog_cache')) {
+            capturedSql = sql;
+            capturedArgs = args;
+            return [row];
+          }
           throw new Error('Unexpected query: ' + sql);
         },
       };
