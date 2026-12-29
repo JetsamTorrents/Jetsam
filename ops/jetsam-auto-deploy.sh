@@ -81,14 +81,15 @@ git -C "$REPO_DIR" checkout -q "$DEPLOY_BRANCH"
 git -C "$REPO_DIR" reset --hard "$TARGET"
 CHANGED="$(git -C "$REPO_DIR" diff --name-only "$CURRENT" "$TARGET")"
 RUNTIME_CHANGED=0
+DEPENDENCIES_CHANGED=0
 while IFS= read -r path; do
   [[ -z "$path" ]] && continue
   case "$path" in
     frontend/src/*|frontend/public/*|frontend/index.html|frontend/vite.config.*|frontend/package.json|frontend/package-lock.json|server/src/*)
       RUNTIME_CHANGED=1 ;;
     server/package.json|server/package-lock.json)
-      log "Backend dependencies changed; use a reviewed dependency rollout."
-      exit 1 ;;
+      RUNTIME_CHANGED=1
+      DEPENDENCIES_CHANGED=1 ;;
     README*|LICENSE*|docs/*|ops/*|.github/*|server/test/*|frontend/.env.example|server/.env.example|api/*|vercel.json|wrangler.jsonc|cloudflare/*|package.json|package-lock.json)
       ;;
     *)
@@ -114,7 +115,26 @@ npm run build
 
 mkdir -p "$APP_DIR/server/src" "$APP_DIR/frontend/src" "$APP_DIR/frontend/public" "$APP_DIR/frontend/dist"
 BACKUP="$BACKUP_DIR/jetsam-$(date -u +%Y%m%dT%H%M%SZ)-$CURRENT"
-mkdir -p "$BACKUP"
+mkdir -p "$BACKUP" "$APP_DIR/server"
+if [[ "$DEPENDENCIES_CHANGED" -eq 1 ]]; then
+  if [[ -f "$APP_DIR/server/package.json" ]]; then
+    cp -a "$APP_DIR/server/package.json" "$BACKUP/server-package.json"
+    touch "$BACKUP/server-package-json-present"
+  else
+    touch "$BACKUP/server-package-json-absent"
+  fi
+  if [[ -f "$APP_DIR/server/package-lock.json" ]]; then
+    cp -a "$APP_DIR/server/package-lock.json" "$BACKUP/server-package-lock.json"
+    touch "$BACKUP/server-package-lock-present"
+  else
+    touch "$BACKUP/server-package-lock-absent"
+  fi
+  if [[ -d "$APP_DIR/server/node_modules" ]]; then
+    touch "$BACKUP/server-node-modules-present"
+  else
+    touch "$BACKUP/server-node-modules-absent"
+  fi
+fi
 rsync -a --delete "$APP_DIR/server/src/" "$BACKUP/server-src/"
 rsync -a --delete "$APP_DIR/frontend/src/" "$BACKUP/frontend-src/"
 rsync -a --delete "$APP_DIR/frontend/public/" "$BACKUP/frontend-public/"
@@ -137,10 +157,44 @@ rollback() {
   else
     rm -f "$APP_DIR/frontend/index.html"
   fi
+  if [[ "$DEPENDENCIES_CHANGED" -eq 1 ]]; then
+    if [[ -d "$BACKUP/server-node_modules" ]]; then
+      rm -rf "$APP_DIR/server/node_modules" || true
+      mv "$BACKUP/server-node_modules" "$APP_DIR/server/node_modules" || true
+    elif [[ -f "$BACKUP/server-node_modules-absent" ]]; then
+      rm -rf "$APP_DIR/server/node_modules" || true
+    fi
+    if [[ -f "$BACKUP/server-package-json-present" ]]; then
+      cp -a "$BACKUP/server-package.json" "$APP_DIR/server/package.json" || true
+    elif [[ -f "$BACKUP/server-package-json-absent" ]]; then
+      rm -f "$APP_DIR/server/package.json" || true
+    fi
+    if [[ -f "$BACKUP/server-package-lock-present" ]]; then
+      cp -a "$BACKUP/server-package-lock.json" "$APP_DIR/server/package-lock.json" || true
+    elif [[ -f "$BACKUP/server-package-lock-absent" ]]; then
+      rm -f "$APP_DIR/server/package-lock.json" || true
+    fi
+  fi
   restart_app || true
   exit "$rc"
 }
 trap rollback ERR
+
+if [[ "$DEPENDENCIES_CHANGED" -eq 1 ]]; then
+  # Install and test in the isolated checkout first. Swap the complete
+  # node_modules tree only after validation, keeping the previous tree in the
+  # deployment backup until the restarted service passes its health check.
+  if [[ ! -d "$REPO_DIR/server/node_modules" ]]; then
+    log "Staged server node_modules are missing; refusing dependency rollout."
+    exit 1
+  fi
+  if [[ -d "$APP_DIR/server/node_modules" ]]; then
+    mv "$APP_DIR/server/node_modules" "$BACKUP/server-node_modules"
+  fi
+  cp -a "$REPO_DIR/server/package.json" "$APP_DIR/server/package.json"
+  cp -a "$REPO_DIR/server/package-lock.json" "$APP_DIR/server/package-lock.json"
+  mv "$REPO_DIR/server/node_modules" "$APP_DIR/server/node_modules"
+fi
 
 rsync -a --delete "$REPO_DIR/server/src/" "$APP_DIR/server/src/"
 rsync -a --delete "$REPO_DIR/frontend/src/" "$APP_DIR/frontend/src/"
@@ -165,4 +219,7 @@ fi
 printf '%s\n' "$TARGET" > "$DEPLOYED_SHA_FILE.tmp"
 mv -f "$DEPLOYED_SHA_FILE.tmp" "$DEPLOYED_SHA_FILE"
 trap - ERR
+if [[ "$DEPENDENCIES_CHANGED" -eq 1 ]]; then
+  rm -rf "$BACKUP/server-node_modules"
+fi
 log "Deployed $TARGET successfully."
