@@ -247,6 +247,7 @@ export default function registerMediaRoutes(app, context) {
         durationSec,
         wantedEpisode,
         wantedSeason,
+        clientCapabilities: req.body.clientCapabilities,
       });
       res.status(201).json({
         sessionId: s.id,
