@@ -24,12 +24,16 @@ function hasSegmentAlignedKeyframes(times, segmentTime = 2) {
   if (sorted.length < 3) return false;
   const origin = sorted[0];
   const tolerance = Math.max(0.12, segmentTime * 0.075);
-  const sample = sorted.slice(0, 7);
-  for (let i = 1; i < sample.length; i += 1) {
-    const elapsed = sample[i] - origin;
-    const steps = Math.round(elapsed / segmentTime);
-    if (steps < 1 || Math.abs(elapsed - steps * segmentTime) > tolerance) return false;
-    if (elapsed - (sample[i - 1] - origin) > segmentTime + tolerance) return false;
+  if (Math.abs(origin) > tolerance) return false;
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] - sorted[i - 1] > segmentTime + tolerance) return false;
+  }
+  const completeBoundaries = Math.floor((sorted[sorted.length - 1] - origin) / segmentTime);
+  if (completeBoundaries < 2) return false;
+  for (let boundary = 1; boundary <= completeBoundaries; boundary += 1) {
+    const target = origin + boundary * segmentTime;
+    const nearest = sorted.reduce((best, time) => Math.abs(time - target) < Math.abs(best - target) ? time : best, sorted[0]);
+    if (Math.abs(nearest - target) > tolerance) return false;
   }
   return true;
 }
