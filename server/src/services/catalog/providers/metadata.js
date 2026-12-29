@@ -51,6 +51,298 @@ function createMetadataProviders({
     }
   }
 
+
+  // IMDb's public suggestion endpoint is undocumented. Treat it as a best-effort
+  // title resolver only: exact normalized title + compatible media type/year.
+  const imdbSuggestionCache = new Map();
+  async function imdbSuggestionMeta(titleOrId, year, kind = "movie") {
+    const clean = String(titleOrId || "").trim();
+    if (!clean) return null;
+    const isId = /^tt\d{7,10}$/i.test(clean);
+    const cacheKey = kind + ":" + normalizeName(clean) + ":" + (year || "");
+    const cached = imdbSuggestionCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < (cached.value ? 12 : 2) * 3600000) return cached.value;
+    const bucket = isId ? "t" : ((clean.match(/[a-z0-9]/i) || ["x"])[0].toLowerCase());
+    try {
+      const response = await fetchJson(
+        "https://v2.sg.media-imdb.com/suggestion/" + bucket + "/" + encodeURIComponent(clean) + ".json",
+        { timeout: 7000 },
+      );
+      const allowed = kind === "tv"
+        ? new Set(["tvSeries", "tvMiniSeries", "tvMovie"])
+        : new Set(["movie", "tvMovie"]);
+      const target = normalizeName(clean);
+      const candidates = (Array.isArray(response && response.d) ? response.d : [])
+        .filter((entry) => entry && /^tt\d{7,10}$/i.test(String(entry.id || "")) && allowed.has(entry.qid))
+        .map((entry) => {
+          const entryId = String(entry.id || "").toLowerCase();
+          const name = normalizeName(entry.l || "");
+          let score = isId
+            ? (entryId === clean.toLowerCase() ? 100 : 0)
+            : (name === target ? 100 : 0);
+          const candidateYear = Number(entry.y) || null;
+          if (year && candidateYear) {
+            const difference = Math.abs(Number(year) - candidateYear);
+            if (difference > 2) score = 0;
+            else if (difference === 1) score -= 5;
+          }
+          return { entry, score, candidateYear };
+        })
+        .sort((a, b) => b.score - a.score);
+      const best = candidates[0];
+      if (!best || best.score < 90) {
+        imdbSuggestionCache.set(cacheKey, { at: Date.now(), value: null });
+        return null;
+      }
+      const meta = {
+        imdbId: String(best.entry.id),
+        poster: best.entry.i && /^https:\/\//i.test(String(best.entry.i.imageUrl || "")) ? best.entry.i.imageUrl : null,
+        year: best.candidateYear,
+        cast: String(best.entry.s || "").split(/,\s*/).map((value) => value.trim()).filter(Boolean),
+        imdbType: best.entry.qid || null,
+      };
+      imdbSuggestionCache.set(cacheKey, { at: Date.now(), value: meta });
+      return meta;
+    } catch (_) {
+      imdbSuggestionCache.set(cacheKey, { at: Date.now(), value: null });
+      return null;
+    }
+  }
+
+  // MediaWiki's public Action API supplies an exact-title summary, page image,
+  // canonical article URL and the linked Wikidata entity without an API key.
+  const wikipediaCache = new Map();
+  async function wikipediaMeta(title, year) {
+    const clean = String(title || "").trim();
+    if (!clean) return null;
+    const key = normalizeName(clean) + ":" + (year || "");
+    const cached = wikipediaCache.get(key);
+    if (cached && Date.now() - cached.at < (cached.value ? 24 : 3) * 3600000) return cached.value;
+    try {
+      const params = new URLSearchParams({
+        action: "query",
+        generator: "search",
+        gsrsearch: clean,
+        gsrnamespace: "0",
+        gsrlimit: "8",
+        prop: "pageimages|pageprops|extracts|info",
+        piprop: "original|thumbnail",
+        pithumbsize: "1280",
+        exintro: "1",
+        explaintext: "1",
+        inprop: "url",
+        format: "json",
+        formatversion: "2",
+      });
+      const response = await fetchJson("https://en.wikipedia.org/w/api.php?" + params, { timeout: 7000 });
+      const pages = Array.isArray(response && response.query && response.query.pages)
+        ? response.query.pages : Object.values((response && response.query && response.query.pages) || {});
+      const target = normalizeName(clean);
+      const matches = pages.map((page) => {
+        const titleWithoutDisambiguator = String(page.title || "").replace(/\s+\([^)]*\)\s*$/, "");
+        const exact = normalizeName(titleWithoutDisambiguator) === target;
+        const pageYear = Number((String(page.title || "").match(/\b(19|20)\d{2}\b/) || [])[0]) || null;
+        if (year && pageYear && Math.abs(Number(year) - pageYear) > 1) return null;
+        return exact ? { page, pageYear } : null;
+      }).filter(Boolean);
+      const best = matches[0];
+      if (!best) {
+        wikipediaCache.set(key, { at: Date.now(), value: null });
+        return null;
+      }
+      const page = best.page;
+      const image = page.original || page.thumbnail || null;
+      const imageUrl = image && /^https:\/\//i.test(String(image.source || "")) ? image.source : null;
+      const ratio = image && Number(image.width) > 0 && Number(image.height) > 0
+        ? Number(image.width) / Number(image.height) : 0;
+      const meta = {
+        overview: stripHtml(page.extract).slice(0, 6000),
+        poster: imageUrl && ratio > 0 && ratio < 1.15 ? imageUrl : null,
+        backdrop: imageUrl && ratio >= 1.15 ? imageUrl : null,
+        wikipediaUrl: /^https:\/\//i.test(String(page.fullurl || "")) ? page.fullurl : null,
+        wikidataId: page.pageprops && /^Q\d+$/.test(String(page.pageprops.wikibase_item || ""))
+          ? page.pageprops.wikibase_item : null,
+        year: best.pageYear,
+      };
+      wikipediaCache.set(key, { at: Date.now(), value: meta });
+      return meta;
+    } catch (_) {
+      wikipediaCache.set(key, { at: Date.now(), value: null });
+      return null;
+    }
+  }
+
+  // Wikidata is a keyless structured-data fallback keyed by the IMDb external ID.
+  // Keep the query narrow and cache both hits and misses to avoid hammering WDQS.
+  const wikidataCache = new Map();
+  async function wikidataMeta(imdbId) {
+    const id = String(imdbId || "").trim();
+    if (!/^tt\d{7,10}$/i.test(id)) return null;
+    const cached = wikidataCache.get(id);
+    if (cached && Date.now() - cached.at < (cached.value ? 24 : 6) * 3600000) return cached.value;
+    const query = [
+      "SELECT ?item ?itemLabel ?itemDescription ?image ?logo ?banner ?publicationDate ?duration ?genreLabel ?countryLabel ?directorLabel WHERE {",
+      '?item wdt:P345 "' + id + '".',
+      "OPTIONAL { ?item wdt:P18 ?image. }",
+      "OPTIONAL { ?item wdt:P154 ?logo. }",
+      "OPTIONAL { ?item wdt:P948 ?banner. }",
+      "OPTIONAL { ?item wdt:P577 ?publicationDate. }",
+      "OPTIONAL { ?item wdt:P2047 ?duration. }",
+      "OPTIONAL { ?item wdt:P136 ?genre. }",
+      "OPTIONAL { ?item wdt:P495 ?country. }",
+      "OPTIONAL { ?item wdt:P57 ?director. }",
+      'SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }',
+      "} LIMIT 8",
+    ].join(" ");
+    const params = new URLSearchParams({ query, format: "json" });
+    try {
+      const response = await fetchJson("https://query-next.wikidata.org/sparql?" + params, {
+        timeout: 9000,
+        headers: { Accept: "application/sparql-results+json" },
+      });
+      const rows = response && response.results && Array.isArray(response.results.bindings)
+        ? response.results.bindings : [];
+      if (!rows.length) {
+        wikidataCache.set(id, { at: Date.now(), value: null });
+        return null;
+      }
+      const first = rows[0];
+      const values = (field) => [...new Set(rows.map((row) => row[field] && row[field].value).filter(Boolean))];
+      const secureUrl = (field) => {
+        const value = first[field] && String(first[field].value || "");
+        return /^https?:\/\//i.test(value) ? value.replace(/^http:/i, "https:") : null;
+      };
+      const entityUrl = String(first.item && first.item.value || "");
+      const entityId = entityUrl.match(/\bQ\d+$/)?.[0] || null;
+      const publication = first.publicationDate && first.publicationDate.value || "";
+      const duration = first.duration && first.duration.value || "";
+      const meta = {
+        wikidataId: entityId,
+        wikidataUrl: entityId ? "https://www.wikidata.org/wiki/" + entityId : null,
+        description: String(first.itemDescription && first.itemDescription.value || "").trim(),
+        poster: secureUrl("image"),
+        logo: secureUrl("logo"),
+        banner: secureUrl("banner"),
+        year: Number(String(publication).match(/\d{4}/)?.[0]) || null,
+        runtime: Number(String(duration).replace(/^\+/, "")) || null,
+        genres: values("genreLabel"),
+        countries: values("countryLabel"),
+        directors: values("directorLabel"),
+      };
+      wikidataCache.set(id, { at: Date.now(), value: meta });
+      return meta;
+    } catch (_) {
+      wikidataCache.set(id, { at: Date.now(), value: null });
+      return null;
+    }
+  }
+
+  async function enrichPublicMetadata(item, kind = "movie") {
+    if (!item || !String(item.title || "").trim()) return false;
+    let changed = false;
+    const assign = (field, value) => {
+      if (value == null || value === "") return;
+      const missing = item[field] == null || item[field] === ""
+        || (Array.isArray(item[field]) && item[field].length === 0);
+      if (missing) {
+        item[field] = value;
+        changed = true;
+      }
+    };
+
+    let imdb = null;
+    if (!item.imdbId || !item.poster) {
+      imdb = await imdbSuggestionMeta(item.imdbId || item.title, item.year, kind).catch(() => null);
+      if (imdb) {
+        assign("imdbId", imdb.imdbId);
+        assign("poster", imdb.poster);
+        assign("year", imdb.year);
+        assign("cast", imdb.cast);
+      }
+    }
+
+    const imdbId = String(item.imdbId || (imdb && imdb.imdbId) || "");
+    const needCinemeta = !item.poster || !item.backdrop || !item.logo || !item.overview
+      || item.rating == null || !item.year || !item.runtime || !(item.genres && item.genres.length);
+    const needWikidata = Boolean(imdbId) && (!item.wikidataId || !item.logo || !item.banner
+      || !item.runtime || !(item.genres && item.genres.length) || !(item.countries && item.countries.length)
+      || !(item.directors && item.directors.length));
+    const needWikipedia = !item.overview || !item.poster || !item.backdrop;
+    const results = await Promise.allSettled([
+      imdbId && needCinemeta ? cinemetaMeta(kind, imdbId) : Promise.resolve(null),
+      imdbId && needWikidata ? wikidataMeta(imdbId) : Promise.resolve(null),
+      needWikipedia ? wikipediaMeta(item.title, item.year) : Promise.resolve(null),
+    ]);
+    const cinemeta = results[0].status === "fulfilled" ? results[0].value : null;
+    const wikidata = results[1].status === "fulfilled" ? results[1].value : null;
+    const wikipedia = results[2].status === "fulfilled" ? results[2].value : null;
+
+    if (cinemeta) {
+      for (const field of ["poster", "backdrop", "logo", "overview", "rating", "year", "runtime", "genres", "imdbId"]) {
+        assign(field, cinemeta[field]);
+      }
+    }
+    if (wikidata) {
+      for (const field of ["wikidataId", "wikidataUrl", "description", "poster", "logo", "banner", "year", "runtime", "genres", "countries", "directors"]) {
+        assign(field, wikidata[field]);
+      }
+      if (!item.overview && wikidata.description) assign("overview", wikidata.description);
+    }
+    if (wikipedia) {
+      for (const field of ["overview", "poster", "backdrop", "wikipediaUrl", "wikidataId", "year"]) {
+        assign(field, wikipedia[field]);
+      }
+    }
+    if (kind === "movie" && config.integrations.tmdbApiKey && (!item.poster || !item.backdrop || !item.overview)) {
+      const tmdb = await tmdbMovieMeta(item.title, item.year).catch(() => null);
+      if (tmdb) {
+        for (const field of ["tmdbId", "imdbId", "poster", "backdrop", "overview", "rating", "year", "runtime", "genres"]) {
+          assign(field, tmdb[field]);
+        }
+      }
+    }
+    return changed;
+  }
+
+  async function tmdbMovieMeta(title, year) {
+    const apiKey = config.integrations.tmdbApiKey;
+    const clean = String(title || "").replace(/\s*\(\d{4}\)\s*$/, "").trim();
+    if (!apiKey || !clean) return null;
+    const cacheKey = `movie:${normalizeName(clean)}:${year || ""}`;
+    const cached = tmdbTvCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 12 * 3600000) return cached.value;
+    const query = new URLSearchParams({ api_key: apiKey, query: clean });
+    if (year) query.set("year", String(year));
+    const search = await fetchJson(`https://api.themoviedb.org/3/search/movie?${query}`, { timeout: 8000 });
+    const target = normalizeName(clean);
+    const candidates = (search.results || []).map((movie) => {
+      const name = normalizeName(movie.title || "");
+      const released = Number(String(movie.release_date || "").slice(0, 4)) || null;
+      let score = name === target ? 100 : 0;
+      if (year && released && Math.abs(Number(year) - released) > 1) score = 0;
+      return { movie, score };
+    }).sort((a, b) => b.score - a.score);
+    const best = candidates[0];
+    if (!best || best.score < 90 || !best.movie.id) {
+      tmdbTvCache.set(cacheKey, { at: Date.now(), value: null });
+      return null;
+    }
+    const details = await fetchJson(`https://api.themoviedb.org/3/movie/${encodeURIComponent(best.movie.id)}?api_key=${encodeURIComponent(apiKey)}&append_to_response=external_ids`, { timeout: 8000 });
+    const meta = {
+      tmdbId: details.id,
+      imdbId: details.imdb_id || (details.external_ids && details.external_ids.imdb_id) || null,
+      poster: details.poster_path ? `https://image.tmdb.org/t/p/w500${details.poster_path}` : null,
+      backdrop: details.backdrop_path ? `https://image.tmdb.org/t/p/w1280${details.backdrop_path}` : null,
+      overview: String(details.overview || "").trim(),
+      rating: Number.isFinite(Number(details.vote_average)) && Number(details.vote_count) >= 10 ? Number(details.vote_average) : null,
+      year: Number(String(details.release_date || "").slice(0, 4)) || null,
+      runtime: Number(details.runtime) || null,
+      genres: (details.genres || []).map((genre) => genre && genre.name).filter(Boolean),
+    };
+    tmdbTvCache.set(cacheKey, { at: Date.now(), value: meta });
+    return meta;
+  }
+
   async function tmdbTvMeta(showTitle, year) {
     const apiKey = config.integrations.tmdbApiKey;
     const clean = String(showTitle || "").trim();
@@ -115,10 +407,13 @@ function createMetadataProviders({
     return value;
   }
 
-  async function tvmazeShowMeta(showTitle) {
+  async function tvmazeShowMeta(showTitle, options = {}) {
     const cacheKey = normalizeName(showTitle);
     const cached = tvmazeShowCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < 12 * 3600000) return cached.value;
+    if (cached && Date.now() - cached.at < 12 * 3600000) {
+      if (options.enrichPublic) await enrichPublicMetadata(cached.value, "tv").catch(() => false);
+      return cached.value;
+    }
     const queries = [];
     const addQuery = (query) => {
       const value = String(query || "").trim();
@@ -206,6 +501,7 @@ function createMetadataProviders({
       if (fanart.logo) meta.logo = fanart.logo;
       if (fanart.banner) meta.banner = fanart.banner;
     }
+    if (options.enrichPublic) await enrichPublicMetadata(meta, "tv").catch(() => false);
     tvmazeShowCache.set(cacheKey, { at: Date.now(), value: meta });
     return meta;
   }
@@ -411,7 +707,7 @@ function createMetadataProviders({
     }
   }
 
-  return { tvmazeShowMeta, tmdbTvMeta, fanartTvArtwork, cinemetaMeta, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRating, omdbAgeRating, jikanAnimeMeta, kitsuAnimeMeta };
+  return { tvmazeShowMeta, tmdbTvMeta, fanartTvArtwork, cinemetaMeta, imdbSuggestionMeta, wikipediaMeta, wikidataMeta, enrichPublicMetadata, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRating, omdbAgeRating, jikanAnimeMeta, kitsuAnimeMeta };
 }
 
 export { createMetadataProviders };

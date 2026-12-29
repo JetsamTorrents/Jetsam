@@ -39,9 +39,21 @@ test("public item maps optional artwork and Rotten Tomatoes scores", () => {
     rtCriticsRating: "Certified Fresh",
     rtAudienceScore: 87,
     rtAudienceRating: "Upright",
+    wikidataId: "Q123",
+    wikidataUrl: "https://www.wikidata.org/wiki/Q123",
+    wikipediaUrl: "https://en.wikipedia.org/wiki/Example",
+    countries: ["United States"],
+    directors: ["Example Director"],
+    cast: ["Actor One", "Actor Two"],
   });
   assert.equal(item.logo, "/api/image?id=public-example&type=logo");
   assert.equal(item.banner, "/api/image?id=public-example&type=banner");
   assert.equal(item.rtCriticsScore, 91);
   assert.equal(item.rtAudienceScore, 87);
+  assert.equal(item.wikidataId, "Q123");
+  assert.equal(item.wikidataUrl, "https://www.wikidata.org/wiki/Q123");
+  assert.equal(item.wikipediaUrl, "https://en.wikipedia.org/wiki/Example");
+  assert.deepEqual(item.countries, ["United States"]);
+  assert.deepEqual(item.directors, ["Example Director"]);
+  assert.deepEqual(item.cast, ["Actor One", "Actor Two"]);
 });

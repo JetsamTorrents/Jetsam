@@ -211,3 +211,115 @@ test("Cinemeta supplies a no-key poster, backdrop, logo and metadata fallback", 
   assert.equal(meta.runtime, 124);
   assert.deepEqual(meta.genres, ["Drama", "Mystery"]);
 });
+
+
+test("IMDb suggestion provider resolves exact movie and TV titles without a key", async () => {
+  let requests = 0;
+  const provider = createMetadataProviders({
+    config: { integrations: {} },
+    fetchJson: async (url) => {
+      requests += 1;
+      assert.match(url, /v2\.sg\.media-imdb\.com\/suggestion\/e\/Example%20Title\.json/);
+      return { d: [
+        { id: "tt1111111", l: "Example Title", qid: "tvSeries", y: 2024, i: { imageUrl: "https://img.example/tv.jpg" }, s: "TV Actor" },
+        { id: "tt2222222", l: "Example Title", qid: "movie", y: 2018, i: { imageUrl: "https://img.example/old.jpg" } },
+        { id: "tt3333333", l: "Example Title", qid: "movie", y: 2024, i: { imageUrl: "https://img.example/movie.jpg" }, s: "Actor One, Actor Two" },
+      ] };
+    },
+    fetchText: async () => "",
+    normalizeName: (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+    decodeEntities: (value) => String(value),
+    youtubeTrailerUrl: () => null,
+    parseJikanAge: () => null,
+    cleanAgeRating: (value) => value || null,
+  });
+
+  const movie = await provider.imdbSuggestionMeta("Example Title", 2024, "movie");
+  assert.equal(movie.imdbId, "tt3333333");
+  assert.equal(movie.poster, "https://img.example/movie.jpg");
+  assert.deepEqual(movie.cast, ["Actor One", "Actor Two"]);
+  assert.equal((await provider.imdbSuggestionMeta("Example Title", 2024, "movie")).imdbId, "tt3333333");
+  assert.equal(requests, 1);
+  const show = await provider.imdbSuggestionMeta("Example Title", 2024, "tv");
+  assert.equal(show.imdbId, "tt1111111");
+  assert.equal(show.poster, "https://img.example/tv.jpg");
+  assert.equal(requests, 2);
+});
+
+test("Wikidata provider parses artwork, runtime and structured credits without a key", async () => {
+  let requests = 0;
+  const provider = createMetadataProviders({
+    config: { integrations: {} },
+    fetchJson: async (url, options) => {
+      requests += 1;
+      assert.match(url, /query-next\.wikidata\.org\/sparql/);
+      assert.equal(options.headers.Accept, "application/sparql-results+json");
+      const base = {
+        item: { value: "http://www.wikidata.org/entity/Q123" },
+        itemDescription: { value: "A drama film." },
+        image: { value: "http://commons.wikimedia.org/wiki/Special:FilePath/Poster.jpg" },
+        logo: { value: "https://commons.wikimedia.org/wiki/Special:FilePath/Logo.png" },
+        banner: { value: "https://commons.wikimedia.org/wiki/Special:FilePath/Banner.jpg" },
+        publicationDate: { value: "2021-03-04T00:00:00Z" },
+        duration: { value: "+105" },
+        countryLabel: { value: "United States" },
+        directorLabel: { value: "Example Director" },
+      };
+      return { results: { bindings: [
+        { ...base, genreLabel: { value: "Drama" } },
+        { ...base, genreLabel: { value: "Mystery" } },
+      ] } };
+    },
+    fetchText: async () => "",
+    normalizeName: (value) => String(value).toLowerCase(),
+    decodeEntities: (value) => String(value),
+    youtubeTrailerUrl: () => null,
+    parseJikanAge: () => null,
+    cleanAgeRating: (value) => value || null,
+  });
+
+  const meta = await provider.wikidataMeta("tt1234567");
+  assert.equal(meta.wikidataId, "Q123");
+  assert.equal(meta.poster, "https://commons.wikimedia.org/wiki/Special:FilePath/Poster.jpg");
+  assert.equal(meta.logo, "https://commons.wikimedia.org/wiki/Special:FilePath/Logo.png");
+  assert.equal(meta.banner, "https://commons.wikimedia.org/wiki/Special:FilePath/Banner.jpg");
+  assert.equal(meta.year, 2021);
+  assert.equal(meta.runtime, 105);
+  assert.deepEqual(meta.genres, ["Drama", "Mystery"]);
+  assert.deepEqual(meta.countries, ["United States"]);
+  assert.deepEqual(meta.directors, ["Example Director"]);
+  await provider.wikidataMeta("tt1234567");
+  assert.equal(requests, 1);
+});
+
+test("Wikipedia provider requires an exact title match and classifies wide artwork as backdrop", async () => {
+  const provider = createMetadataProviders({
+    config: { integrations: {} },
+    fetchJson: async (url) => {
+      assert.match(url, /en\.wikipedia\.org\/w\/api\.php/);
+      return { query: { pages: [
+        { title: "Example Filmography", extract: "Wrong result." },
+        {
+          title: "Example Film (2024 film)",
+          extract: "Example Film is a 2024 feature film.",
+          original: { source: "https://upload.wikimedia.org/example-wide.jpg", width: 1600, height: 900 },
+          fullurl: "https://en.wikipedia.org/wiki/Example_Film",
+          pageprops: { wikibase_item: "Q456" },
+        },
+      ] } };
+    },
+    fetchText: async () => "",
+    normalizeName: (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+    decodeEntities: (value) => String(value),
+    youtubeTrailerUrl: () => null,
+    parseJikanAge: () => null,
+    cleanAgeRating: (value) => value || null,
+  });
+
+  const meta = await provider.wikipediaMeta("Example Film", 2024);
+  assert.equal(meta.overview, "Example Film is a 2024 feature film.");
+  assert.equal(meta.poster, null);
+  assert.equal(meta.backdrop, "https://upload.wikimedia.org/example-wide.jpg");
+  assert.equal(meta.wikidataId, "Q456");
+  assert.equal(meta.wikipediaUrl, "https://en.wikipedia.org/wiki/Example_Film");
+});
