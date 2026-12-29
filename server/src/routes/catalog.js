@@ -45,7 +45,7 @@ export default function registerCatalogRoutes(app, context) {
       '<title>' + seoEscape(options.title) + '</title>' +
       '<meta name="description" content="' + seoEscape(options.description) + '">' +
       '<link rel="canonical" href="' + seoEscape(options.canonical) + '">' +
-      '<meta property="og:type" content="website">' +
+      '<meta property="og:type" content="' + seoEscape(options.type || "website") + '">' +
       '<meta property="og:title" content="' + seoEscape(options.title) + '">' +
       '<meta property="og:description" content="' + seoEscape(options.description) + '">' +
       '<meta property="og:url" content="' + seoEscape(options.canonical) + '">' +
@@ -157,6 +157,7 @@ export default function registerCatalogRoutes(app, context) {
         canonical,
         image,
         body,
+        type: pub.kind === "movie" ? "video.movie" : "video.tv_show",
         jsonLd: {
           "@context": "https://schema.org",
           "@type": pub.kind === "movie" ? "Movie" : "TVSeries",
