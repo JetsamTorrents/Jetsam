@@ -272,7 +272,12 @@ export default function registerCatalogRoutes(app, context) {
     const kind = kindRaw === "movies" || kindRaw === "movie" ? "movie" : kindRaw === "tv" ? "tv" : kindRaw === "anime" ? "anime" : "";
     if (!kind) return res.status(400).json({ error: "kind movie|tv|anime required" });
     try {
-      const r = await catalog.browseCatalog(db, kind, req.query.page, req.query.limit);
+      const filters = {
+        genre: String(req.query.genre || "").slice(0, 40),
+        decade: req.query.decade,
+        sort: String(req.query.sort || "updated"),
+      };
+      const r = await catalog.browseCatalog(db, kind, req.query.page, req.query.limit, filters);
       const items = filterKidsItems(r.items, req);
       res.json({ kind: r.kind, page: r.page, hasMore: r.hasMore, items: publicItems(items) });
     } catch (e) {
