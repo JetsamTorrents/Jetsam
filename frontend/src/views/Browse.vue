@@ -33,6 +33,15 @@
           </select>
         </label>
         <label>
+          <span>Minimum rating</span>
+          <select v-model="minRating" @change="reset">
+            <option value="0">Any rating</option>
+            <option value="6">6.0+</option>
+            <option value="7">7.0+</option>
+            <option value="8">8.0+</option>
+          </select>
+        </label>
+        <label>
           <span>Sort</span>
           <select v-model="sort" @change="reset">
             <option value="updated">Recently updated</option>
@@ -120,6 +129,8 @@ const genre = ref(String(route.query.genre || ""));
 const decade = ref(String(route.query.decade || ""));
 const allowedSorts = ["updated", "year", "rating", "title"];
 const sort = ref(allowedSorts.includes(String(route.query.sort || "")) ? String(route.query.sort) : "updated");
+const allowedRatings = ["0", "6", "7", "8"];
+const minRating = ref(allowedRatings.includes(String(route.query.rating || "")) ? String(route.query.rating) : "0");
 
 function itemPath(item) {
   const id = item?.publicId || "";
@@ -157,7 +168,7 @@ function posterStyle(item) {
 
 async function loadMore(force = false) {
   if (loading.value && !force) return;
-  if (!hasMore.value && items.value.length) return;
+  if (!hasMore.value) return;
   loading.value = true;
   error.value = "";
   const next = page.value + 1;
@@ -174,6 +185,7 @@ async function loadMore(force = false) {
     });
     if (genre.value) params.set("genre", genre.value);
     if (decade.value) params.set("decade", decade.value);
+    if (minRating.value !== "0") params.set("rating", minRating.value);
     const r = await fetch(`/api/catalog/browse?${params.toString()}`, {
       credentials: "include",
       cache: "no-store",
@@ -224,7 +236,7 @@ function reset() {
   hasMore.value = true;
   error.value = "";
   loading.value = true;
-  const selected = [genre.value, decade.value ? `${decade.value}s` : ""].filter(Boolean);
+  const selected = [genre.value, decade.value ? `${decade.value}s` : "", minRating.value !== "0" ? `${minRating.value}.0+` : ""].filter(Boolean);
   setPageMeta({
     title: selected.length ? `${selected.join(" ")} ${title.value}` : title.value,
     description: `Browse ${selected.join(" ") || "all"} ${title.value.toLowerCase()} on Jetsam, sorted by ${sort.value}.`,
@@ -236,12 +248,13 @@ function reset() {
 }
 
 watch(
-  () => [route.params.kind, route.query.genre, route.query.decade, route.query.sort],
-  ([, nextGenre, nextDecade, nextSort], previous) => {
+  () => [route.params.kind, route.query.genre, route.query.decade, route.query.sort, route.query.rating],
+  ([, nextGenre, nextDecade, nextSort, nextRating], previous) => {
     if (!previous) return;
     genre.value = String(nextGenre || "");
     decade.value = String(nextDecade || "");
     sort.value = allowedSorts.includes(String(nextSort || "")) ? String(nextSort) : "updated";
+    minRating.value = allowedRatings.includes(String(nextRating || "")) ? String(nextRating) : "0";
     reset();
   }
 );
