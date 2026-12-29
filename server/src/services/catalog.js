@@ -497,9 +497,11 @@ function normalizeBrowseFilters(filters = {}) {
   const decade = Number.isInteger(rawDecade) && rawDecade >= 1920 && rawDecade <= 2090 && rawDecade % 10 === 0
     ? rawDecade
     : 0;
+  const rawMinRating = Number(filters.minRating);
+  const minRating = Number.isFinite(rawMinRating) && rawMinRating >= 6 && rawMinRating <= 10 ? rawMinRating : 0;
   const allowedSorts = new Set(["updated", "year", "rating", "title"]);
   const sort = allowedSorts.has(String(filters.sort || "")) ? String(filters.sort) : "updated";
-  return { genre, decade, sort };
+  return { genre, decade, minRating, sort };
 }
 function browseOrder(sort) {
   if (sort === "year") return "CAST(year AS INTEGER) DESC, LOWER(title) ASC";
@@ -520,6 +522,10 @@ async function cachedSlice(db, kind, offset, limit, filters = {}) {
   if (normalized.decade) {
     where.push("CAST(year AS INTEGER) >= ? AND CAST(year AS INTEGER) < ?");
     params.push(normalized.decade, normalized.decade + 10);
+  }
+  if (normalized.minRating) {
+    where.push("rating >= ?");
+    params.push(normalized.minRating);
   }
   params.push(limit, offset);
   let rows = await db.prepare(
@@ -587,6 +593,7 @@ async function browseCatalog(db, kind, page, limit, filters = {}) {
   let visible = await filterSuppressed(db, k === "anime" ? groupAnimeItems(items) : items);
   if (normalized.genre) visible = visible.filter((item) => (item.genres || []).some((value) => String(value).toLowerCase() === normalized.genre.toLowerCase()));
   if (normalized.decade) visible = visible.filter((item) => Number(item.year) >= normalized.decade && Number(item.year) < normalized.decade + 10);
+  if (normalized.minRating) visible = visible.filter((item) => Number(item.rating) >= normalized.minRating);
   if (normalized.sort === "year") visible.sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0));
   else if (normalized.sort === "rating") visible.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
   else if (normalized.sort === "title") visible.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
