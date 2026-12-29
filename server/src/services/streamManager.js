@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { pickTorrentFile, parseFileEpisode } from "./stream/torrentFiles.js";
 import { BoundedChunkStore } from "./stream/chunkStore.js";
 import { selectCodecProfile } from "./stream/codecProfile.js";
+import { createTorrentFileServer } from "./stream/torrentHttpServer.js";
 import WebTorrent from "webtorrent";
 import Piece from "torrent-piece";
 
@@ -744,7 +745,7 @@ async function createStream(
       rt.fileIndex = torrent.files.indexOf(file);
       rt.fileName = file.name;
       rt.protectedPieces = new Set(indexPieces(rt));
-      const server = torrent.createServer();
+      const server = createTorrentFileServer(file);
       rt.localServer = server;
       await new Promise((resolve, reject) => {
         server.once("error", reject);
@@ -753,7 +754,7 @@ async function createStream(
       if (rt.destroyed || torrent.destroyed) return;
       const addr = server.address();
       rt.localPort = addr && addr.port;
-      rt.sourceUrl = `http://127.0.0.1:${rt.localPort}/${rt.fileIndex}/${encodeURIComponent(file.path)}`;
+      rt.sourceUrl = `http://127.0.0.1:${rt.localPort}/file`;
       rt.status = "probing";
       updateProtectedWindow(rt, rt.currentSeg);
       // Pull the opening window (index + first segments) at high priority so
