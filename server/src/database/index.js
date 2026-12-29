@@ -63,7 +63,7 @@ class Database {
         connectionLimit: config.database.pool.max,
         // Bound queued work: an unreachable database must reject excess
         // requests instead of letting an unlimited FIFO grow forever.
-        queueLimit: 20,
+        queueLimit: config.database.pool.queueLimit,
         connectTimeout: 5000,
         enableKeepAlive: true,
         charset: "utf8mb4_unicode_ci",
