@@ -876,8 +876,8 @@ async function searchAll(db, q, kind) {
     }
     if (archiveR.status === "fulfilled") {
       for (const archiveItem of archiveR.value) {
-        const archiveSlug = slugify(String(archiveItem.title || "").replace(/\\(\\d{4}\\)\\s*$/, ""));
-        const match = items.find((item) => slugify(String(item.title || "").replace(/\\(\\d{4}\\)\\s*$/, "")) === archiveSlug
+        const archiveSlug = slugify(String(archiveItem.title || "").replace(/\(\d{4}\)\s*$/, ""));
+        const match = items.find((item) => slugify(String(item.title || "").replace(/\(\d{4}\)\s*$/, "")) === archiveSlug
           && (!archiveItem.year || !item.year || Number(item.year) === Number(archiveItem.year)));
         if (match) {
           for (const source of archiveItem.magnets) {

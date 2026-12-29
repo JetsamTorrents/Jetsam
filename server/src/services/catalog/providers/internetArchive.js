@@ -16,15 +16,12 @@ function acceptedLicense(metadata) {
   ];
   const match = patterns.find((entry) => entry.pattern.test(licenseUrl));
   if (match) return { licenseUrl, label: match.label };
-  if (/^(?:public domain(?: mark)?|no known copyright restrictions)(?:[\\s.;]|$)/i.test(rights)) {
+  if (/^(?:public domain(?: mark)?|no known copyright restrictions)(?:[\s.;]|$)/i.test(rights)) {
     return { licenseUrl, label: "Public Domain" };
   }
   return null;
 }
 
-function escapeSearchPhrase(value) {
-  return String(value || "").replace(/[\\\\"]/g, "\\\\$&");
-}
 
 function createArchiveTorrentFetcher() {
   return async function fetchArchiveTorrent(url) {
@@ -92,7 +89,7 @@ function createInternetArchiveProvider({
       ? metadata.subject
       : String(metadata.subject || "").split(/[;,]/);
     const genres = [...new Set(subjects.map((value) => decodeEntities(String(value).trim())).filter(Boolean))].slice(0, 8);
-    const year = Number(String(metadata.year || doc.year || "").match(/\\d{4}/)?.[0]) || null;
+    const year = Number(String(metadata.year || doc.year || "").match(/\d{4}/)?.[0]) || null;
 
     return {
       key: "movie:internetarchive:" + identifier,
@@ -123,13 +120,14 @@ function createInternetArchiveProvider({
 
   async function archiveSearch(query) {
     const term = String(query || "").trim().slice(0, 120);
-    if (term.length < 2) return [];
-    const key = term.toLowerCase();
+    const safeTerm = term.replace(/[^a-z0-9 ]/gi, " ").replace(/\s+/g, " ").trim();
+    if (safeTerm.length < 2) return [];
+    const key = safeTerm.toLowerCase();
     const cached = cache.get(key);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.items;
 
     const params = new URLSearchParams();
-    params.set("q", 'mediatype:movies AND title:("' + escapeSearchPhrase(term) + '")');
+    params.set("q", 'mediatype:movies AND title:("' + safeTerm + '")');
     for (const field of ["identifier", "title", "year", "description"]) params.append("fl[]", field);
     params.set("rows", "8");
     params.set("page", "1");
