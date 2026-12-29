@@ -876,16 +876,22 @@ async function searchAll(db, q, kind) {
     }
     if (archiveR.status === "fulfilled") {
       for (const archiveItem of archiveR.value) {
-        const archiveSlug = slugify(String(archiveItem.title || "").replace(/\(\d{4}\)\s*$/, ""));
-        const match = items.find((item) => slugify(String(item.title || "").replace(/\(\d{4}\)\s*$/, "")) === archiveSlug
-          && (!archiveItem.year || !item.year || Number(item.year) === Number(archiveItem.year)));
+        // Only combine provider records when IA supplies the same stable IMDb
+        // identifier. Title/slug similarity is not enough to prove identity.
+        const imdbId = String(archiveItem.imdbId || "").toLowerCase();
+        const match = imdbId
+          ? items.find((item) => String(item.imdbId || "").toLowerCase() === imdbId)
+          : null;
         if (match) {
-          for (const source of archiveItem.magnets) {
-            if (!match.magnets.some((existing) => existing.hash && source.hash && String(existing.hash).toLowerCase() === String(source.hash).toLowerCase())) {
+          if (!Array.isArray(match.magnets)) match.magnets = [];
+          for (const source of archiveItem.magnets || []) {
+            if (!match.magnets.some((existing) => existing.hash && source.hash
+              && String(existing.hash).toLowerCase() === String(source.hash).toLowerCase())) {
               match.magnets.push(source);
             }
           }
-        } else {
+        } else if (!items.some((item) => item.source === "internetarchive"
+          && String(item.sourceId) === String(archiveItem.sourceId))) {
           items.push(archiveItem);
         }
       }
