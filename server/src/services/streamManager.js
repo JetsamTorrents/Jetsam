@@ -525,7 +525,7 @@ function probeSource(rt) {
       "-probesize", "2M", "-analyzeduration", "2M",
       "-read_intervals", "%+12",
       "-show_frames",
-      "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height:frame=key_frame,best_effort_timestamp_time",
+      "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height:frame=media_type,key_frame,best_effort_timestamp_time",
       "-of", "json", rt.sourceUrl,
     ], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
@@ -555,7 +555,7 @@ function probeSource(rt) {
         const j = JSON.parse(out);
         const duration = Number(j.format && j.format.duration);
         const keyframeTimes = (Array.isArray(j.frames) ? j.frames : [])
-          .filter((frame) => Number(frame.key_frame) === 1)
+          .filter((frame) => frame.media_type === "video" && Number(frame.key_frame) === 1)
           .map((frame) => Number(frame.best_effort_timestamp_time))
           .filter(Number.isFinite);
         finish({
