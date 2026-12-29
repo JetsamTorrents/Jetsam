@@ -21,6 +21,7 @@ source "$CONFIG_FILE"
 : "${LOCAL_HEALTH_URL:?Set LOCAL_HEALTH_URL in the deployment config}"
 : "${DEPLOY_BRANCH:=main}"
 : "${PUBLIC_HEALTH_URL:=}"
+: "${PUBLIC_HEALTH_RESOLVE:=}"
 : "${REPOSITORY_URL:=https://github.com/JetsamTorrents/Jetsam.git}"
 
 for command in git npm node rsync flock curl systemctl; do
@@ -213,7 +214,11 @@ for _ in $(seq 1 60); do
 done
 [[ "$ready" -eq 1 ]]
 if [[ -n "$PUBLIC_HEALTH_URL" ]]; then
-  curl -fsS --max-time 15 "$PUBLIC_HEALTH_URL" >/dev/null
+  if [[ -n "$PUBLIC_HEALTH_RESOLVE" ]]; then
+    curl -fsS --max-time 15 --resolve "$PUBLIC_HEALTH_RESOLVE" "$PUBLIC_HEALTH_URL" >/dev/null
+  else
+    curl -fsS --max-time 15 "$PUBLIC_HEALTH_URL" >/dev/null
+  fi
 fi
 
 printf '%s\n' "$TARGET" > "$DEPLOYED_SHA_FILE.tmp"
