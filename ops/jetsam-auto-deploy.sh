@@ -99,7 +99,7 @@ while IFS= read -r path; do
     server/package.json|server/package-lock.json)
       RUNTIME_CHANGED=1
       DEPENDENCIES_CHANGED=1 ;;
-    README*|CONTRIBUTING.md|LICENSE*|docs/*|ops/*|.github/*|server/test/*|frontend/.env.example|server/.env.example|api/*|vercel.json|wrangler.jsonc|cloudflare/*|package.json|package-lock.json)
+    README*|CONTRIBUTING.md|LICENSE*|docs/*|ops/*|.github/*|server/test/*|frontend/scripts/*|frontend/.env.example|server/.env.example|api/*|vercel.json|wrangler.jsonc|cloudflare/*|package.json|package-lock.json)
       ;;
     *)
       log "Unsupported deployment path '$path'; refusing partial rollout."
