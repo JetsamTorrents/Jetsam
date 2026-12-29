@@ -7,13 +7,14 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { pickTorrentFile, parseFileEpisode } from "./stream/torrentFiles.js";
 import { BoundedChunkStore } from "./stream/chunkStore.js";
+import { selectCodecProfile } from "./stream/codecProfile.js";
 import WebTorrent from "webtorrent";
 import Piece from "torrent-piece";
 
 
 const TMP_ROOT = config.paths.sessions;
-let MAX_ENCODES = 2;
-let MAX_SESSIONS = 4;
+let MAX_ENCODES = 1;
+let MAX_SESSIONS = 2;
 const SEG_TIME = 2;
 const MAX_SEGMENT_BYTES = 48 * 1024 * 1024;
 const KEEP_BEHIND_SEGMENTS = 6;
@@ -28,7 +29,7 @@ let activeGenerations = 0;
 const runtime = new Map();
 
 function getClient() {
-  if (!client) client = new WebTorrent({ maxConns: 120, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0 });
+  if (!client) client = new WebTorrent({ maxConns: 24, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0 });
   return client;
 }
 function httpErr(status, msg) { const e = new Error(msg); e.status = status; return e; }
@@ -452,6 +453,7 @@ async function generateSegment(db, rt, idx) {
     fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
     const playlistTmp = path.join(workDir, "playlist.m3u8");
     const segPattern = path.join(workDir, "seg%05d.ts");
+    const profile = rt.codecProfile || selectCodecProfile(rt.probe, rt.clientCapabilities, SEG_TIME);
     const args = [
       "-hide_banner", "-loglevel", "warning",
       "-ss", String(startSec),
@@ -459,18 +461,32 @@ async function generateSegment(db, rt, idx) {
       "-t", String(segDur),
       "-map", "0:v:0", "-map", "0:a:0?",
       "-sn", "-dn",
-      "-vf", "scale=min(1024\\,iw):-2", "-r", "30",
-      "-force_key_frames", `expr:gte(t,n_forced*${SEG_TIME})`,
-      "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2",
-      "-crf", "26", "-maxrate", "2000k", "-bufsize", "4000k",
-      "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+    ];
+    if (profile.video === "copy") {
+      args.push("-c:v", "copy");
+    } else {
+      args.push(
+        "-vf", "scale=min(1024\\,iw):-2", "-r", "30",
+        "-force_key_frames", "expr:gte(t,n_forced*" + SEG_TIME + ")",
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2",
+        "-crf", "26", "-maxrate", "2000k", "-bufsize", "4000k",
+      );
+    }
+    if (profile.audio === "copy") {
+      args.push("-c:a", "copy");
+    } else if (profile.audio === "aac") {
+      args.push("-c:a", "aac", "-b:a", "128k", "-ac", "2");
+    } else {
+      args.push("-an");
+    }
+    args.push(
       "-output_ts_offset", String(startSec),
-      "-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod",
+      "-f", "hls", "-hls_time", String(SEG_TIME), "-hls_playlist_type", "vod",
       "-hls_flags", "independent_segments",
       "-hls_key_info_file", rt.keyInfo,
       "-hls_segment_filename", segPattern,
       "-start_number", "0", playlistTmp,
-    ];
+    );
     await runFfmpegSegment(rt, idx, args, { workDir, stallMs: 45000, maxMs: 300000 });
     if (rt.destroyed || rt.cancelledGenerationIdx === idx) throw cancelledError();
     const produced = fs.readdirSync(workDir).filter((x) => x.endsWith(".ts")).sort();
@@ -503,29 +519,52 @@ async function generateSegment(db, rt, idx) {
 
 function probeSource(rt) {
   return new Promise((resolve) => {
-    if (!rt.sourceUrl) return resolve(0);
+    if (!rt.sourceUrl) return resolve(null);
     const child = spawn(config.paths.ffprobe, [
       "-hide_banner", "-loglevel", "error",
-      "-probesize", "5M", "-analyzeduration", "5M",
-      "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height",
+      "-probesize", "2M", "-analyzeduration", "2M",
+      "-read_intervals", "%+12",
+      "-show_frames",
+      "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height:frame=key_frame,best_effort_timestamp_time",
       "-of", "json", rt.sourceUrl,
     ], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
-    const timer = setTimeout(() => {
+    let settled = false;
+    let timer;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(value);
+    };
+    timer = setTimeout(() => {
       try { child.kill("SIGKILL"); } catch (_) {}
-      resolve(rt.expectedDuration || 0);
-    }, 30000);
-    child.stdout.on("data", (d) => { out += d.toString(); });
-    child.on("error", () => { clearTimeout(timer); resolve(rt.expectedDuration || 0); });
+      finish(null);
+    }, 12000);
+    child.stdout.on("data", (d) => {
+      out += d.toString();
+      if (out.length > 2 * 1024 * 1024) {
+        try { child.kill("SIGKILL"); } catch (_) {}
+        finish(null);
+      }
+    });
+    child.on("error", () => finish(null));
     child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code !== 0) return resolve(rt.expectedDuration || 0);
+      if (code !== 0) return finish(null);
       try {
         const j = JSON.parse(out);
-        const d = Number(j.format && j.format.duration);
-        resolve(Number.isFinite(d) && d > 0 ? d : (rt.expectedDuration || 0));
+        const duration = Number(j.format && j.format.duration);
+        const keyframeTimes = (Array.isArray(j.frames) ? j.frames : [])
+          .filter((frame) => Number(frame.key_frame) === 1)
+          .map((frame) => Number(frame.best_effort_timestamp_time))
+          .filter(Number.isFinite);
+        finish({
+          duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+          streams: Array.isArray(j.streams) ? j.streams : [],
+          keyframeTimes,
+        });
       } catch (_) {
-        resolve(rt.expectedDuration || 0);
+        finish(null);
       }
     });
   });
@@ -544,7 +583,7 @@ async function setDuration(db, rt, duration) {
 
 async function createStream(
   db,
-  { magnet, torrentBuffer, title, userId, itemKey = null, startPosition = 0, durationSec = 0, wantedEpisode = 0, wantedSeason = 0 }
+  { magnet, torrentBuffer, title, userId, itemKey = null, startPosition = 0, durationSec = 0, wantedEpisode = 0, wantedSeason = 0, clientCapabilities = null }
 ) {
   if (!magnet && !torrentBuffer) throw httpErr(400, "magnet or torrent file required");
   if (magnet && !/^magnet:\?xt=urn:btih:/i.test(String(magnet).trim())) throw httpErr(400, "invalid magnet link");
@@ -620,6 +659,9 @@ async function createStream(
     ready: false,
     duration: 0,
     expectedDuration,
+    clientCapabilities,
+    probe: null,
+    codecProfile: null,
     segmentCount: 0,
     segmentDurations: new Map(),
     currentPosition: startPos,
@@ -648,6 +690,7 @@ async function createStream(
     torrent = c.add(input, {
       store: BoundedChunkStore,
       storeOpts: {
+        maxBytes: 24 * 1024 * 1024,
         getProtected: () => rt.protectedPieces,
         onEvict: (pieceIndex) => resetTorrentPiece(rt, pieceIndex),
         onStore: (store) => { rt.chunkStore = store; },
@@ -718,7 +761,9 @@ async function createStream(
       try { for (const p of rt.protectedPieces) torrent.select(p, p, true); } catch (_) {}
       const probed = await probeSource(rt);
       if (rt.destroyed || torrent.destroyed) return;
-      const dur = probed || expectedDuration || 0;
+      rt.probe = probed;
+      rt.codecProfile = selectCodecProfile(probed, clientCapabilities, SEG_TIME);
+      const dur = (probed && probed.duration) || expectedDuration || 0;
       if (dur > 0) {
         await setDuration(db, rt, dur);
       } else {
