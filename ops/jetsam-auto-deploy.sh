@@ -92,7 +92,7 @@ DEPENDENCIES_CHANGED=0
 while IFS= read -r path; do
   [[ -z "$path" ]] && continue
   case "$path" in
-    frontend/src/*|frontend/public/*|frontend/index.html|frontend/vite.config.*|frontend/package.json|frontend/package-lock.json|server/src/*)
+    frontend/src/*|frontend/public/*|frontend/index.html|frontend/vite.config.*|frontend/package.json|frontend/package-lock.json|server/src/*|server/scripts/*)
       RUNTIME_CHANGED=1 ;;
     server/package.json|server/package-lock.json)
       RUNTIME_CHANGED=1
@@ -124,7 +124,7 @@ cd "$REPO_DIR/frontend"
 npm ci --no-audit --no-fund
 npm run build
 
-mkdir -p "$APP_DIR/server/src" "$APP_DIR/frontend/src" "$APP_DIR/frontend/public" "$APP_DIR/frontend/dist"
+mkdir -p "$APP_DIR/server/src" "$APP_DIR/server/scripts" "$APP_DIR/frontend/src" "$APP_DIR/frontend/public" "$APP_DIR/frontend/dist"
 BACKUP="$BACKUP_DIR/jetsam-$(date -u +%Y%m%dT%H%M%SZ)-$CURRENT"
 mkdir -p "$BACKUP" "$APP_DIR/server"
 if [[ "$DEPENDENCIES_CHANGED" -eq 1 ]]; then
@@ -147,6 +147,11 @@ if [[ "$DEPENDENCIES_CHANGED" -eq 1 ]]; then
   fi
 fi
 rsync -a --delete "$APP_DIR/server/src/" "$BACKUP/server-src/"
+if [[ -d "$APP_DIR/server/scripts" ]]; then
+  rsync -a --delete "$APP_DIR/server/scripts/" "$BACKUP/server-scripts/"
+else
+  touch "$BACKUP/server-scripts-absent"
+fi
 rsync -a --delete "$APP_DIR/frontend/src/" "$BACKUP/frontend-src/"
 rsync -a --delete "$APP_DIR/frontend/public/" "$BACKUP/frontend-public/"
 rsync -a --delete "$APP_DIR/frontend/dist/" "$BACKUP/frontend-dist/"
@@ -208,6 +213,7 @@ if [[ "$DEPENDENCIES_CHANGED" -eq 1 ]]; then
 fi
 
 rsync -a --delete "$REPO_DIR/server/src/" "$APP_DIR/server/src/"
+rsync -a --delete "$REPO_DIR/server/scripts/" "$APP_DIR/server/scripts/"
 rsync -a --delete "$REPO_DIR/frontend/src/" "$APP_DIR/frontend/src/"
 rsync -a --delete "$REPO_DIR/frontend/public/" "$APP_DIR/frontend/public/"
 cp -a "$REPO_DIR/frontend/index.html" "$APP_DIR/frontend/index.html"
