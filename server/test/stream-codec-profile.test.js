@@ -58,7 +58,7 @@ test("video is transcoded when keyframes do not align with segment boundaries", 
 test("unknown probe data selects the safe H.264/AAC fallback", () => {
   assert.deepEqual(selectCodecProfile(null, supported), {
     video: "libx264",
-    audio: "none",
+    audio: "aac",
     keyframesAligned: false,
     mode: "transcode",
   });
