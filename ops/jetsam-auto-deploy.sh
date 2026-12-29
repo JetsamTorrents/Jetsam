@@ -94,7 +94,7 @@ DEPENDENCIES_CHANGED=0
 while IFS= read -r path; do
   [[ -z "$path" ]] && continue
   case "$path" in
-    frontend/src/*|frontend/public/*|frontend/index.html|frontend/vite.config.*|frontend/package.json|frontend/package-lock.json|server/src/*|server/scripts/*)
+    frontend/src/*|frontend/public/*|frontend/index.html|frontend/vite.config.*|frontend/package.json|frontend/package-lock.json|server/src/*|server/scripts/*|server/vendor/*)
       RUNTIME_CHANGED=1 ;;
     server/package.json|server/package-lock.json)
       RUNTIME_CHANGED=1
@@ -150,6 +150,11 @@ if [[ "$DEPENDENCIES_CHANGED" -eq 1 ]]; then
   fi
 fi
 rsync -a --delete "$APP_DIR/server/src/" "$BACKUP/server-src/"
+if [[ -d "$APP_DIR/server/vendor" ]]; then
+  rsync -a --delete "$APP_DIR/server/vendor/" "$BACKUP/server-vendor/"
+else
+  touch "$BACKUP/server-vendor-absent"
+fi
 if [[ -d "$APP_DIR/server/scripts" ]]; then
   rsync -a --delete "$APP_DIR/server/scripts/" "$BACKUP/server-scripts/"
 else
@@ -168,6 +173,12 @@ rollback() {
   trap - ERR
   log "Deployment failed; restoring application files."
   rsync -a --delete "$BACKUP/server-src/" "$APP_DIR/server/src/" || true
+  if [[ -f "$BACKUP/server-vendor-absent" ]]; then
+    rm -rf "$APP_DIR/server/vendor" || true
+  else
+    mkdir -p "$APP_DIR/server/vendor"
+    rsync -a --delete "$BACKUP/server-vendor/" "$APP_DIR/server/vendor/" || true
+  fi
   rsync -a --delete "$BACKUP/frontend-src/" "$APP_DIR/frontend/src/" || true
   rsync -a --delete "$BACKUP/frontend-public/" "$APP_DIR/frontend/public/" || true
   rsync -a --delete "$BACKUP/frontend-dist/" "$APP_DIR/frontend/dist/" || true
@@ -221,6 +232,8 @@ if [[ "$DEPENDENCIES_CHANGED" -eq 1 ]]; then
 fi
 
 rsync -a --delete "$REPO_DIR/server/src/" "$APP_DIR/server/src/"
+mkdir -p "$APP_DIR/server/vendor"
+rsync -a --delete "$REPO_DIR/server/vendor/" "$APP_DIR/server/vendor/"
 rsync -a --delete "$REPO_DIR/server/scripts/" "$APP_DIR/server/scripts/"
 rsync -a --delete "$REPO_DIR/frontend/src/" "$APP_DIR/frontend/src/"
 rsync -a --delete "$REPO_DIR/frontend/public/" "$APP_DIR/frontend/public/"
