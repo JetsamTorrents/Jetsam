@@ -27,7 +27,7 @@ The repository includes a root `wrangler.jsonc`, a small API proxy in `cloudflar
 3. For your own backend, change the Worker variable `JETSAM_API_ORIGIN` in Workers & Pages > your Worker > Settings > Variables and Secrets. Set it to the backend's HTTPS origin.
 4. The setup flow should detect `npm run build` and `npm run deploy`. If it does not, set those as the Workers Builds build and deploy commands.
 
-The Worker runs before static assets only for `/api` and `/api/*`. It validates the browser origin, then forwards HTTP requests, cookies, request bodies, query strings, and WebSocket upgrade requests to the configured API origin. Other requests are served from the built frontend assets, with SPA route fallback enabled.
+The Worker runs before static assets for API paths, item detail paths, and `/sitemap.xml`. API requests and WebSocket upgrades are proxied to the configured backend. Search-engine and social-preview crawler requests for `/watch/:id` and `/show/:id` are rewritten to the backend's server-rendered metadata page; ordinary browser requests still receive the Vue app. The sitemap path is rewritten to the backend sitemap endpoint. All other requests are served from the built frontend assets, with SPA route fallback enabled.
 
 ## Backend requirements
 
