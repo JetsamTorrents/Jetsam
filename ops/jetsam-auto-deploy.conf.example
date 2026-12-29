@@ -2,6 +2,8 @@
 # Keep this file outside the repository and readable only by the deploy service.
 
 REPOSITORY_URL=https://github.com/JetsamTorrents/Jetsam.git
+# Set this when Node.js is installed through nvm and is not on systemd's PATH.
+# NODE_BIN_DIR=/opt/nvm/versions/node/v22.14.0/bin
 DEPLOY_BRANCH=main
 APP_DIR=/srv/jetsam
 REPO_DIR=/srv/jetsam-deploy/repo
