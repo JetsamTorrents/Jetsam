@@ -804,16 +804,18 @@ async function getHome(db) {
   const pending = (async () => {
     // Coalesce cold-cache reads so concurrent visitors do not each fan out
     // three identical MariaDB queries when the process cache expires.
-    const [movies, tv, anime] = await Promise.all([
+    const [movies, tv, anime, genreMovies] = await Promise.all([
       cachedByKind(db, "movie"),
       cachedByKind(db, "tv"),
       cachedByKind(db, "anime"),
+      cachedSlice(db, "movie", 0, 240, { sort: "updated" }),
     ]);
     const hasCachedItems = movies.length + tv.length + anime.length > 0;
 
     if (hasCachedItems) {
       const result = {
         movies: await filterSuppressed(db, movies),
+        genreMovies: await filterSuppressed(db, genreMovies),
         tv: await filterSuppressed(db, tv),
         anime: await filterSuppressed(db, groupAnimeItems(anime)),
         generatedAt: Date.now(),
@@ -829,6 +831,7 @@ async function getHome(db) {
     void startHomeRefresh(db);
     return {
       movies: [],
+      genreMovies: [],
       tv: [],
       anime: [],
       generatedAt: Date.now(),
