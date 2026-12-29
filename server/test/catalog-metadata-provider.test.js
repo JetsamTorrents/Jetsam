@@ -124,3 +124,90 @@ test("Kitsu does not turn a missing average rating into zero", async () => {
   await provider.enrichAnimeAgeRating(item);
   assert.equal(item.rating, null);
 });
+
+
+test("TMDB and Fanart providers add TV backdrops, transparent logos and banners", async () => {
+  const provider = createMetadataProviders({
+    config: { integrations: { tmdbApiKey: "tmdb-key", fanartApiKey: "fanart-key", omdbApiKey: "" } },
+    fetchJson: async (url) => {
+      if (url.includes("api.tvmaze.com/search/shows")) return [{ show: {
+        id: 9, name: "Example Show", premiered: "2024-01-01", summary: "<p>TVMaze synopsis</p>",
+        rating: { average: 8.4 }, genres: ["Drama"], externals: { thetvdb: 456, imdb: "tt1234567" },
+      } }];
+      if (url.includes("/search/tv?")) return { results: [{ id: 123, name: "Example Show", first_air_date: "2024-01-01" }] };
+      if (url.includes("/tv/123?")) return {
+        id: 123,
+        first_air_date: "2024-01-01",
+        poster_path: "/poster.jpg",
+        backdrop_path: "/backdrop.jpg",
+        overview: "TMDB synopsis",
+        vote_average: 8.2,
+        vote_count: 200,
+        genres: [{ name: "Drama" }],
+        external_ids: { tvdb_id: 456, imdb_id: "tt1234567" },
+        images: { logos: [{ iso_639_1: "en", file_path: "/logo.png", vote_average: 8.5 }] },
+      };
+      if (url.includes("/v3.2/tv/456?")) return {
+        hdtvlogo: [{ lang: "en", likes: "9", url: "https://assets.example/show-logo.png" }],
+        tvbanner: [{ lang: "en", likes: "4", url: "https://assets.example/show-banner.jpg" }],
+        showbackground: [{ lang: "", likes: "3", url: "https://assets.example/show-background.jpg" }],
+        tvposter: [{ lang: "en", likes: "5", url: "https://assets.example/show-poster.jpg" }],
+      };
+      throw new Error("Unexpected provider URL: " + url);
+    },
+    fetchText: async () => "",
+    normalizeName: (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+    decodeEntities: (value) => String(value),
+    youtubeTrailerUrl: (id) => `https://www.youtube.com/watch?v=${id}`,
+    parseJikanAge: () => null,
+    cleanAgeRating: (value) => value || null,
+  });
+  const tmdb = await provider.tmdbTvMeta("Example Show", 2024);
+  assert.equal(tmdb.tmdbId, 123);
+  assert.equal(tmdb.tvdbId, 456);
+  assert.equal(tmdb.poster, "https://image.tmdb.org/t/p/w500/poster.jpg");
+  assert.equal(tmdb.logo, "https://image.tmdb.org/t/p/w500/logo.png");
+  const fanart = await provider.fanartTvArtwork(456);
+  assert.equal(fanart.logo, "https://assets.example/show-logo.png");
+  assert.equal(fanart.banner, "https://assets.example/show-banner.jpg");
+  assert.equal(fanart.backdrop, "https://assets.example/show-background.jpg");
+  assert.equal(fanart.poster, "https://assets.example/show-poster.jpg");
+  const combined = await provider.tvmazeShowMeta("Example Show");
+  assert.equal(combined.tvmazeId, 9);
+  assert.equal(combined.tmdbId, 123);
+  assert.equal(combined.logo, "https://assets.example/show-logo.png");
+  assert.equal(combined.banner, "https://assets.example/show-banner.jpg");
+  assert.equal(combined.backdrop, "https://assets.example/show-background.jpg");
+});
+
+
+test("Cinemeta supplies a no-key poster, backdrop, logo and metadata fallback", async () => {
+  const provider = createMetadataProviders({
+    config: { integrations: { omdbApiKey: "", tmdbApiKey: "", fanartApiKey: "" } },
+    fetchJson: async (url) => {
+      assert.equal(url, "https://v3-cinemeta.strem.io/meta/movie/tt1234567.json");
+      return { meta: {
+        id: "tt1234567", type: "movie", name: "Example Movie",
+        poster: "https://images.example/poster.jpg",
+        background: "https://images.example/background.jpg",
+        logo: "https://images.example/logo.png",
+        description: "A metadata fallback.", imdbRating: "8.1",
+        releaseInfo: "2024", genres: ["Drama", "Mystery"], runtime: "2h 4min",
+      } };
+    },
+    fetchText: async () => "",
+    normalizeName: (value) => String(value).toLowerCase(),
+    decodeEntities: (value) => String(value),
+    youtubeTrailerUrl: () => null,
+    parseJikanAge: () => null,
+    cleanAgeRating: (value) => value || null,
+  });
+  const meta = await provider.cinemetaMeta("movie", "tt1234567");
+  assert.equal(meta.poster, "https://images.example/poster.jpg");
+  assert.equal(meta.backdrop, "https://images.example/background.jpg");
+  assert.equal(meta.logo, "https://images.example/logo.png");
+  assert.equal(meta.rating, 8.1);
+  assert.equal(meta.year, 2024);
+  assert.equal(meta.runtime, 124);
+  assert.deepEqual(meta.genres, ["Drama", "Mystery"]);
+});

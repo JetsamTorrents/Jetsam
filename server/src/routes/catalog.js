@@ -5,6 +5,10 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 
+function sha256(value) {
+  return crypto.createHash("sha256").update(String(value)).digest("hex");
+}
+
 export default function registerCatalogRoutes(app, context) {
   const {
     IMG_DIR,
@@ -236,7 +240,7 @@ export default function registerCatalogRoutes(app, context) {
         // Home only needs a small trending strip plus bounded genre shelves.
         // Full results stay available through the paginated browse endpoint.
         movies: publicItems((movies || []).slice(0, 20)),
-        genreRows: buildHomeGenreRows(genreMovies).map((row) => ({ genre: row.genre, items: publicItems(row.items) })),
+        genreRows: buildHomeGenreRows(genreMovies, movies).map((row) => ({ title: row.title, genre: row.genre, more: row.more, items: publicItems(row.items) })),
         tv: publicItems((tv || []).slice(0, 20)),
         anime: publicItems((anime || []).slice(0, 20)),
         generatedAt: home.generatedAt,
@@ -355,11 +359,11 @@ export default function registerCatalogRoutes(app, context) {
   const imageInFlight = new Map();
   let imageMissCount = 0;
   try { fs.mkdirSync(IMG_DIR, { recursive: true }); } catch (_) {}
-  function compressImage(buf, isBackdrop) {
+  function compressImage(buf, imageKind) {
     return new Promise((resolve) => {
       try {
 
-        const width = isBackdrop ? 960 : 320;
+        const width = imageKind === "backdrop" ? 1280 : imageKind === "banner" ? 960 : imageKind === "logo" ? 800 : 500;
         const child = spawn(config.paths.ffmpeg, [
           "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
           "-vf", `scale=min(${width}\\,iw):-2`,
@@ -436,16 +440,22 @@ export default function registerCatalogRoutes(app, context) {
       const buf = fs.readFileSync(binPath);
       let ct = "image/webp";
       try { ct = fs.readFileSync(ctPath, "utf8").trim() || ct; } catch (_) {}
+      if (!ct.toLowerCase().startsWith("image/")) {
+        try { fs.unlinkSync(binPath); } catch (_) {}
+        try { fs.unlinkSync(ctPath); } catch (_) {}
+        return null;
+      }
       return { buf, ct };
     } catch (_) { return null; }
   }
-  async function fetchAndStoreImage(key, url, isBackdrop) {
+  async function fetchAndStoreImage(key, url, imageKind) {
     const r = await fetch(url, { headers: { "User-Agent": "Jetsam/1.0", Accept: "image/*" }, redirect: "follow" });
     if (!r.ok) throw new Error("upstream " + r.status);
+    const upType = (r.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (!upType.startsWith("image/")) throw new Error("upstream did not return an image");
     const buf = Buffer.from(await r.arrayBuffer());
     if (buf.byteLength > IMAGE_MAX_BYTES) throw new Error("image too large");
-    const upType = (r.headers.get("content-type") || "image/jpeg").split(";")[0].trim() || "image/jpeg";
-    const compressed = await compressImage(buf, isBackdrop);
+    const compressed = await compressImage(buf, imageKind);
     const finalBuf = compressed || buf;
     const finalType = compressed ? "image/webp" : upType;
     try {
@@ -474,7 +484,7 @@ export default function registerCatalogRoutes(app, context) {
           const key = sha256(`${it.publicId}:poster`);
           if (await imageFromDisk(key, false)) return;
           if (imageInFlight.has(key)) return;
-          const p = fetchAndStoreImage(key, String(it.poster), false);
+          const p = fetchAndStoreImage(key, String(it.poster), "poster");
           imageInFlight.set(key, p);
           try { await p; } catch (_) {}
           finally { imageInFlight.delete(key); }
@@ -485,7 +495,8 @@ export default function registerCatalogRoutes(app, context) {
   }
   app.get("/api/image", kidsModeGuard, async (req, res) => {
     const publicId = String(req.query.id || "").trim();
-    const imageKind = String(req.query.type || "").trim() === "backdrop" ? "backdrop" : "poster";
+    const requestedType = String(req.query.type || "").trim().toLowerCase();
+    const imageKind = ["backdrop", "logo", "banner"].includes(requestedType) ? requestedType : "poster";
     if (!/^[A-Za-z0-9_-]{16,80}$/.test(publicId)) return res.status(400).json({ error: "id required" });
     if ((req.kidsModeEnabled || String(req.query.kids || "") === "1") && !(await isKidsSafePublicId(publicId))) return res.status(404).end();
     if (String(req.query.kids || "") === "1") { res.setHeader("Cache-Control", "private, no-store"); res.setHeader("Vary", "Cookie"); }
@@ -511,15 +522,16 @@ export default function registerCatalogRoutes(app, context) {
     if (!pending) {
       pending = (async () => {
         const row = await db.prepare("SELECT poster, meta FROM catalog_cache WHERE public_id=?").get(publicId);
-        let url = row && row.poster ? String(row.poster) : "";
-        if (imageKind === "backdrop") {
+        let url = imageKind === "poster" && row && row.poster ? String(row.poster) : "";
+        if (imageKind !== "poster") {
           try {
             const meta = row && row.meta ? JSON.parse(row.meta) : {};
-            if (meta.backdrop) url = String(meta.backdrop);
+            const field = imageKind === "backdrop" ? "backdrop" : imageKind;
+            if (meta[field]) url = String(meta[field]);
           } catch (_) {}
         }
         if (!url) throw new Error("no image for id");
-        return fetchAndStoreImage(key, url, imageKind === "backdrop");
+        return fetchAndStoreImage(key, url, imageKind);
       })();
       imageInFlight.set(key, pending);
       pending.catch(() => {}).finally(() => imageInFlight.delete(key));

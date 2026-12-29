@@ -33,6 +33,7 @@ test("YTS provider falls back to the next host and remembers a working host", as
   const [item] = await provider.ytsList({ query_term: "example" });
   assert.equal(item.title, "Example (2024)");
   assert.equal(item.ageRating, "PG-13");
+  assert.ok(calls[1].includes("with_rt_ratings=true"));
   assert.match(item.magnets[0].magnet, /^magnet:/);
   assert.equal(calls.length, 2);
 
@@ -105,4 +106,26 @@ test("YTS metadata ignores external ratings without enough votes", async () => {
 
   const response = await provider.ytsFetchJson("/movie_details.json?movie_id=8");
   assert.equal(provider.ytsItem(response.data.movie).rating, null);
+});
+
+
+test("YTS Rotten Tomatoes lookup matches the exact IMDb id and returns both scores", async () => {
+  const provider = createYtsProvider({
+    config: { integrations: { ytsBaseHost: "api.example" } },
+    fetchJson: async (url) => {
+      assert.match(url, /with_rt_ratings=true/);
+      return { status: "ok", data: { movies: [
+        { imdb_code: "tt7654321", title: "Other Movie", rt_critics_score: 1 },
+        { imdb_code: "tt1234567", title: "Example", rt_critics_score: 93, rt_critics_rating: "Certified Fresh", rt_audience_score: 88, rt_audience_rating: "Upright" },
+      ] } };
+    },
+    magnetFromHash: () => null,
+    cleanAgeRating: (rating) => rating || null,
+    youtubeTrailerUrl: () => null,
+  });
+  const result = await provider.ytsRtMeta("tt1234567");
+  assert.equal(result.rtCriticsScore, 93);
+  assert.equal(result.rtCriticsRating, "Certified Fresh");
+  assert.equal(result.rtAudienceScore, 88);
+  assert.equal(result.rtAudienceRating, "Upright");
 });

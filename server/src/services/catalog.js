@@ -89,7 +89,7 @@ async function cacheItem(db, item) {
     item.overview || "",
     item.rating ?? null,
     JSON.stringify(item.genres || []),
-    JSON.stringify({ magnets: item.magnets || [], episodes: item.episodes || null, format: item.format || null, runtime: item.runtime ?? null, duration: item.duration ?? null, episodeList: item.episodeList || [], network: item.network || null, showStatus: item.showStatus || null, tvmazeId: item.tvmazeId || null, ageRating: item.ageRating || null, imdbId: item.imdbId || null, trailerUrl: item.trailerUrl || null, backdrop: item.backdrop || null, season: item.season ?? null, episode: item.episode ?? null, rangeFrom: item.rangeFrom ?? null, rangeTo: item.rangeTo ?? null, idMal: item.idMal || null, altTitles: item.altTitles || [] }),
+    JSON.stringify({ magnets: item.magnets || [], episodes: item.episodes || null, format: item.format || null, runtime: item.runtime ?? null, duration: item.duration ?? null, episodeList: item.episodeList || [], network: item.network || null, showStatus: item.showStatus || null, tvmazeId: item.tvmazeId || null, tvdbId: item.tvdbId || null, ageRating: item.ageRating || null, imdbId: item.imdbId || null, trailerUrl: item.trailerUrl || null, backdrop: item.backdrop || null, logo: item.logo || null, banner: item.banner || null, tmdbId: item.tmdbId || null, rtCriticsScore: item.rtCriticsScore ?? null, rtCriticsRating: item.rtCriticsRating || null, rtAudienceScore: item.rtAudienceScore ?? null, rtAudienceRating: item.rtAudienceRating || null, season: item.season ?? null, episode: item.episode ?? null, rangeFrom: item.rangeFrom ?? null, rangeTo: item.rangeTo ?? null, idMal: item.idMal || null, altTitles: item.altTitles || [] }),
     Date.now()
   );
 }
@@ -103,8 +103,8 @@ function rowToItem(row) {
     magnets: meta.magnets || [], episodes: meta.episodes || null, format: meta.format || null, runtime: meta.runtime ?? null, duration: meta.duration ?? null,
     // Legacy cached lists used 9999 as the specials sort key; normalize on
     // read so no client ever sees it.
-    episodeList: (meta.episodeList || []).map((e) => (e && Number(e.episode) >= 9999 ? { ...e, episode: null } : e)), network: meta.network || null, showStatus: meta.showStatus || null, tvmazeId: meta.tvmazeId || null,
-    ageRating: meta.ageRating || null, imdbId: meta.imdbId || null, trailerUrl: meta.trailerUrl || null, backdrop: meta.backdrop || null, season: meta.season ?? null, episode: meta.episode ?? null, rangeFrom: meta.rangeFrom ?? null, rangeTo: meta.rangeTo ?? null, idMal: meta.idMal || null, altTitles: meta.altTitles || [], updatedAt: row.updated_at || null };
+    episodeList: (meta.episodeList || []).map((e) => (e && Number(e.episode) >= 9999 ? { ...e, episode: null } : e)), network: meta.network || null, showStatus: meta.showStatus || null, tvmazeId: meta.tvmazeId || null, tvdbId: meta.tvdbId || null,
+    ageRating: meta.ageRating || null, imdbId: meta.imdbId || null, trailerUrl: meta.trailerUrl || null, backdrop: meta.backdrop || null, logo: meta.logo || null, banner: meta.banner || null, tmdbId: meta.tmdbId || null, rtCriticsScore: meta.rtCriticsScore ?? null, rtCriticsRating: meta.rtCriticsRating || null, rtAudienceScore: meta.rtAudienceScore ?? null, rtAudienceRating: meta.rtAudienceRating || null, season: meta.season ?? null, episode: meta.episode ?? null, rangeFrom: meta.rangeFrom ?? null, rangeTo: meta.rangeTo ?? null, idMal: meta.idMal || null, altTitles: meta.altTitles || [], updatedAt: row.updated_at || null };
 }
 async function cachedByKind(db, kind, limit = 48) {
   if (kind === "tv") {
@@ -139,7 +139,7 @@ function youtubeTrailerUrl(id) {
   const vid = String(id || "").trim();
   return /^[A-Za-z0-9_-]{6,20}$/.test(vid) ? `https://www.youtube.com/watch?v=${vid}` : null;
 }
-const { ytsFetchJson, ytsItem, ytsList, ytsListPages } = createYtsProvider({
+const { ytsFetchJson, ytsItem, ytsList, ytsListPages, ytsRtMeta } = createYtsProvider({
   config,
   fetchJson,
   magnetFromHash,
@@ -163,7 +163,7 @@ const { anilistTrending, anilistTrendingPages, anilistSearch } = createAniListPr
   decodeEntities,
   youtubeTrailerUrl,
 });
-const { tvmazeShowMeta, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRating, omdbAgeRating } = createMetadataProviders({
+const { tvmazeShowMeta, cinemetaMeta, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRating, omdbAgeRating } = createMetadataProviders({
   config,
   fetchJson,
   fetchText,
@@ -1001,17 +1001,37 @@ async function getItem(db, kind, source, sourceId) {
   }
   if (kind === "movie" && source === "yts") {
     try {
-      const d = await ytsFetchJson(`/movie_details.json?movie_id=${encodeURIComponent(sourceId)}&with_images=true&with_cast=false`);
+      const d = await ytsFetchJson(`/movie_details.json?movie_id=${encodeURIComponent(sourceId)}&with_images=true&with_cast=false&with_rt_ratings=true`);
       const movie = (d.data && d.data.movie) || null;
       if (movie) {
         const it = ytsItem(movie);
         // YTS sometimes puts a TV rating in mpa_rating. When an OMDB key is
         // configured, prefer OMDB's Rated certificate for the IMDb title.
         if (it.imdbId) {
+          const cinemeta = await cinemetaMeta("movie", it.imdbId);
+          if (cinemeta) {
+            if (!it.poster) it.poster = cinemeta.poster;
+            if (!it.backdrop) it.backdrop = cinemeta.backdrop;
+            if (!it.logo) it.logo = cinemeta.logo;
+            if (!it.overview) it.overview = cinemeta.overview;
+            if (it.rating == null && cinemeta.rating != null) it.rating = cinemeta.rating;
+            if (!it.year) it.year = cinemeta.year;
+            if (!(it.genres && it.genres.length) && cinemeta.genres.length) it.genres = cinemeta.genres;
+            if (!it.runtime) it.runtime = cinemeta.runtime;
+          }
           try {
             const rated = await omdbAgeRating(it.imdbId);
             if (rated) it.ageRating = rated;
           } catch (_) {}
+          if (it.rtCriticsScore == null) {
+            const rt = await ytsRtMeta(it.imdbId);
+            if (rt) {
+              it.rtCriticsScore = rt.rtCriticsScore;
+              it.rtCriticsRating = rt.rtCriticsRating;
+              it.rtAudienceScore = rt.rtAudienceScore;
+              it.rtAudienceRating = rt.rtAudienceRating;
+            }
+          }
         }
         await cacheItem(db, it);
         return it;
@@ -1161,7 +1181,7 @@ async function getItem(db, kind, source, sourceId) {
         }
       }
       const isShowLevelMeta = (cached.episodeList && cached.episodeList.length) || (kind === "tv" && source === "show");
-      if (isShowLevelMeta && kind === "tv" && (cached.rating == null || !cached.poster || !cached.year)) {
+      if (isShowLevelMeta && kind === "tv" && (cached.rating == null || !cached.poster || !cached.year || !cached.logo || !cached.backdrop || (!cached.banner && config.integrations.fanartApiKey))) {
         const fresh = await tvmazeShowMeta(cached.title).catch(() => null);
         if (fresh) {
           if (cached.rating == null && fresh.rating != null) { cached.rating = normalizeStoredRating(fresh.rating); healed = true; }
@@ -1169,7 +1189,12 @@ async function getItem(db, kind, source, sourceId) {
           if (!cached.year && fresh.year) { cached.year = fresh.year; healed = true; }
           if (!(cached.genres && cached.genres.length) && fresh.genres && fresh.genres.length) { cached.genres = fresh.genres; healed = true; }
           if (!cached.overview && fresh.overview) { cached.overview = fresh.overview; healed = true; }
+          if (!cached.backdrop && fresh.backdrop) { cached.backdrop = fresh.backdrop; healed = true; }
+          if (!cached.logo && fresh.logo) { cached.logo = fresh.logo; healed = true; }
+          if (!cached.banner && fresh.banner) { cached.banner = fresh.banner; healed = true; }
           if (fresh.tvmazeId && !cached.tvmazeId) { cached.tvmazeId = fresh.tvmazeId; healed = true; }
+          if (fresh.tmdbId && !cached.tmdbId) { cached.tmdbId = fresh.tmdbId; healed = true; }
+          if (fresh.tvdbId && !cached.tvdbId) { cached.tvdbId = fresh.tvdbId; healed = true; }
           if (fresh.imdbId && !cached.imdbId) { cached.imdbId = fresh.imdbId; healed = true; }
         }
       }
