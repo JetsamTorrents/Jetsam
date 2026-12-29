@@ -276,6 +276,7 @@ export default function registerCatalogRoutes(app, context) {
       const filters = {
         genre: String(req.query.genre || "").slice(0, 40),
         decade: req.query.decade,
+        minRating: req.query.rating,
         sort: String(req.query.sort || "updated"),
       };
       const r = await catalog.browseCatalog(db, kind, req.query.page, req.query.limit, filters);
