@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
- * Same-origin API and WebSocket proxy for the static Jetsam frontend.
+ * Same-origin API, crawler metadata, and WebSocket proxy for the static
+ * Jetsam frontend.
  *
  * The API origin is configuration-only: request paths and query strings are
  * forwarded, but clients cannot choose an upstream host.
  */
 const DEFAULT_API_ORIGIN = "https://jetsam.of.to";
+const CRAWLER_USER_AGENT = /googlebot|bingbot|duckduckbot|baiduspider|yandexbot|facebookexternalhit|twitterbot|slackbot|discordbot|whatsapp|telegrambot|applebot/i;
 
 function getApiOrigin(env) {
   const value = String(env.JETSAM_API_ORIGIN || DEFAULT_API_ORIGIN).trim();
@@ -28,8 +30,18 @@ function getApiOrigin(env) {
 export default {
   async fetch(request, env) {
     const incoming = new URL(request.url);
+    const isSitemap = incoming.pathname === "/sitemap.xml";
+    const itemMatch = incoming.pathname.match(/^\/(?:watch|show)\/([A-Za-z0-9_-]{16,80})\/?$/);
+    const isCrawler = CRAWLER_USER_AGENT.test(request.headers.get("User-Agent") || "");
+    const isApi = incoming.pathname === "/api" || incoming.pathname.startsWith("/api/");
+    const seoPath = isSitemap
+      ? "/api/seo/sitemap"
+      : itemMatch && isCrawler
+        ? `/api/seo-page/item/${encodeURIComponent(itemMatch[1])}`
+        : "";
 
-    if (incoming.pathname !== "/api" && !incoming.pathname.startsWith("/api/")) {
+    if (!isApi && !seoPath) {
+      if (env.ASSETS && typeof env.ASSETS.fetch === "function") return env.ASSETS.fetch(request);
       return new Response("Not found", { status: 404 });
     }
 
@@ -58,7 +70,8 @@ export default {
       });
     }
 
-    const target = new URL(incoming.pathname + incoming.search, apiOrigin);
+    const targetPath = seoPath || incoming.pathname;
+    const target = new URL(targetPath + incoming.search, apiOrigin);
     const headers = new Headers(request.headers);
 
     // The browser has already been checked against this Worker origin. Present
