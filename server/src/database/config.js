@@ -49,7 +49,8 @@ function loadDatabaseConfig(env = process.env) {
   }
 
   const poolMin = positiveInteger(env.JETSAM_DATABASE_POOL_MIN, 1, 'JETSAM_DATABASE_POOL_MIN');
-  const poolMax = positiveInteger(env.JETSAM_DATABASE_POOL_MAX, 10, 'JETSAM_DATABASE_POOL_MAX');
+  const poolMax = positiveInteger(env.JETSAM_DATABASE_POOL_MAX, 4, 'JETSAM_DATABASE_POOL_MAX');
+  const poolQueueLimit = positiveInteger(env.JETSAM_DATABASE_QUEUE_LIMIT, 8, 'JETSAM_DATABASE_QUEUE_LIMIT');
   if (poolMin > poolMax) {
     throw new Error('JETSAM_DATABASE_POOL_MIN cannot exceed JETSAM_DATABASE_POOL_MAX');
   }
@@ -58,7 +59,7 @@ function loadDatabaseConfig(env = process.env) {
     provider,
     url,
     ssl: enabled(env.JETSAM_DATABASE_SSL),
-    pool: Object.freeze({ min: poolMin, max: poolMax }),
+    pool: Object.freeze({ min: poolMin, max: poolMax, queueLimit: poolQueueLimit }),
     cache: Object.freeze({ provider: cacheProvider, url: redisUrl }),
   });
 }
