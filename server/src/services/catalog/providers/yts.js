@@ -21,6 +21,19 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
         const data = await fetchJson(`https://${host}/api/v2${path}`);
         if (data && data.data && (Array.isArray(data.data.movies) || data.data.movie)) {
           goodHost = host;
+          if (data.data.movie) {
+            const enriched = await enrichMovieMeta(ytsItem(data.data.movie));
+            data.data.movie = {
+              ...data.data.movie,
+              large_cover_image: enriched.poster || data.data.movie.large_cover_image,
+              background_image_original: enriched.backdrop || data.data.movie.background_image_original,
+              summary: enriched.overview || data.data.movie.summary,
+              rating: enriched.rating ?? data.data.movie.rating,
+              mpa_rating: enriched.ageRating || data.data.movie.mpa_rating,
+              runtime: enriched.runtime ?? data.data.movie.runtime,
+              genres: enriched.genres && enriched.genres.length ? enriched.genres : data.data.movie.genres,
+            };
+          }
           return data;
         }
         throw new Error(`unexpected YTS shape from ${host}`);
@@ -92,7 +105,93 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
     return out;
   }
 
-  return { ytsFetchJson, ytsItem, ytsList, ytsListPages };
+
+  const tmdbCache = new Map();
+  const omdbCache = new Map();
+
+  async function tmdbMovieMeta(imdbId) {
+    const apiKey = config.integrations.tmdbApiKey;
+    if (!apiKey || !imdbId) return null;
+    const key = String(imdbId);
+    const cached = tmdbCache.get(key);
+    if (cached && Date.now() - cached.at < 12 * 3600000) return cached.value;
+    const find = await fetchJson(
+      `https://api.themoviedb.org/3/find/${encodeURIComponent(key)}?api_key=${encodeURIComponent(apiKey)}&external_source=imdb_id`,
+      { timeout: 8000 },
+    );
+    const match = (find.movie_results || [])[0];
+    if (!match || !match.id) return null;
+    const details = await fetchJson(
+      `https://api.themoviedb.org/3/movie/${encodeURIComponent(match.id)}?api_key=${encodeURIComponent(apiKey)}`,
+      { timeout: 8000 },
+    );
+    const votes = Number(details.vote_count || match.vote_count || 0);
+    const meta = {
+      poster: details.poster_path ? `https://image.tmdb.org/t/p/w500${details.poster_path}` : null,
+      backdrop: details.backdrop_path ? `https://image.tmdb.org/t/p/w1280${details.backdrop_path}` : null,
+      overview: String(details.overview || match.overview || "").trim(),
+      rating: votes >= 25 && Number.isFinite(Number(details.vote_average)) ? Number(details.vote_average) : null,
+      year: Number(String(details.release_date || match.release_date || "").slice(0, 4)) || null,
+      runtime: Number(details.runtime) || null,
+      genres: (details.genres || []).map((genre) => genre && genre.name).filter(Boolean),
+    };
+    tmdbCache.set(key, { at: Date.now(), value: meta });
+    return meta;
+  }
+
+  async function omdbMovieMeta(imdbId) {
+    const apiKey = config.integrations.omdbApiKey;
+    if (!apiKey || !imdbId) return null;
+    const key = String(imdbId);
+    const cached = omdbCache.get(key);
+    if (cached && Date.now() - cached.at < 12 * 3600000) return cached.value;
+    const data = await fetchJson(
+      `https://www.omdbapi.com/?i=${encodeURIComponent(key)}&apikey=${encodeURIComponent(apiKey)}`,
+      { timeout: 8000 },
+    );
+    if (!data || data.Response === "False") return null;
+    const votes = Number(String(data.imdbVotes || "").replace(/[^0-9]/g, "")) || 0;
+    const rating = Number(data.imdbRating);
+    const runtime = Number(String(data.Runtime || "").match(/\d+/)?.[0]) || null;
+    const meta = {
+      poster: data.Poster && data.Poster !== "N/A" ? data.Poster : null,
+      overview: data.Plot && data.Plot !== "N/A" ? data.Plot : "",
+      rating: votes >= 100 && Number.isFinite(rating) ? rating : null,
+      ageRating: data.Rated && data.Rated !== "N/A" ? data.Rated : null,
+      year: Number(String(data.Year || "").slice(0, 4)) || null,
+      runtime,
+      genres: String(data.Genre || "").split(",").map((genre) => genre.trim()).filter(Boolean),
+    };
+    omdbCache.set(key, { at: Date.now(), value: meta });
+    return meta;
+  }
+
+  async function enrichMovieMeta(item) {
+    if (!item || !item.imdbId) return item;
+    const [tmdbResult, omdbResult] = await Promise.allSettled([
+      tmdbMovieMeta(item.imdbId),
+      omdbMovieMeta(item.imdbId),
+    ]);
+    const tmdb = tmdbResult.status === "fulfilled" ? tmdbResult.value : null;
+    const omdb = omdbResult.status === "fulfilled" ? omdbResult.value : null;
+    return {
+      ...item,
+      poster: (tmdb && tmdb.poster) || (omdb && omdb.poster) || item.poster,
+      backdrop: (tmdb && tmdb.backdrop) || item.backdrop,
+      overview: (tmdb && tmdb.overview) || (omdb && omdb.overview) || item.overview,
+      rating: (tmdb && tmdb.rating != null ? tmdb.rating : null)
+        ?? (omdb && omdb.rating != null ? omdb.rating : null)
+        ?? item.rating,
+      ageRating: (omdb && omdb.ageRating) || item.ageRating,
+      year: (tmdb && tmdb.year) || (omdb && omdb.year) || item.year,
+      runtime: (tmdb && tmdb.runtime) || (omdb && omdb.runtime) || item.runtime,
+      genres: (tmdb && tmdb.genres && tmdb.genres.length ? tmdb.genres : null)
+        || (omdb && omdb.genres && omdb.genres.length ? omdb.genres : null)
+        || item.genres,
+    };
+  }
+
+  return { ytsFetchJson, ytsItem, ytsList, ytsListPages, tmdbMovieMeta, omdbMovieMeta, enrichMovieMeta };
 }
 
 export { createYtsProvider };

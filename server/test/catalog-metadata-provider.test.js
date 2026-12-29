@@ -56,3 +56,51 @@ test("metadata provider caches successful trailer lookups", async () => {
   assert.equal(await provider.findYoutubeTrailer("Example", "tv"), "https://www.youtube.com/watch?v=abcdefghijk");
   assert.equal(requests, 1);
 });
+
+test("Kitsu enriches missing anime metadata without replacing AniList fields", async () => {
+  const provider = createMetadataProviders({
+    config: { integrations: { omdbApiKey: "" } },
+    fetchJson: async (url) => {
+      assert.match(url, /kitsu\.io\/api\/edge\/anime/);
+      return {
+        data: [{
+          id: "42",
+          attributes: {
+            canonicalTitle: "Example Anime",
+            titles: { en: "Example Anime", en_jp: "Example Anime JP" },
+            posterImage: { large: "https://img.example/poster.jpg" },
+            coverImage: { large: "https://img.example/banner.jpg" },
+            synopsis: "A metadata fallback.",
+            averageRating: "86.5",
+            startDate: "2020-04-01",
+            ageRating: "PG",
+            episodeCount: 12,
+            episodeLength: 24,
+            subtype: "TV",
+          },
+          relationships: { genres: { data: [{ type: "genres", id: "3" }] } },
+        }],
+        included: [{ type: "genres", id: "3", attributes: { name: "Adventure" } }],
+      };
+    },
+    fetchText: async () => "",
+    normalizeName: (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+    decodeEntities: (value) => String(value),
+    youtubeTrailerUrl: (id) => `https://www.youtube.com/watch?v=${id}`,
+    parseJikanAge: () => null,
+    cleanAgeRating: (value) => value || null,
+  });
+
+  const item = { title: "Example Anime", poster: null, overview: "", rating: null, year: null, genres: [], idMal: null };
+  await provider.enrichAnimeAgeRating(item);
+  assert.equal(item.poster, "https://img.example/poster.jpg");
+  assert.equal(item.backdrop, "https://img.example/banner.jpg");
+  assert.equal(item.overview, "A metadata fallback.");
+  assert.equal(item.rating, 8.65);
+  assert.equal(item.year, 2020);
+  assert.deepEqual(item.genres, ["Adventure"]);
+  assert.equal(item.ageRating, "PG");
+  assert.equal(item.episodes, 12);
+  assert.equal(item.duration, 24);
+  assert.equal(item.format, "TV");
+});
