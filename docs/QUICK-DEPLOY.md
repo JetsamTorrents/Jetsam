@@ -40,7 +40,7 @@ For a private, fully self-hosted installation, start with the [server deployment
 From the repository root:
 
 ```bash
-npm install
+npm ci
 npm test
 npm run build
 npx wrangler deploy --dry-run
