@@ -485,17 +485,50 @@ async function groupNyaaByShow(db, releases, excludeItems) {
 // straight through their upstream list APIs (and cache as they go); TV pages
 // through grouped shows in the cache, ingesting deeper EZTV pages on demand
 // when the cache runs out. Stable title ordering keeps pages from shuffling.
-async function cachedSlice(db, kind, offset, limit) {
-  let rows = [];
-  if (kind === "tv") {
-    rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='tv' AND source='show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
-  } else if (kind === "anime") {
-    rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='anilist' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
-    if (!rows.length && offset === 0) {
-      rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind='anime' AND source='nyaa-show' ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(limit, offset);
-    }
-  } else {
-    rows = await db.prepare("SELECT * FROM catalog_cache WHERE kind=? ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?").all(kind, limit, offset);
+const BROWSE_GENRES = new Set([
+  "Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary",
+  "Drama", "Family", "Fantasy", "Horror", "Mystery", "Romance",
+  "Sci-Fi", "Thriller", "War", "Western",
+]);
+function normalizeBrowseFilters(filters = {}) {
+  const rawGenre = String(filters.genre || "").trim();
+  const genre = [...BROWSE_GENRES].find((value) => value.toLowerCase() === rawGenre.toLowerCase()) || "";
+  const rawDecade = Number(filters.decade);
+  const decade = Number.isInteger(rawDecade) && rawDecade >= 1920 && rawDecade <= 2090 && rawDecade % 10 === 0
+    ? rawDecade
+    : 0;
+  const allowedSorts = new Set(["updated", "year", "rating", "title"]);
+  const sort = allowedSorts.has(String(filters.sort || "")) ? String(filters.sort) : "updated";
+  return { genre, decade, sort };
+}
+function browseOrder(sort) {
+  if (sort === "year") return "CAST(year AS INTEGER) DESC, LOWER(title) ASC";
+  if (sort === "rating") return "rating DESC, LOWER(title) ASC";
+  if (sort === "title") return "LOWER(title) ASC";
+  return "updated_at DESC, LOWER(title) ASC";
+}
+async function cachedSlice(db, kind, offset, limit, filters = {}) {
+  const normalized = normalizeBrowseFilters(filters);
+  const where = ["kind=?"];
+  const params = [kind];
+  if (kind === "tv") where.push("source='show'");
+  if (kind === "anime") where.push("source='anilist'");
+  if (normalized.genre) {
+    where.push("genres LIKE ?");
+    params.push(`%"${normalized.genre}"%`);
+  }
+  if (normalized.decade) {
+    where.push("CAST(year AS INTEGER) >= ? AND CAST(year AS INTEGER) < ?");
+    params.push(normalized.decade, normalized.decade + 10);
+  }
+  params.push(limit, offset);
+  let rows = await db.prepare(
+    `SELECT * FROM catalog_cache WHERE ${where.join(" AND ")} ORDER BY ${browseOrder(normalized.sort)} LIMIT ? OFFSET ?`
+  ).all(...params);
+  if (!rows.length && kind === "anime" && offset === 0 && !normalized.genre && !normalized.decade) {
+    rows = await db.prepare(
+      `SELECT * FROM catalog_cache WHERE kind='anime' AND source='nyaa-show' ORDER BY ${browseOrder(normalized.sort)} LIMIT ? OFFSET ?`
+    ).all(limit, offset);
   }
   return rows.map(rowToItem).filter(Boolean);
 }
@@ -510,20 +543,19 @@ async function ingestTvPages(db, pages) {
   try { await tvIngestInFlight; } catch (_) {}
   tvIngestInFlight = null;
 }
-async function browseCatalog(db, kind, page, limit) {
+async function browseCatalog(db, kind, page, limit, filters = {}) {
   const k = kind === "movies" ? "movie" : kind;
   const pg = Math.max(1, Math.floor(Number(page) || 1));
   const lim = Math.min(60, Math.max(1, Math.floor(Number(limit) || 48)));
   const offset = (pg - 1) * lim;
+  const normalized = normalizeBrowseFilters(filters);
 
-  // Browsing must not wait on YTS/AniList. Jetsam already persists catalogue
-  // records in MariaDB; serve that page immediately and let Home's background
-  // refresh keep the shared cache warm. cachedSlice uses a stable title order
-  // so updated_at writes cannot move records between offset-based pages.
-  const cached = await cachedSlice(db, k, offset, lim);
+  // Filter and sort in SQL before pagination so each page is a real slice of
+  // the selected catalogue, not a filtered subset of an unrelated A-Z page.
+  const cached = await cachedSlice(db, k, offset, lim + 1, normalized);
   if (cached.length) {
     const visible = await filterSuppressed(db, k === "anime" ? groupAnimeItems(cached) : cached);
-    return { kind: k, page: pg, limit: lim, hasMore: cached.length === lim, items: visible };
+    return { kind: k, page: pg, limit: lim, hasMore: cached.length > lim, items: visible.slice(0, lim) };
   }
   // A cache miss can still occur on a fresh install or before that page
   // has been ingested. Preserve the provider fallback for that case.
@@ -552,8 +584,14 @@ async function browseCatalog(db, kind, page, limit) {
       items = await cachedSlice(db, "tv", offset, lim);
     }
   }
-  const visible = await filterSuppressed(db, k === "anime" ? groupAnimeItems(items) : items);
-  return { kind: k, page: pg, limit: lim, hasMore: items.length >= lim, items: visible };
+  let visible = await filterSuppressed(db, k === "anime" ? groupAnimeItems(items) : items);
+  if (normalized.genre) visible = visible.filter((item) => (item.genres || []).some((value) => String(value).toLowerCase() === normalized.genre.toLowerCase()));
+  if (normalized.decade) visible = visible.filter((item) => Number(item.year) >= normalized.decade && Number(item.year) < normalized.decade + 10);
+  if (normalized.sort === "year") visible.sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0));
+  else if (normalized.sort === "rating") visible.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
+  else if (normalized.sort === "title") visible.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
+  else visible.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  return { kind: k, page: pg, limit: lim, hasMore: items.length >= lim, items: visible.slice(0, lim) };
 }
 
 let homeMemo = { at: 0, data: null };
