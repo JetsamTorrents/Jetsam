@@ -114,6 +114,10 @@ fi
 
 cd "$REPO_DIR/server"
 npm ci --no-audit --no-fund
+# npm 11 blocks unreviewed dependency install scripts. Approve only the
+# WebRTC native binding used by the stream transport, then build it explicitly.
+npm install-scripts approve node-datachannel
+npm rebuild node-datachannel
 npm run check
 npm test
 cd "$REPO_DIR/frontend"
