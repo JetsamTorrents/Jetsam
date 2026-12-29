@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import config from "../config/index.js";
 import { normalizeName, slugify, parseRelease, parseJikanAge, normalizeStoredRating, cleanNyaaQuery, parseAnimeRelease, animeTitles, releaseMatchesTitle, dubTagsForTitle, animeSeasonParse, animeBaseKey } from "./catalog/normalizers.js";
 import { createYtsProvider } from "./catalog/providers/yts.js";
+import { createInternetArchiveProvider } from "./catalog/providers/internetArchive.js";
 import { createNyaaProvider } from "./catalog/providers/nyaa.js";
 import { createAniListProvider } from "./catalog/providers/anilist.js";
 import { createMetadataProviders } from "./catalog/providers/metadata.js";
@@ -144,6 +145,11 @@ const { ytsFetchJson, ytsItem, ytsList, ytsListPages } = createYtsProvider({
   magnetFromHash,
   cleanAgeRating,
   youtubeTrailerUrl,
+});
+const { archiveSearch } = createInternetArchiveProvider({
+  fetchJson,
+  magnetFromHash,
+  decodeEntities,
 });
 const { nyaaSearch, nyaaSearchPaged, subspleaseRecentReleases } = createNyaaProvider({
   fetchText,
@@ -851,9 +857,10 @@ async function searchAll(db, q, kind) {
   const want = !kind || kind === "all" ? ["movie", "tv", "anime"] : [kind];
   const jobs = [];
   if (want.includes("movie")) jobs.push((async () => {
-    const [ytsR, limeR] = await Promise.allSettled([
+    const [ytsR, limeR, archiveR] = await Promise.allSettled([
       ytsList({ query_term: q, limit: "32" }),
       limeSearch(q, 1).then((rels) => limeMovieItems(rels)),
+      archiveSearch(q),
     ]);
     const items = ytsR.status === "fulfilled" ? ytsR.value : [];
     if (limeR.status === "fulfilled") {
@@ -865,6 +872,22 @@ async function searchAll(db, q, kind) {
             if (!match.magnets.some((x) => x.hash && m.hash && String(x.hash).toLowerCase() === m.hash)) match.magnets.push(m);
           }
         } else items.push(li);
+      }
+    }
+    if (archiveR.status === "fulfilled") {
+      for (const archiveItem of archiveR.value) {
+        const archiveSlug = slugify(String(archiveItem.title || "").replace(/\\(\\d{4}\\)\\s*$/, ""));
+        const match = items.find((item) => slugify(String(item.title || "").replace(/\\(\\d{4}\\)\\s*$/, "")) === archiveSlug
+          && (!archiveItem.year || !item.year || Number(item.year) === Number(archiveItem.year)));
+        if (match) {
+          for (const source of archiveItem.magnets) {
+            if (!match.magnets.some((existing) => existing.hash && source.hash && String(existing.hash).toLowerCase() === String(source.hash).toLowerCase())) {
+              match.magnets.push(source);
+            }
+          }
+        } else {
+          items.push(archiveItem);
+        }
       }
     }
     for (const it of items) { delete it._slug; delete it._year; }
