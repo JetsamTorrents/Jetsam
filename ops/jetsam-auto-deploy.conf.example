@@ -10,6 +10,8 @@ REPO_DIR=/srv/jetsam-deploy/repo
 BACKUP_DIR=/var/backups/jetsam
 LOCK_FILE=/srv/jetsam/.deploy.lock
 APP_SERVICE=jetsam.service
+APP_USER=jetsam
+APP_GROUP=jetsam
 LOCAL_HEALTH_URL=http://127.0.0.1:8787/api/health
 # Optional end-to-end HTTPS check for your own instance.
 # To pin the check to the local reverse proxy, set PUBLIC_HEALTH_RESOLVE too.

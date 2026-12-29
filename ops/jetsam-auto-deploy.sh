@@ -24,13 +24,15 @@ fi
 : "${REPO_DIR:?Set REPO_DIR in the deployment config}"
 : "${BACKUP_DIR:?Set BACKUP_DIR in the deployment config}"
 : "${APP_SERVICE:?Set APP_SERVICE in the deployment config}"
+: "${APP_USER:=jetsam}"
+: "${APP_GROUP:=$APP_USER}"
 : "${LOCAL_HEALTH_URL:?Set LOCAL_HEALTH_URL in the deployment config}"
 : "${DEPLOY_BRANCH:=main}"
 : "${PUBLIC_HEALTH_URL:=}"
 : "${PUBLIC_HEALTH_RESOLVE:=}"
 : "${REPOSITORY_URL:=https://github.com/JetsamTorrents/Jetsam.git}"
 
-for command in git npm node rsync flock curl systemctl; do
+for command in git npm node rsync flock curl systemctl chown; do
   command -v "$command" >/dev/null 2>&1 || {
     echo "[jetsam-deploy] Required command not found: $command" >&2
     exit 1
@@ -112,6 +114,7 @@ if [[ "$RUNTIME_CHANGED" -eq 0 ]]; then
   exit 0
 fi
 
+umask 022
 cd "$REPO_DIR/server"
 npm ci --no-audit --no-fund
 # npm 11 blocks unreviewed dependency install scripts. Approve only the
@@ -210,6 +213,11 @@ if [[ "$DEPENDENCIES_CHANGED" -eq 1 ]]; then
   cp -a "$REPO_DIR/server/package.json" "$APP_DIR/server/package.json"
   cp -a "$REPO_DIR/server/package-lock.json" "$APP_DIR/server/package-lock.json"
   mv "$REPO_DIR/server/node_modules" "$APP_DIR/server/node_modules"
+  if [[ "$(id -u)" -eq 0 ]]; then
+    chown -R "$APP_USER:$APP_GROUP" "$APP_DIR/server/node_modules"
+  else
+    sudo -n chown -R "$APP_USER:$APP_GROUP" "$APP_DIR/server/node_modules"
+  fi
 fi
 
 rsync -a --delete "$REPO_DIR/server/src/" "$APP_DIR/server/src/"
