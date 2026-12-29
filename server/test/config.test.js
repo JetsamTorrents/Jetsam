@@ -69,3 +69,14 @@ test('runtime paths and origins can be overridden', () => {
   assert.equal(config.publicUrl, 'https://media.example');
   assert.deepEqual(config.corsOrigins, ['https://app.example', 'https://admin.example']);
 });
+test('database pools use conservative defaults and allow explicit sizing', () => {
+  const defaults = loadConfig();
+  assert.deepEqual(defaults.database.pool, { min: 1, max: 4, queueLimit: 8 });
+
+  const tuned = loadConfig({
+    JETSAM_DATABASE_POOL_MIN: '2',
+    JETSAM_DATABASE_POOL_MAX: '6',
+    JETSAM_DATABASE_QUEUE_LIMIT: '12',
+  });
+  assert.deepEqual(tuned.database.pool, { min: 2, max: 6, queueLimit: 12 });
+});
