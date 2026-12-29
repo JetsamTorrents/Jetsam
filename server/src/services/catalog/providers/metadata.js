@@ -165,7 +165,7 @@ function createMetadataProviders({
     const meta = {
       poster: anime.images && anime.images.jpg && (anime.images.jpg.large_image_url || anime.images.jpg.image_url) || null,
       overview: String(anime.synopsis || "").trim(),
-      rating: Number.isFinite(Number(anime.score)) ? Number(anime.score) : null,
+      rating: anime.score != null && anime.score !== "" && Number.isFinite(Number(anime.score)) ? Number(anime.score) : null,
       year: Number(anime.year || String(anime.aired && anime.aired.from || "").slice(0, 4)) || null,
       genres: (anime.genres || []).map((genre) => genre && genre.name).filter(Boolean),
       ageRating: parseJikanAge(anime.rating),
@@ -216,7 +216,7 @@ function createMetadataProviders({
       poster: attributes.posterImage && (attributes.posterImage.original || attributes.posterImage.large || attributes.posterImage.medium) || null,
       backdrop: attributes.coverImage && (attributes.coverImage.original || attributes.coverImage.large || attributes.coverImage.small) || null,
       overview: String(attributes.synopsis || "").trim(),
-      rating: Number.isFinite(average) ? average / 10 : null,
+      rating: attributes.averageRating != null && attributes.averageRating !== "" && Number.isFinite(average) ? average / 10 : null,
       year: Number(String(attributes.startDate || "").slice(0, 4)) || null,
       genres,
       ageRating: cleanAgeRating(attributes.ageRating, "anime"),
