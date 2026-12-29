@@ -34,7 +34,7 @@ Install the script as `/usr/local/bin/jetsam-auto-deploy`. The deployment accoun
 
 The script fetches the configured branch, requires the deployed revision to be an ancestor of the target, and rejects changes outside its allowlist. It runs backend checks and tests, builds the frontend, backs up the files it replaces, deploys, restarts the application and checks health.
 
-Documentation and deployment metadata are accepted without triggering an application rollout. This includes README/docs, environment examples, the root deployment package files, `api/`, `vercel.json`, `wrangler.jsonc`, and `cloudflare/`. Backend dependency-manifest changes are deliberately rejected; update dependencies through a separate reviewed rollout.
+Documentation and deployment metadata are accepted without triggering an application rollout. This includes README/docs, environment examples, the root deployment package files, `api/`, `vercel.json`, `wrangler.jsonc`, and `cloudflare/`. Backend dependency changes are installed in the isolated checkout first, then the updater swaps the validated `node_modules`, package manifest, and lockfile into the application directory. The previous dependency tree and manifests remain in the deployment backup until the restarted service passes its health checks; a failed deployment restores them along with the application files.
 
 The script does not back up or migrate the database. Back up persistent data separately.
 
