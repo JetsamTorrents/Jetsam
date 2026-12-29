@@ -14,6 +14,12 @@ fi
 # shellcheck source=/dev/null
 source "$CONFIG_FILE"
 
+: "${NODE_BIN_DIR:=}"
+if [[ -n "$NODE_BIN_DIR" ]]; then
+  [[ -d "$NODE_BIN_DIR" ]] || { echo "[jetsam-deploy] NODE_BIN_DIR does not exist: $NODE_BIN_DIR" >&2; exit 1; }
+  export PATH="$NODE_BIN_DIR:$PATH"
+fi
+
 : "${APP_DIR:?Set APP_DIR in the deployment config}"
 : "${REPO_DIR:?Set REPO_DIR in the deployment config}"
 : "${BACKUP_DIR:?Set BACKUP_DIR in the deployment config}"
