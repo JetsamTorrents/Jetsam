@@ -229,13 +229,14 @@ export default function registerCatalogRoutes(app, context) {
       // Deliberately do not forward upstream error strings: they can contain
       // internal/blocked host names. The client only needs the three rails.
       const movies = filterKidsItems(home.movies, req);
+      const genreMovies = filterKidsItems(home.genreMovies || home.movies, req);
       const tv = filterKidsItems(home.tv, req);
       const anime = filterKidsItems(home.anime, req);
       const payload = {
         // Home only needs a small trending strip plus bounded genre shelves.
         // Full results stay available through the paginated browse endpoint.
         movies: publicItems((movies || []).slice(0, 20)),
-        genreRows: buildHomeGenreRows(movies).map((row) => ({ genre: row.genre, items: publicItems(row.items) })),
+        genreRows: buildHomeGenreRows(genreMovies).map((row) => ({ genre: row.genre, items: publicItems(row.items) })),
         tv: publicItems((tv || []).slice(0, 20)),
         anime: publicItems((anime || []).slice(0, 20)),
         generatedAt: home.generatedAt,
