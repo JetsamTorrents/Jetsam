@@ -1331,6 +1331,23 @@ function startSourceWatchdogs(index, generation, startPosition) {
   }, 5000);
 }
 
+function detectClientCodecs() {
+  const video = document.createElement("video");
+  const mediaSource = window.MediaSource || window.WebKitMediaSource;
+  const supports = (mime) => {
+    try {
+      return video.canPlayType(mime) !== ""
+        || !!(mediaSource && typeof mediaSource.isTypeSupported === "function" && mediaSource.isTypeSupported(mime));
+    } catch (_) {
+      return false;
+    }
+  };
+  return {
+    video: supports('video/mp4; codecs="avc1.42E01E"') ? ["h264"] : [],
+    audio: supports('audio/mp4; codecs="mp4a.40.2"') ? ["aac"] : [],
+  };
+}
+
 async function startServer(i, startAt, generation = playbackGeneration) {
   const m = servers.value[i];
   if (!m || generation !== playbackGeneration) return;
@@ -1355,6 +1372,7 @@ async function startServer(i, startAt, generation = playbackGeneration) {
       title: item.value.title,
       startPosition,
       durationSec: expectedDurationSec.value,
+      clientCapabilities: detectClientCodecs(),
     };
     if (customId.value) {
       body.customId = customId.value;
