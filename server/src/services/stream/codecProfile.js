@@ -36,6 +36,7 @@ function hasSegmentAlignedKeyframes(times, segmentTime = 2) {
 
 function selectCodecProfile(probe, clientCapabilities, segmentTime = 2) {
   const streams = Array.isArray(probe && probe.streams) ? probe.streams : [];
+  const hasStreamInfo = streams.length > 0;
   const video = streams.find((stream) => stream && stream.codec_type === "video");
   const audio = streams.find((stream) => stream && stream.codec_type === "audio");
   const capabilities = normalizeClientCapabilities(clientCapabilities);
@@ -49,7 +50,7 @@ function selectCodecProfile(probe, clientCapabilities, segmentTime = 2) {
 
   return {
     video: copyVideo ? "copy" : "libx264",
-    audio: !audio ? "none" : copyAudio ? "copy" : "aac",
+    audio: !hasStreamInfo ? "aac" : !audio ? "none" : copyAudio ? "copy" : "aac",
     keyframesAligned,
     mode: copyVideo && (!audio || copyAudio)
       ? "copy"
