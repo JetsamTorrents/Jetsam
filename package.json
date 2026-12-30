@@ -18,5 +18,24 @@
   },
   "devDependencies": {
     "wrangler": "4.177.0"
-  }
+  },
+  "author": "THEMPGUY",
+  "homepage": "https://jetsam.of.to",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JetsamTorrents/Jetsam.git"
+  },
+  "bugs": {
+    "url": "https://github.com/JetsamTorrents/Jetsam/issues"
+  },
+  "license": "GPL-3.0-or-later",
+  "keywords": [
+    "self-hosted",
+    "media-catalogue",
+    "media-player",
+    "vue",
+    "express",
+    "docker",
+    "websocket"
+  ]
 }
