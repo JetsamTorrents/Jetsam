@@ -3,30 +3,82 @@
  * 2Embed Provider
  * Free streaming API for movies and TV shows
  * Shows ads in the player
- * Quality information extracted from API responses
+ * Quality from API field only, with video metadata fallback
  */
+
+// Quality mapping - direct mapping from common API quality values
+const QUALITY_MAP = {
+  "4k": "4K",
+  "2160p": "4K",
+  "2160": "4K",
+  "1080p": "1080p",
+  "1080": "1080p",
+  "fullhd": "1080p",
+  "full hd": "1080p",
+  "720p": "720p",
+  "720": "720p",
+  "hd": "720p",
+  "480p": "480p",
+  "480": "480p",
+  "sd": "480p",
+  "360p": "360p",
+  "360": "360p",
+};
+
+// Will be set by the factory function
+let videoMetadataUtils = null;
 
 function createTwoEmbedProvider({ fetchJson }) {
   const cache = new Map();
   const CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 
+  // Lazy import video metadata utilities
+  async function getVideoMetadataUtils() {
+    if (!videoMetadataUtils) {
+      try {
+        const utils = await import("../utils/videoMetadata.js");
+        videoMetadataUtils = utils;
+      } catch (e) {
+        console.error("Failed to load videoMetadata utils:", e);
+        videoMetadataUtils = null;
+      }
+    }
+    return videoMetadataUtils;
+  }
+
+  /**
+   * Get quality from API field only
+   */
   function extractQuality(streamData) {
     if (!streamData) return null;
     
-    if (streamData.quality) {
-      const q = String(streamData.quality).toLowerCase();
-      if (q.includes("4k") || q.includes("2160p")) return "4K";
-      if (q.includes("1080p")) return "1080p";
-      if (q.includes("720p")) return "720p";
-      if (q.includes("480p")) return "480p";
+    const qualityField = streamData.quality;
+    if (qualityField) {
+      const normalized = String(qualityField).toLowerCase().trim();
+      return QUALITY_MAP[normalized] || null;
     }
     
-    if (streamData.label) {
-      const label = String(streamData.label).toLowerCase();
-      if (label.includes("4k") || label.includes("2160p")) return "4K";
-      if (label.includes("1080p")) return "1080p";
-      if (label.includes("720p")) return "720p";
-      if (label.includes("480p")) return "480p";
+    return null;
+  }
+
+  /**
+   * Get quality with video metadata fallback
+   */
+  async function getQualityWithFallback(streamData) {
+    const apiQuality = extractQuality(streamData);
+    if (apiQuality) {
+      return apiQuality;
+    }
+    
+    if (streamData.streamUrl) {
+      try {
+        const utils = await getVideoMetadataUtils();
+        if (utils && utils.getVideoQuality) {
+          return await utils.getVideoQuality(streamData.streamUrl);
+        }
+      } catch (e) {
+        console.error("Failed to get video quality:", e);
+      }
     }
     
     return null;
@@ -48,7 +100,7 @@ function createTwoEmbedProvider({ fetchJson }) {
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
         
-        const quality = extractQuality(provider.data);
+        const quality = await getQualityWithFallback(provider.data);
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
@@ -84,7 +136,7 @@ function createTwoEmbedProvider({ fetchJson }) {
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
         
-        const quality = extractQuality(provider.data);
+        const quality = await getQualityWithFallback(provider.data);
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
