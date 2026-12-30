@@ -46,15 +46,27 @@ function createPublicCatalogService({ db, catalog }) {
       year: item.year || null,
       poster: publicId && item.poster ? `/api/image?id=${encodeURIComponent(publicId)}` : null,
       backdrop: publicId && item.backdrop ? `/api/image?id=${encodeURIComponent(publicId)}&type=backdrop` : null,
+      logo: publicId && item.logo ? `/api/image?id=${encodeURIComponent(publicId)}&type=logo` : null,
+      banner: publicId && item.banner ? `/api/image?id=${encodeURIComponent(publicId)}&type=banner` : null,
       ageRating: normalizeAgeRating(item.ageRating, item.kind),
       format: item.format || null,
       imdbId: /^tt\d{7,10}$/i.test(String(item.imdbId || "")) ? String(item.imdbId) : null,
+      wikidataId: /^Q\d+$/.test(String(item.wikidataId || "")) ? String(item.wikidataId) : null,
+      wikidataUrl: /^https:\/\/www\.wikidata\.org\/wiki\/Q\d+$/.test(String(item.wikidataUrl || "")) ? String(item.wikidataUrl) : null,
+      wikipediaUrl: /^https:\/\/en\.wikipedia\.org\/wiki\//.test(String(item.wikipediaUrl || "")) ? String(item.wikipediaUrl) : null,
       trailerUrl: /^https:\/\/(www\.)?youtube\.com\/watch\?v=[A-Za-z0-9_-]{6,20}$/.test(String(item.trailerUrl || "")) ? String(item.trailerUrl) : null,
       season: Number.isFinite(Number(item.season)) && item.season !== null && item.season !== undefined ? Math.floor(Number(item.season)) : null,
       episode: Number.isFinite(Number(item.episode)) && item.episode !== null && item.episode !== undefined ? Math.floor(Number(item.episode)) : null,
       overview: item.overview || "",
       rating: normalizeRating(item.rating),
+      rtCriticsScore: Number.isFinite(Number(item.rtCriticsScore)) && item.rtCriticsScore !== null && item.rtCriticsScore !== undefined ? Math.max(0, Math.min(100, Math.round(Number(item.rtCriticsScore)))) : null,
+      rtCriticsRating: item.rtCriticsRating || null,
+      rtAudienceScore: Number.isFinite(Number(item.rtAudienceScore)) && item.rtAudienceScore !== null && item.rtAudienceScore !== undefined ? Math.max(0, Math.min(100, Math.round(Number(item.rtAudienceScore)))) : null,
+      rtAudienceRating: item.rtAudienceRating || null,
       genres: item.genres || [],
+      countries: Array.isArray(item.countries) ? item.countries : [],
+      directors: Array.isArray(item.directors) ? item.directors : [],
+      cast: Array.isArray(item.cast) ? item.cast : [],
       runtime: item.runtime ?? null,
       duration: item.duration ?? null,
       episodes: item.episodes || null,
@@ -109,21 +121,34 @@ function createPublicCatalogService({ db, catalog }) {
     const aliases = { "sci fi": "Sci-Fi", "science fiction": "Sci-Fi", scifi: "Sci-Fi" };
     return aliases[key] || HOME_GENRES.find((genre) => genre.toLowerCase() === key) || "";
   }
-  function buildHomeGenreRows(items) {
+  function buildHomeGenreRows(items, excludeItems = []) {
     const source = Array.isArray(items) ? items : [];
-    return HOME_GENRES.map((genre) => {
-      const rows = [];
-      const seen = new Set();
-      for (const item of source) {
-        if (!(Array.isArray(item.genres) && item.genres.some((value) => normalizeHomeGenre(value) === genre))) continue;
-        const identity = String(item.publicId || item.key || item.title || "");
-        if (!identity || seen.has(identity)) continue;
-        seen.add(identity);
-        rows.push(item);
-        if (rows.length === 20) break;
+    const identity = (item) => String(item && (item.publicId || item.key || item.title) || "");
+    const used = new Set((Array.isArray(excludeItems) ? excludeItems : []).map(identity).filter(Boolean));
+    const rows = [];
+    const addRow = (title, genre, more, candidates, limit) => {
+      const selected = [];
+      for (const item of candidates) {
+        const id = identity(item);
+        if (!id || used.has(id)) continue;
+        used.add(id);
+        selected.push(item);
+        if (selected.length >= limit) break;
       }
-      return { genre, items: rows };
-    }).filter((row) => row.items.length >= 4);
+      if (selected.length >= 4) rows.push({ title, genre: genre || null, more, items: selected });
+    };
+
+    const rated = source.filter((item) => Number.isFinite(Number(item.rating)) && Number(item.rating) >= 7.5)
+      .sort((a, b) => (Number(b.rating) - Number(a.rating)) || (Number(b.year) - Number(a.year)));
+    addRow("Top Rated", null, "/browse/movie?sort=rating", rated, 12);
+    addRow("Recently Added", null, "/browse/movie?sort=updated", source, 12);
+
+    for (const genre of HOME_GENRES) {
+      const matches = source.filter((item) => Array.isArray(item.genres)
+        && item.genres.some((value) => normalizeHomeGenre(value) === genre));
+      addRow(genre, genre, `/browse/movie?genre=${encodeURIComponent(genre)}`, matches, 16);
+    }
+    return rows;
   }
   
   

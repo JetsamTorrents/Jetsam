@@ -27,6 +27,13 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
               ...data.data.movie,
               large_cover_image: enriched.poster || data.data.movie.large_cover_image,
               background_image_original: enriched.backdrop || data.data.movie.background_image_original,
+              logo_url: enriched.logo || data.data.movie.logo_url,
+              banner_url: enriched.banner || data.data.movie.banner_url,
+              tmdb_id: enriched.tmdbId || data.data.movie.tmdb_id,
+              rt_critics_score: enriched.rtCriticsScore ?? data.data.movie.rt_critics_score,
+              rt_critics_rating: enriched.rtCriticsRating || data.data.movie.rt_critics_rating,
+              rt_audience_score: enriched.rtAudienceScore ?? data.data.movie.rt_audience_score,
+              rt_audience_rating: enriched.rtAudienceRating || data.data.movie.rt_audience_rating,
               summary: enriched.overview || data.data.movie.summary,
               rating: enriched.rating,
               mpa_rating: enriched.ageRating || data.data.movie.mpa_rating,
@@ -73,6 +80,13 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
       trailerUrl: youtubeTrailerUrl(movie.yt_trailer_code),
       runtime: movie.runtime || null,
       genres: movie.genres || [],
+      tmdbId: movie.tmdb_id || null,
+      logo: movie.logo_url || null,
+      banner: movie.banner_url || null,
+      rtCriticsScore: movie.rt_critics_score != null && Number.isFinite(Number(movie.rt_critics_score)) ? Math.max(0, Math.min(100, Math.round(Number(movie.rt_critics_score)))) : null,
+      rtCriticsRating: movie.rt_critics_rating || null,
+      rtAudienceScore: movie.rt_audience_score != null && Number.isFinite(Number(movie.rt_audience_score)) ? Math.max(0, Math.min(100, Math.round(Number(movie.rt_audience_score)))) : null,
+      rtAudienceRating: movie.rt_audience_rating || null,
       magnets,
     };
   }
@@ -81,12 +95,30 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
     const query = new URLSearchParams({
       limit: "48",
       sort_by: "download_count",
-      with_rt_ratings: "false",
+      with_rt_ratings: "true",
       ...params,
     });
     const data = await ytsFetchJson(`/list_movies.json?${query}`);
     if (data.status && data.status !== "ok" && !data.data) throw new Error("YTS status " + data.status);
     return ((data.data && data.data.movies) || []).map(ytsItem);
+  }
+
+  async function ytsRtMeta(imdbId) {
+    const id = String(imdbId || "").trim();
+    if (!/^tt\d{7,10}$/i.test(id)) return null;
+    const cached = rtCache.get(id);
+    if (cached && Date.now() - cached.at < 12 * 3600000) return cached.value;
+    try {
+      const params = new URLSearchParams({ query_term: id, limit: "5", with_rt_ratings: "true" });
+      const response = await ytsFetchJson(`/list_movies.json?${params}`);
+      const hit = ((response.data && response.data.movies) || []).find((movie) => String(movie.imdb_code || "").toLowerCase() === id.toLowerCase());
+      const value = hit ? ytsItem(hit) : null;
+      rtCache.set(id, { at: Date.now(), value });
+      return value;
+    } catch (_) {
+      rtCache.set(id, { at: Date.now(), value: null });
+      return null;
+    }
   }
 
   async function ytsListPages(pages, limit = "50") {
@@ -108,6 +140,8 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
 
   const tmdbCache = new Map();
   const omdbCache = new Map();
+  const fanartCache = new Map();
+  const rtCache = new Map();
 
   async function tmdbMovieMeta(imdbId) {
     const apiKey = config.integrations.tmdbApiKey;
@@ -122,11 +156,16 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
     const match = (find.movie_results || [])[0];
     if (!match || !match.id) return null;
     const details = await fetchJson(
-      `https://api.themoviedb.org/3/movie/${encodeURIComponent(match.id)}?api_key=${encodeURIComponent(apiKey)}`,
+      `https://api.themoviedb.org/3/movie/${encodeURIComponent(match.id)}?api_key=${encodeURIComponent(apiKey)}&append_to_response=images,external_ids`,
       { timeout: 8000 },
     );
     const votes = Number(details.vote_count || match.vote_count || 0);
+    const logos = (details.images && details.images.logos) || [];
+    logos.sort((a, b) => ((b.iso_639_1 === "en" ? 2 : b.iso_639_1 == null ? 1 : 0) - (a.iso_639_1 === "en" ? 2 : a.iso_639_1 == null ? 1 : 0)) || (Number(b.vote_average) || 0) - (Number(a.vote_average) || 0));
+    const logoPath = logos.find((entry) => entry && entry.file_path)?.file_path || null;
     const meta = {
+      tmdbId: details.id || match.id,
+      logo: logoPath ? `https://image.tmdb.org/t/p/w500${logoPath}` : null,
       poster: details.poster_path ? `https://image.tmdb.org/t/p/w500${details.poster_path}` : null,
       backdrop: details.backdrop_path ? `https://image.tmdb.org/t/p/w1280${details.backdrop_path}` : null,
       overview: String(details.overview || match.overview || "").trim(),
@@ -168,6 +207,27 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
     return meta;
   }
 
+  async function fanartMovieMeta(tmdbId) {
+    const apiKey = config.integrations.fanartApiKey;
+    if (!apiKey || !tmdbId) return null;
+    const key = `movie:${tmdbId}`;
+    const cached = fanartCache.get(key);
+    if (cached && Date.now() - cached.at < 24 * 3600000) return cached.value;
+    const data = await fetchJson(`https://webservice.fanart.tv/v3.2/movies/${encodeURIComponent(tmdbId)}?api_key=${encodeURIComponent(apiKey)}`, { timeout: 7000 });
+    const pick = (entries) => (Array.isArray(entries) ? [...entries] : [])
+      .filter((entry) => entry && /^https?:\/\//i.test(String(entry.url || "")))
+      .sort((a, b) => ((b.lang === "en" ? 2 : !b.lang ? 1 : 0) - (a.lang === "en" ? 2 : !a.lang ? 1 : 0)) || (Number(b.likes) || 0) - (Number(a.likes) || 0))
+      .map((entry) => String(entry.url))[0] || null;
+    const value = {
+      logo: pick(data.hdmovielogo) || pick(data.movielogo),
+      banner: pick(data.moviebanner),
+      backdrop: pick(data.moviebackground),
+      poster: pick(data.movieposter),
+    };
+    fanartCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
   async function enrichMovieMeta(item) {
     if (!item || !item.imdbId) return item;
     const [tmdbResult, omdbResult] = await Promise.allSettled([
@@ -176,10 +236,18 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
     ]);
     const tmdb = tmdbResult.status === "fulfilled" ? tmdbResult.value : null;
     const omdb = omdbResult.status === "fulfilled" ? omdbResult.value : null;
+    const fanart = tmdb && tmdb.tmdbId ? await fanartMovieMeta(tmdb.tmdbId).catch(() => null) : null;
     return {
       ...item,
-      poster: (tmdb && tmdb.poster) || (omdb && omdb.poster) || item.poster,
-      backdrop: (tmdb && tmdb.backdrop) || item.backdrop,
+      tmdbId: (tmdb && tmdb.tmdbId) || item.tmdbId || null,
+      logo: (fanart && fanart.logo) || (tmdb && tmdb.logo) || item.logo || null,
+      banner: (fanart && fanart.banner) || item.banner || null,
+      poster: (tmdb && tmdb.poster) || (fanart && fanart.poster) || (omdb && omdb.poster) || item.poster,
+      backdrop: (fanart && fanart.backdrop) || (tmdb && tmdb.backdrop) || item.backdrop,
+      rtCriticsScore: item.rtCriticsScore ?? null,
+      rtCriticsRating: item.rtCriticsRating || null,
+      rtAudienceScore: item.rtAudienceScore ?? null,
+      rtAudienceRating: item.rtAudienceRating || null,
       overview: (tmdb && tmdb.overview) || (omdb && omdb.overview) || item.overview,
       rating: (tmdb && tmdb.rating != null ? tmdb.rating : null)
         ?? (omdb && omdb.rating != null ? omdb.rating : null)
@@ -193,7 +261,7 @@ function createYtsProvider({ config, fetchJson, magnetFromHash, cleanAgeRating, 
     };
   }
 
-  return { ytsFetchJson, ytsItem, ytsList, ytsListPages, tmdbMovieMeta, omdbMovieMeta, enrichMovieMeta };
+  return { ytsFetchJson, ytsItem, ytsList, ytsListPages, ytsRtMeta, tmdbMovieMeta, omdbMovieMeta, fanartMovieMeta, enrichMovieMeta };
 }
 
 export { createYtsProvider };

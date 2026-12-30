@@ -2,7 +2,7 @@
 <template>
   <div class="show">
     <div class="s-banner" v-if="item">
-      <div class="s-banner-bg" v-if="item.backdrop || item.poster" :style="{ backgroundImage: `url(${item.backdrop || item.poster})` }"></div>
+      <div class="s-banner-bg" v-if="item.backdrop || item.banner || item.poster" :style="{ backgroundImage: `url(${item.backdrop || item.banner || item.poster})` }"></div>
       <div class="s-banner-scrim"></div>
     </div>
 
@@ -10,9 +10,11 @@
       <div class="s-head">
         <img class="s-poster" v-if="item.poster" loading="lazy" :src="item.poster" :alt="item.title" />
         <div class="s-head-text">
-          <h1 class="s-title">{{ item.title }}</h1>
+          <h1 class="s-title"><img v-if="item.logo" class="s-title-logo" :src="item.logo" :alt="item.title" /><span v-else>{{ item.title }}</span></h1>
           <div class="s-meta">
             <span class="s-rate">★ {{ formatRating(item.rating) || "NR" }}</span>
+            <span v-if="item.rtCriticsScore != null" class="rt-score">🍅 {{ item.rtCriticsScore }}% RT</span>
+            <span v-if="item.rtAudienceScore != null" class="rt-audience">Audience {{ item.rtAudienceScore }}%</span>
             <span v-if="item.year" class="m-dot">·</span><span v-if="item.year">{{ item.year }}</span>
             <span v-if="item.ageRating" class="m-dot">·</span><span v-if="item.ageRating" class="age-badge">{{ item.ageRating }}</span>
             <span v-if="item.episodes" class="m-dot">·</span><span v-if="item.episodes">{{ formatEpisodeCount(item.episodes) }}</span>
@@ -264,6 +266,9 @@ onMounted(loadShow);
 .s-banner-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.35) 55%, #000 100%); }
 .s-body { position: relative; z-index: 2; max-width: 1080px; margin: -120px auto 0; width: 100%; padding: 0 24px 70px; }
 .s-head { display: flex; gap: 26px; align-items: flex-start; }
+.s-title-logo { display: block; width: min(100%, 340px); max-height: 110px; object-fit: contain; object-position: left center; margin: 0 0 10px; }
+.rt-score { color: #ff786f; font-weight: 800; }
+.rt-audience { color: rgba(255,255,255,0.72); font-weight: 700; }
 .s-poster { width: 170px; aspect-ratio: 2/3; border-radius: 12px; object-fit: cover; box-shadow: 0 14px 44px rgba(0,0,0,0.6); flex: 0 0 auto; }
 .s-head-text { flex: 1; min-width: 0; padding-top: 6px; }
 .s-title { font-size: clamp(28px, 4vw, 44px); font-weight: 900; margin: 0 0 10px; letter-spacing: 0.5px; }

@@ -8,7 +8,11 @@ import { createInternetArchiveProvider } from "./catalog/providers/internetArchi
 import { createNyaaProvider } from "./catalog/providers/nyaa.js";
 import { createAniListProvider } from "./catalog/providers/anilist.js";
 import { createMetadataProviders } from "./catalog/providers/metadata.js";
-import { createTvSources } from "./catalog/providers/tvSources.js";
+import { createEztvProvider } from "./catalog/providers/eztv.js";
+import { createLimeTorrentsProvider } from "./catalog/providers/limeTorrents.js";
+import { createTorrentFunkProvider } from "./catalog/providers/torrentFunk.js";
+import { createSolidTorrentsProvider } from "./catalog/providers/solidTorrents.js";
+import { createAnimeToshoProvider } from "./catalog/providers/animeTosho.js";
 import { createTvAggregator } from "./catalog/tvAggregation.js";
 
 
@@ -89,7 +93,7 @@ async function cacheItem(db, item) {
     item.overview || "",
     item.rating ?? null,
     JSON.stringify(item.genres || []),
-    JSON.stringify({ magnets: item.magnets || [], episodes: item.episodes || null, format: item.format || null, runtime: item.runtime ?? null, duration: item.duration ?? null, episodeList: item.episodeList || [], network: item.network || null, showStatus: item.showStatus || null, tvmazeId: item.tvmazeId || null, ageRating: item.ageRating || null, imdbId: item.imdbId || null, trailerUrl: item.trailerUrl || null, backdrop: item.backdrop || null, season: item.season ?? null, episode: item.episode ?? null, rangeFrom: item.rangeFrom ?? null, rangeTo: item.rangeTo ?? null, idMal: item.idMal || null, altTitles: item.altTitles || [] }),
+    JSON.stringify({ magnets: item.magnets || [], episodes: item.episodes || null, format: item.format || null, runtime: item.runtime ?? null, duration: item.duration ?? null, episodeList: item.episodeList || [], network: item.network || null, showStatus: item.showStatus || null, tvmazeId: item.tvmazeId || null, tvdbId: item.tvdbId || null, ageRating: item.ageRating || null, imdbId: item.imdbId || null, trailerUrl: item.trailerUrl || null, backdrop: item.backdrop || null, logo: item.logo || null, banner: item.banner || null, tmdbId: item.tmdbId || null, rtCriticsScore: item.rtCriticsScore ?? null, rtCriticsRating: item.rtCriticsRating || null, rtAudienceScore: item.rtAudienceScore ?? null, rtAudienceRating: item.rtAudienceRating || null, season: item.season ?? null, episode: item.episode ?? null, rangeFrom: item.rangeFrom ?? null, rangeTo: item.rangeTo ?? null, idMal: item.idMal || null, altTitles: item.altTitles || [], wikidataId: item.wikidataId || null, wikidataUrl: item.wikidataUrl || null, wikipediaUrl: item.wikipediaUrl || null, countries: item.countries || [], directors: item.directors || [], cast: item.cast || [] }),
     Date.now()
   );
 }
@@ -103,8 +107,8 @@ function rowToItem(row) {
     magnets: meta.magnets || [], episodes: meta.episodes || null, format: meta.format || null, runtime: meta.runtime ?? null, duration: meta.duration ?? null,
     // Legacy cached lists used 9999 as the specials sort key; normalize on
     // read so no client ever sees it.
-    episodeList: (meta.episodeList || []).map((e) => (e && Number(e.episode) >= 9999 ? { ...e, episode: null } : e)), network: meta.network || null, showStatus: meta.showStatus || null, tvmazeId: meta.tvmazeId || null,
-    ageRating: meta.ageRating || null, imdbId: meta.imdbId || null, trailerUrl: meta.trailerUrl || null, backdrop: meta.backdrop || null, season: meta.season ?? null, episode: meta.episode ?? null, rangeFrom: meta.rangeFrom ?? null, rangeTo: meta.rangeTo ?? null, idMal: meta.idMal || null, altTitles: meta.altTitles || [], updatedAt: row.updated_at || null };
+    episodeList: (meta.episodeList || []).map((e) => (e && Number(e.episode) >= 9999 ? { ...e, episode: null } : e)), network: meta.network || null, showStatus: meta.showStatus || null, tvmazeId: meta.tvmazeId || null, tvdbId: meta.tvdbId || null,
+    ageRating: meta.ageRating || null, imdbId: meta.imdbId || null, trailerUrl: meta.trailerUrl || null, backdrop: meta.backdrop || null, logo: meta.logo || null, banner: meta.banner || null, tmdbId: meta.tmdbId || null, rtCriticsScore: meta.rtCriticsScore ?? null, rtCriticsRating: meta.rtCriticsRating || null, rtAudienceScore: meta.rtAudienceScore ?? null, rtAudienceRating: meta.rtAudienceRating || null, season: meta.season ?? null, episode: meta.episode ?? null, rangeFrom: meta.rangeFrom ?? null, rangeTo: meta.rangeTo ?? null, idMal: meta.idMal || null, altTitles: meta.altTitles || [], wikidataId: meta.wikidataId || null, wikidataUrl: meta.wikidataUrl || null, wikipediaUrl: meta.wikipediaUrl || null, countries: meta.countries || [], directors: meta.directors || [], cast: meta.cast || [], updatedAt: row.updated_at || null };
 }
 async function cachedByKind(db, kind, limit = 48) {
   if (kind === "tv") {
@@ -139,7 +143,7 @@ function youtubeTrailerUrl(id) {
   const vid = String(id || "").trim();
   return /^[A-Za-z0-9_-]{6,20}$/.test(vid) ? `https://www.youtube.com/watch?v=${vid}` : null;
 }
-const { ytsFetchJson, ytsItem, ytsList, ytsListPages } = createYtsProvider({
+const { ytsFetchJson, ytsItem, ytsList, ytsListPages, ytsRtMeta, enrichMovieMeta } = createYtsProvider({
   config,
   fetchJson,
   magnetFromHash,
@@ -163,7 +167,7 @@ const { anilistTrending, anilistTrendingPages, anilistSearch } = createAniListPr
   decodeEntities,
   youtubeTrailerUrl,
 });
-const { tvmazeShowMeta, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRating, omdbAgeRating } = createMetadataProviders({
+const { tvmazeShowMeta, cinemetaMeta, enrichPublicMetadata, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRating, omdbAgeRating } = createMetadataProviders({
   config,
   fetchJson,
   fetchText,
@@ -173,14 +177,16 @@ const { tvmazeShowMeta, findYoutubeTrailer, tvmazeEpisodeMeta, enrichAnimeAgeRat
   parseJikanAge,
   cleanAgeRating,
 });
-const { eztvList, limeSearch, limeMovieItems } = createTvSources({
-  fetchJson,
+const { eztvList } = createEztvProvider({ fetchJson, magnetFromHash, hashFromMagnet });
+const { limeSearch, limeMovieItems } = createLimeTorrentsProvider({
   fetchText,
   decodeEntities,
   magnetFromHash,
-  hashFromMagnet,
   slugify,
 });
+const { search: torrentFunkSearch } = createTorrentFunkProvider({ fetchJson, magnetFromHash, hashFromMagnet });
+const { search: solidSearch } = createSolidTorrentsProvider({ fetchJson, magnetFromHash, hashFromMagnet });
+const { search: animeToshoSearch } = createAnimeToshoProvider({ fetchJson, magnetFromHash, hashFromMagnet });
 const { aggregateEztv } = createTvAggregator({
   parseRelease,
   hashFromMagnet,
@@ -857,22 +863,26 @@ async function searchAll(db, q, kind) {
   const want = !kind || kind === "all" ? ["movie", "tv", "anime"] : [kind];
   const jobs = [];
   if (want.includes("movie")) jobs.push((async () => {
-    const [ytsR, limeR, archiveR] = await Promise.allSettled([
+    const [ytsR, limeR, archiveR, funkR, solidR] = await Promise.allSettled([
       ytsList({ query_term: q, limit: "32" }),
       limeSearch(q, 1).then((rels) => limeMovieItems(rels)),
       archiveSearch(q),
+      torrentFunkSearch(q, "movies").then((rels) => limeMovieItems(rels.map((rel) => ({ ...rel, category: "Movies" })))).catch(() => []),
+      solidSearch(q, 2).then((rels) => limeMovieItems(rels.map((rel) => ({ ...rel, category: "Movies" })))).catch(() => []),
     ]);
     const items = ytsR.status === "fulfilled" ? ytsR.value : [];
-    if (limeR.status === "fulfilled") {
-      for (const li of limeR.value) {
-        const match = items.find((y) => slugify(String(y.title || "").replace(/\(\d{4}\)\s*$/, "")) === li._slug
-          && (!li._year || !y.year || Number(y.year) === li._year));
-        if (match) {
-          for (const m of li.magnets) {
-            if (!match.magnets.some((x) => x.hash && m.hash && String(x.hash).toLowerCase() === m.hash)) match.magnets.push(m);
-          }
-        } else items.push(li);
-      }
+    const extraMovies = [];
+    if (limeR.status === "fulfilled") extraMovies.push(...limeR.value);
+    if (funkR.status === "fulfilled") extraMovies.push(...funkR.value);
+    if (solidR.status === "fulfilled") extraMovies.push(...solidR.value);
+    for (const li of extraMovies) {
+      const match = items.find((y) => slugify(String(y.title || "").replace(/\(\d{4}\)\s*$/, "")) === li._slug
+        && (!li._year || !y.year || Number(y.year) === li._year));
+      if (match) {
+        for (const m of li.magnets) {
+          if (!match.magnets.some((x) => x.hash && m.hash && String(x.hash).toLowerCase() === m.hash)) match.magnets.push(m);
+        }
+      } else items.push(li);
     }
     if (archiveR.status === "fulfilled") {
       for (const archiveItem of archiveR.value) {
@@ -906,31 +916,49 @@ async function searchAll(db, q, kind) {
     const releases = all.filter((i) => i.title.toLowerCase().includes(needle)).slice(0, 100);
     // Second TV source: general indexes carry what EZTV doesn't (e.g.
     // Korean/Asian dramas). Seed-sorted LimeTorrents results for the query.
-    try {
-      const lime = await limeSearch(q, 1);
-      for (const rel of lime) {
-        // TV category only, and the show part of the release must match the
-        // query — otherwise every episode whose title mentions the keyword
-        // becomes a junk one-episode "show".
-        if (!/tv/i.test(String(rel.category || ""))) continue;
+    const tvIndexes = await Promise.allSettled([
+      limeSearch(q, 1),
+      torrentFunkSearch(q, "tv"),
+      solidSearch(q, 3),
+    ]);
+    for (const settled of tvIndexes) {
+      if (settled.status !== "fulfilled") continue;
+      for (const rel of settled.value) {
+        // Lime rows are category-tagged. JSON indexes are already category-filtered.
+        if (rel.category && !/tv/i.test(String(rel.category))) continue;
         const pr = parseRelease(rel.title);
         if (!pr) continue;
         const showNeedle = pr.showTitle.toLowerCase();
         if (!showNeedle.includes(needle) && !needle.includes(showNeedle)) continue;
         releases.push({
           title: rel.title,
-          magnets: [{ label: rel.size || "LimeTorrents", magnet: rel.magnet, hash: rel.hash, seeds: rel.seeds, peers: rel.peers, size: rel.size, quality: (rel.title.match(/\b(2160p|1080p|720p|480p|4K)\b/i) || [])[1]?.toUpperCase() || "", source: "LimeTorrents" }],
+          magnets: [{ label: rel.size || rel.source || "index", magnet: rel.magnet, hash: rel.hash, seeds: rel.seeds, peers: rel.peers, size: rel.size, quality: rel.quality || "", source: rel.source || "index" }],
         });
       }
-    } catch (_) {}
+    }
     const shows = await aggregateEztv(db, releases);
     return { kind: "tv", items: shows };
   })());
   if (want.includes("anime")) jobs.push((async () => {
-    const [a, n] = await Promise.allSettled([anilistSearch(q), nyaaSearch(q + " 1080p")]);
+    const [a, n, tosho, funkAnime] = await Promise.allSettled([
+      anilistSearch(q),
+      nyaaSearch(q + " 1080p"),
+      animeToshoSearch(q),
+      torrentFunkSearch(q, "anime"),
+    ]);
     const items = [];
     const anilistHits = a.status === "fulfilled" ? a.value : [];
-    const releases = n.status === "fulfilled" ? n.value : [];
+    const releases = [];
+    const seenHashes = new Set();
+    for (const batch of [n, tosho, funkAnime]) {
+      if (batch.status !== "fulfilled") continue;
+      for (const rel of batch.value || []) {
+        const hash = String(rel.hash || "").toLowerCase();
+        if (hash && seenHashes.has(hash)) continue;
+        if (hash) seenHashes.add(hash);
+        releases.push(rel);
+      }
+    }
     for (const it of anilistHits) {
       if (releases.length) {
         const eps = await animeEpisodeItems(db, it, releases);
@@ -1001,18 +1029,39 @@ async function getItem(db, kind, source, sourceId) {
   }
   if (kind === "movie" && source === "yts") {
     try {
-      const d = await ytsFetchJson(`/movie_details.json?movie_id=${encodeURIComponent(sourceId)}&with_images=true&with_cast=false`);
+      const d = await ytsFetchJson(`/movie_details.json?movie_id=${encodeURIComponent(sourceId)}&with_images=true&with_cast=false&with_rt_ratings=true`);
       const movie = (d.data && d.data.movie) || null;
       if (movie) {
         const it = ytsItem(movie);
         // YTS sometimes puts a TV rating in mpa_rating. When an OMDB key is
         // configured, prefer OMDB's Rated certificate for the IMDb title.
         if (it.imdbId) {
+          const cinemeta = await cinemetaMeta("movie", it.imdbId);
+          if (cinemeta) {
+            if (!it.poster) it.poster = cinemeta.poster;
+            if (!it.backdrop) it.backdrop = cinemeta.backdrop;
+            if (!it.logo) it.logo = cinemeta.logo;
+            if (!it.overview) it.overview = cinemeta.overview;
+            if (it.rating == null && cinemeta.rating != null) it.rating = cinemeta.rating;
+            if (!it.year) it.year = cinemeta.year;
+            if (!(it.genres && it.genres.length) && cinemeta.genres.length) it.genres = cinemeta.genres;
+            if (!it.runtime) it.runtime = cinemeta.runtime;
+          }
           try {
             const rated = await omdbAgeRating(it.imdbId);
             if (rated) it.ageRating = rated;
           } catch (_) {}
+          if (it.rtCriticsScore == null) {
+            const rt = await ytsRtMeta(it.imdbId);
+            if (rt) {
+              it.rtCriticsScore = rt.rtCriticsScore;
+              it.rtCriticsRating = rt.rtCriticsRating;
+              it.rtAudienceScore = rt.rtAudienceScore;
+              it.rtAudienceRating = rt.rtAudienceRating;
+            }
+          }
         }
+        await enrichPublicMetadata(it, "movie").catch(() => false);
         await cacheItem(db, it);
         return it;
       }
@@ -1161,16 +1210,64 @@ async function getItem(db, kind, source, sourceId) {
         }
       }
       const isShowLevelMeta = (cached.episodeList && cached.episodeList.length) || (kind === "tv" && source === "show");
-      if (isShowLevelMeta && kind === "tv" && (cached.rating == null || !cached.poster || !cached.year)) {
-        const fresh = await tvmazeShowMeta(cached.title).catch(() => null);
+      if (kind === "movie" && cached.imdbId && (!cached.poster || !cached.backdrop || !cached.logo || !cached.banner || cached.rtCriticsScore == null || cached.rtAudienceScore == null)) {
+        const fresh = await enrichMovieMeta(cached).catch(() => null);
+        if (fresh) {
+          if (!cached.poster && fresh.poster) { cached.poster = fresh.poster; healed = true; }
+          if (!cached.backdrop && fresh.backdrop) { cached.backdrop = fresh.backdrop; healed = true; }
+          if (!cached.logo && fresh.logo) { cached.logo = fresh.logo; healed = true; }
+          if (!cached.banner && fresh.banner) { cached.banner = fresh.banner; healed = true; }
+          if (!cached.tmdbId && fresh.tmdbId) { cached.tmdbId = fresh.tmdbId; healed = true; }
+          if (!cached.overview && fresh.overview) { cached.overview = fresh.overview; healed = true; }
+          if (cached.rating == null && fresh.rating != null) { cached.rating = fresh.rating; healed = true; }
+          if (!cached.year && fresh.year) { cached.year = fresh.year; healed = true; }
+          if (!cached.runtime && fresh.runtime) { cached.runtime = fresh.runtime; healed = true; }
+          if (!(cached.genres && cached.genres.length) && fresh.genres && fresh.genres.length) { cached.genres = fresh.genres; healed = true; }
+        }
+        const cinemeta = await cinemetaMeta("movie", cached.imdbId).catch(() => null);
+        if (cinemeta) {
+          if (!cached.poster && cinemeta.poster) { cached.poster = cinemeta.poster; healed = true; }
+          if (!cached.backdrop && cinemeta.backdrop) { cached.backdrop = cinemeta.backdrop; healed = true; }
+          if (!cached.logo && cinemeta.logo) { cached.logo = cinemeta.logo; healed = true; }
+          if (!cached.overview && cinemeta.overview) { cached.overview = cinemeta.overview; healed = true; }
+          if (cached.rating == null && cinemeta.rating != null) { cached.rating = cinemeta.rating; healed = true; }
+          if (!cached.year && cinemeta.year) { cached.year = cinemeta.year; healed = true; }
+          if (!(cached.genres && cached.genres.length) && cinemeta.genres && cinemeta.genres.length) { cached.genres = cinemeta.genres; healed = true; }
+          if (!cached.runtime && cinemeta.runtime) { cached.runtime = cinemeta.runtime; healed = true; }
+        }
+        if (cached.source === "yts" && (cached.rtCriticsScore == null || cached.rtAudienceScore == null)) {
+          const rt = await ytsRtMeta(cached.imdbId).catch(() => null);
+          if (rt) {
+            if (cached.rtCriticsScore == null && rt.rtCriticsScore != null) { cached.rtCriticsScore = rt.rtCriticsScore; healed = true; }
+            if (!cached.rtCriticsRating && rt.rtCriticsRating) { cached.rtCriticsRating = rt.rtCriticsRating; healed = true; }
+            if (cached.rtAudienceScore == null && rt.rtAudienceScore != null) { cached.rtAudienceScore = rt.rtAudienceScore; healed = true; }
+            if (!cached.rtAudienceRating && rt.rtAudienceRating) { cached.rtAudienceRating = rt.rtAudienceRating; healed = true; }
+          }
+        }
+      }
+      if (kind === "movie" && (!cached.poster || !cached.backdrop || !cached.logo || !cached.banner || !cached.overview || !cached.imdbId)) {
+        const publicMetaChanged = await enrichPublicMetadata(cached, "movie").catch(() => false);
+        if (publicMetaChanged) healed = true;
+      }
+      if (isShowLevelMeta && kind === "tv" && (cached.rating == null || !cached.poster || !cached.year || !cached.logo || !cached.backdrop || !cached.banner || !cached.overview || !cached.imdbId)) {
+        const fresh = await tvmazeShowMeta(cached.title, { enrichPublic: true }).catch(() => null);
         if (fresh) {
           if (cached.rating == null && fresh.rating != null) { cached.rating = normalizeStoredRating(fresh.rating); healed = true; }
           if (!cached.poster && fresh.poster) { cached.poster = fresh.poster; healed = true; }
           if (!cached.year && fresh.year) { cached.year = fresh.year; healed = true; }
           if (!(cached.genres && cached.genres.length) && fresh.genres && fresh.genres.length) { cached.genres = fresh.genres; healed = true; }
           if (!cached.overview && fresh.overview) { cached.overview = fresh.overview; healed = true; }
+          if (!cached.backdrop && fresh.backdrop) { cached.backdrop = fresh.backdrop; healed = true; }
+          if (!cached.logo && fresh.logo) { cached.logo = fresh.logo; healed = true; }
+          if (!cached.banner && fresh.banner) { cached.banner = fresh.banner; healed = true; }
           if (fresh.tvmazeId && !cached.tvmazeId) { cached.tvmazeId = fresh.tvmazeId; healed = true; }
+          if (fresh.tmdbId && !cached.tmdbId) { cached.tmdbId = fresh.tmdbId; healed = true; }
+          if (fresh.tvdbId && !cached.tvdbId) { cached.tvdbId = fresh.tvdbId; healed = true; }
           if (fresh.imdbId && !cached.imdbId) { cached.imdbId = fresh.imdbId; healed = true; }
+          if (fresh.wikidataId && !cached.wikidataId) { cached.wikidataId = fresh.wikidataId; healed = true; }
+          if (fresh.wikidataUrl && !cached.wikidataUrl) { cached.wikidataUrl = fresh.wikidataUrl; healed = true; }
+          if (fresh.wikipediaUrl && !cached.wikipediaUrl) { cached.wikipediaUrl = fresh.wikipediaUrl; healed = true; }
+          for (const field of ["countries", "directors", "cast"]) { if (!(cached[field] && cached[field].length) && fresh[field] && fresh[field].length) { cached[field] = fresh[field]; healed = true; } }
         }
       }
       if (healed) await cacheItem(db, cached);
