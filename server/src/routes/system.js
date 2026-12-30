@@ -13,6 +13,7 @@ app.get("/api/site-settings", async (req, res) => {
     trailersOpen: (await getSetting("trailers_open", "1")) === "1",
     kidsModeEnforced: (await getSetting("kids_mode_enforced", "0")) === "1",
     announcement: await getSetting("announcement", ""),
+    discordInviteUrl: await getSetting("discord_invite_url", ""),
   });
 });
 };
