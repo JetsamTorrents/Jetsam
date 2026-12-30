@@ -137,3 +137,22 @@ test("YTS Rotten Tomatoes lookup matches the exact IMDb id and returns both scor
   assert.equal(result.rtAudienceScore, 88);
   assert.equal(result.rtAudienceRating, "Upright");
 });
+
+
+test("TMDB does not turn a missing vote average into zero", async () => {
+  const provider = createYtsProvider({
+    config: { integrations: { tmdbApiKey: "tmdb-key" } },
+    fetchJson: async (url) => {
+      if (url.includes("/find/tt1234567")) return { movie_results: [{ id: 99, vote_count: 500 }] };
+      if (url.includes("/movie/99")) return {
+        id: 99, vote_average: null, vote_count: 500, release_date: "2024-01-01",
+      };
+      throw new Error("Unexpected URL: " + url);
+    },
+    magnetFromHash: () => null,
+    cleanAgeRating: (rating) => rating || null,
+    youtubeTrailerUrl: () => null,
+  });
+  const result = await provider.tmdbMovieMeta("tt1234567");
+  assert.equal(result.rating, null);
+});

@@ -8,7 +8,8 @@ import { createInternetArchiveProvider } from "./catalog/providers/internetArchi
 import { createNyaaProvider } from "./catalog/providers/nyaa.js";
 import { createAniListProvider } from "./catalog/providers/anilist.js";
 import { createMetadataProviders } from "./catalog/providers/metadata.js";
-import { createTvSources } from "./catalog/providers/tvSources.js";
+import { createEztvProvider } from "./catalog/providers/eztv.js";
+import { createLimeTorrentsProvider } from "./catalog/providers/limeTorrents.js";
 import { createTorrentFunkProvider } from "./catalog/providers/torrentFunk.js";
 import { createSolidTorrentsProvider } from "./catalog/providers/solidTorrents.js";
 import { createAnimeToshoProvider } from "./catalog/providers/animeTosho.js";
@@ -176,12 +177,11 @@ const { tvmazeShowMeta, cinemetaMeta, enrichPublicMetadata, findYoutubeTrailer, 
   parseJikanAge,
   cleanAgeRating,
 });
-const { eztvList, limeSearch, limeMovieItems } = createTvSources({
-  fetchJson,
+const { eztvList } = createEztvProvider({ fetchJson, magnetFromHash, hashFromMagnet });
+const { limeSearch, limeMovieItems } = createLimeTorrentsProvider({
   fetchText,
   decodeEntities,
   magnetFromHash,
-  hashFromMagnet,
   slugify,
 });
 const { search: torrentFunkSearch } = createTorrentFunkProvider({ fetchJson, magnetFromHash, hashFromMagnet });

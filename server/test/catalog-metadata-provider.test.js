@@ -323,3 +323,22 @@ test("Wikipedia provider requires an exact title match and classifies wide artwo
   assert.equal(meta.wikidataId, "Q456");
   assert.equal(meta.wikipediaUrl, "https://en.wikipedia.org/wiki/Example_Film");
 });
+
+test("TMDB TV metadata ignores an absent vote average", async () => {
+  const provider = createMetadataProviders({
+    config: { integrations: { tmdbApiKey: "tmdb-key" } },
+    fetchJson: async (url) => {
+      if (url.includes("/search/tv?")) return { results: [{ id: 20, name: "Example Show", first_air_date: "2024-01-01" }] };
+      if (url.includes("/tv/20?")) return { id: 20, vote_average: null, vote_count: 100, first_air_date: "2024-01-01" };
+      throw new Error("Unexpected provider URL: " + url);
+    },
+    fetchText: async () => "",
+    normalizeName: (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+    decodeEntities: (value) => String(value),
+    youtubeTrailerUrl: () => null,
+    parseJikanAge: () => null,
+    cleanAgeRating: (value) => value || null,
+  });
+
+  assert.equal((await provider.tmdbTvMeta("Example Show", 2024)).rating, null);
+});
