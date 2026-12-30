@@ -1,6 +1,12 @@
 # Jetsam
 
-[![Jetsam Image](.github/Jetsam.png)](https://jetsam.of.to)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/jetsam-banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/jetsam-banner-light.svg">
+    <img alt="Jetsam" src=".github/assets/jetsam-banner-light.svg" width="100%">
+  </picture>
+</p>
 
 ## Quick Deploy
 
