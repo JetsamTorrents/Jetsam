@@ -2,6 +2,7 @@
 /**
  * Torrent Galaxy Provider
  * Torrent provider for movies, TV shows, and more
+ * Quality from API field only - no text matching
  */
 
 function createTorrentGalaxyProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
@@ -13,12 +14,10 @@ function createTorrentGalaxyProvider({ fetchJson, magnetFromHash, hashFromMagnet
     const hash = hashFromMagnet(magnet);
     const sizeBytes = t.size ? `${(Number(t.size) / 1073741824).toFixed(2)} GB` : "";
     
-    // Extract quality from title
-    const titleStr = String(t.title || "");
-    const qm = titleStr.match(/\b(2160p|1080p|720p|480p|4K|UHD|x264|x265|HEVC)\b/i);
-    const quality = qm ? qm[1].toUpperCase() : "";
+    // Quality from API field only - NO text matching
+    const quality = t.quality || "";
     
-    // Determine kind
+    // Determine kind based on category
     let kind = "movie";
     if (t.category && String(t.category).toLowerCase().includes("tv")) {
       kind = "tv";
