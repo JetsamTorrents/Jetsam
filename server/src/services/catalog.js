@@ -38,6 +38,8 @@ import { createEmbedwaveProvider } from "./catalog/providers/embedwave.js";
 import { createTorrentquestProvider } from "./catalog/providers/torrentquest.js";
 import { createExtProvider } from "./catalog/providers/ext.js";
 import { createBitsearchProvider } from "./catalog/providers/bitsearch.js";
+import { createStreamSBProvider } from "./catalog/providers/streamSB.js";
+import { createStreamHubProvider } from "./catalog/providers/streamHub.js";
 
 
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
@@ -269,6 +271,13 @@ const { getMovieSources: getMultistreamMovieSources, getTvSources: getMultistrea
 const { getMovieSources: getEmbedwaveMovieSources, getTvSources: getEmbedwaveTvSources, getAllProviders: getEmbedwaveProviders } = createEmbedwaveProvider({
   fetchJson,
   fetchText,
+});
+const { search: streamSBSearch, getSources: getStreamSBSources } = createStreamSBProvider({
+  fetchJson,
+  fetchText,
+});
+const { search: streamHubSearch, getSources: getStreamHubSources } = createStreamHubProvider({
+  fetchJson,
 });
 
 // Additional torrent providers
