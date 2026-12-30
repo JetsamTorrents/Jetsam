@@ -3,6 +3,8 @@
 [![Open Jetsam](https://img.shields.io/badge/Open_Jetsam-jetsam.of.to-8b5cf6?style=for-the-badge)](https://jetsam.of.to)
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam&project-name=jetsam&env=JETSAM_API_ORIGIN&envDescription=HTTPS%20origin%20of%20the%20Jetsam%20API%20server%2C%20for%20example%20https%3A%2F%2Fjetsam.of.to)
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam)
+[![CI](https://github.com/JetsamTorrents/Jetsam/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JetsamTorrents/Jetsam/actions/workflows/ci.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Deploy workflow](https://img.shields.io/badge/Deploy_workflow-GitHub_Actions-2088FF?logo=githubactions&logoColor=white&style=for-the-badge)](https://github.com/JetsamTorrents/Jetsam/actions/workflows/deploy.yml)
 
 Jetsam is a self-hosted media catalogue and player with a Vue frontend, an Express API, and persistent storage. The official instance is [jetsam.of.to](https://jetsam.of.to).
