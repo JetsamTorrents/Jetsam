@@ -21,5 +21,22 @@
   "engines": {
     "node": ">=22.12.0"
   },
-  "license": "GPL-3.0-or-later"
+  "license": "GPL-3.0-or-later",
+  "description": "Jetsam Vue frontend",
+  "author": "THEMPGUY",
+  "homepage": "https://jetsam.of.to",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JetsamTorrents/Jetsam.git",
+    "directory": "frontend"
+  },
+  "bugs": {
+    "url": "https://github.com/JetsamTorrents/Jetsam/issues"
+  },
+  "keywords": [
+    "vue",
+    "frontend",
+    "media-catalogue",
+    "self-hosted"
+  ]
 }
