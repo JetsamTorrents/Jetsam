@@ -25,6 +25,9 @@ import { createRarbgProvider } from "./catalog/providers/rarbg.js";
 import { create1337xProvider } from "./catalog/providers/1337x.js";
 import { createTorrentGalaxyProvider } from "./catalog/providers/torrentGalaxy.js";
 import { createKickassTorrentsProvider } from "./catalog/providers/kickassTorrents.js";
+import { createTraktProvider } from "./catalog/providers/trakt.js";
+import { createTvdbProvider } from "./catalog/providers/tvdb.js";
+import { createWatchmodeProvider } from "./catalog/providers/watchmode.js";
 
 
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
@@ -260,6 +263,20 @@ const { kickassSearch } = createKickassTorrentsProvider({
   fetchJson,
   magnetFromHash,
   hashFromMagnet,
+});
+
+// Metadata providers
+const { traktMovieMeta, traktTvMeta } = createTraktProvider({
+  config,
+  fetchJson,
+});
+const { tvdbShowMeta, tvdbEpisodeMeta } = createTvdbProvider({
+  config,
+  fetchJson,
+});
+const { watchmodeMovieMeta, watchmodeTvMeta, watchmodeSearch } = createWatchmodeProvider({
+  config,
+  fetchJson,
 });
 async function epRowHasSource(db, pid) {
   try {
