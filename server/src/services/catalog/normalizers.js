@@ -38,8 +38,8 @@ function parseRelease(title) {
   const showTitle = (yearM ? showClean.slice(0, yearM.index) : showClean).trim() || t.trim();
   const slug = slugify(showTitle);
   if (!slug) return null;
-  const qm = t.match(/\b(2160p|1080p|720p|480p|4K)\b/i);
-  return { season, episode, code, showTitle, slug, quality: qm ? qm[1].toUpperCase() : "" };
+  // No text matching for quality - use API fields or video metadata instead
+  return { season, episode, code, showTitle, slug, quality: "" };
 }
 
 function parseJikanAge(rating) {
@@ -83,7 +83,8 @@ function parseAnimeRelease(title) {
     t = t.slice(gm[0].length).trim();
   }
   const group = leadGroups[0] || "";
-  const quality = ((title.match(/\b(2160p|1080p|720p|480p|4K)\b/i) || [])[1] || "").toUpperCase();
+  // No text matching for quality - use API fields or video metadata instead
+  const quality = "";
   // Repack batches: "Show (01-12)", "[01-12]", "Show 01~12", "[386-412TV]"
   const batchM = String(title).match(/[\[(](\d{1,3})\s*[-~]\s*(\d{1,3})[A-Za-z]{0,4}[\])]/) || t.match(/\s(\d{1,3})\s*~\s*(\d{1,3})(?=\s|$)/);
   let season = 0, episode = 0, from = 0, to = 0, rest = t;

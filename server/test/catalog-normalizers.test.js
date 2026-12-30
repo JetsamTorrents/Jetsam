@@ -14,14 +14,14 @@ import {
   animeSeasonParse,
 } from "../src/services/catalog/normalizers.js";
 
-test("release parser extracts season, episode, title and quality", () => {
+test("release parser extracts season, episode, title without text quality matching", () => {
   assert.deepEqual(parseRelease("The Office S02E03 1080p WEB-DL"), {
     season: 2,
     episode: 3,
     code: "s02e03",
     showTitle: "The Office",
     slug: "the-office",
-    quality: "1080P",
+    quality: "",
   });
 });
 
