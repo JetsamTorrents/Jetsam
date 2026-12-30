@@ -329,9 +329,10 @@ const rows = computed(() => {
   if (movies.length) {
     out.push({ title: t("homeTrending"), anchor: "movies", more: "/browse/movie", items: movies.slice(0, 16) });
   }
-  // The API builds genre shelves from the full cached catalogue, not just the
-  // small trending payload. Using those shelves avoids repeating the same
-  // first-page titles across every genre rail.
+  if (data.value.tv?.length) out.push({ title: t("navTv"), anchor: "tv", more: "/browse/tv", items: data.value.tv });
+  if (data.value.anime?.length) out.push({ title: t("navAnime"), anchor: "anime", more: "/browse/anime", items: data.value.anime });
+  // Discovery rails are assigned unique titles by the API; a movie appears
+  // in Trending, Top Rated, Recently Added, or one genre shelf, never several.
   const seenGenreRails = new Set();
   for (const rail of Array.isArray(data.value.genreRows) ? data.value.genreRows : []) {
     const seenItems = new Set();
@@ -340,19 +341,18 @@ const rows = computed(() => {
       seenItems.add(item.publicId);
       return true;
     });
+    const title = rail.title || rail.genre;
     const signature = items.map((item) => item.publicId).join("|");
-    if (!rail.genre || items.length < 4 || !signature || seenGenreRails.has(signature)) continue;
+    if (!title || items.length < 4 || !signature || seenGenreRails.has(signature)) continue;
     seenGenreRails.add(signature);
-    const anchor = String(rail.genre).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const anchor = String(title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     out.push({
-      title: rail.genre,
+      title,
       anchor,
-      more: `/browse/movie?genre=${encodeURIComponent(rail.genre)}`,
+      more: rail.more || (rail.genre ? `/browse/movie?genre=${encodeURIComponent(rail.genre)}` : "/browse/movie"),
       items,
     });
   }
-  if (data.value.tv?.length) out.push({ title: t("navTv"), anchor: "tv", more: "/browse/tv", items: data.value.tv });
-  if (data.value.anime?.length) out.push({ title: t("navAnime"), anchor: "anime", more: "/browse/anime", items: data.value.anime });
   return out;
 });
 
@@ -400,7 +400,7 @@ function paletteFor(key) {
 function bannerStyle(f, i) {
   const n = featuredItems.value.length;
   const near = n && (i === featuredIndex.value || i === (featuredIndex.value + 1) % n || i === (featuredIndex.value - 1 + n) % n);
-  const url = f.backdrop || f.poster;
+  const url = f.backdrop || f.banner || f.poster;
   return near && url ? { backgroundImage: `url(${url})` } : {};
 }
 function posterStyle(item) {

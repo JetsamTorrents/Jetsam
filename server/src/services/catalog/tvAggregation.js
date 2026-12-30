@@ -51,7 +51,7 @@ function createTvAggregator({
       let meta = null;
       const row = await db.prepare("SELECT * FROM catalog_cache WHERE key=?").get(`tv:show:${show.slug}`);
       if (row && row.poster) meta = rowToItem(row);
-      if (!meta || !(meta.tvmazeId || meta.id) || meta.rating == null) {
+      if (!meta || !(meta.tvmazeId || meta.id) || meta.rating == null || !meta.backdrop || !meta.logo || !meta.banner || !meta.wikidataId) {
         try {
           const fresh = await tvmazeShowMeta(show.showTitle);
           if (fresh) meta = fresh;
@@ -66,6 +66,15 @@ function createTvAggregator({
       show.genres = meta && meta.genres ? meta.genres : [];
       show.ageRating = (meta && meta.ageRating) || ((meta && meta.genres || []).includes("Adult") ? "18+" : null);
       show.imdbId = (meta && meta.imdbId) || null;
+      show.backdrop = (meta && meta.backdrop) || null;
+      show.logo = (meta && meta.logo) || null;
+      show.banner = (meta && meta.banner) || null;
+      show.wikidataId = (meta && meta.wikidataId) || null;
+      show.wikidataUrl = (meta && meta.wikidataUrl) || null;
+      show.wikipediaUrl = (meta && meta.wikipediaUrl) || null;
+      show.countries = (meta && meta.countries) || [];
+      show.directors = (meta && meta.directors) || [];
+      show.cast = (meta && meta.cast) || [];
       show.trailerUrl = (meta && meta.trailerUrl) || null;
       if (!show.trailerUrl) {
         try { show.trailerUrl = await findYoutubeTrailer(show.showTitle, "tv"); } catch (_) {}
@@ -155,7 +164,15 @@ function createTvAggregator({
         ageRating: show.ageRating || null,
         imdbId: show.imdbId || null,
         trailerUrl: show.trailerUrl || null,
-        backdrop: null,
+        backdrop: show.backdrop || null,
+        logo: show.logo || null,
+        banner: show.banner || null,
+        wikidataId: show.wikidataId || null,
+        wikidataUrl: show.wikidataUrl || null,
+        wikipediaUrl: show.wikipediaUrl || null,
+        countries: show.countries || [],
+        directors: show.directors || [],
+        cast: show.cast || [],
         genres: show.genres,
         episodes: mergedEpisodes.length,
         magnets: [],

@@ -70,6 +70,7 @@ export default {
   integrations: {
     omdbApiKey: process.env.OMDB_API_KEY || '',
     tmdbApiKey: process.env.TMDB_API_KEY || '',
+    fanartApiKey: process.env.FANART_API_KEY || '',
     ytsBaseHost: process.env.YTS_BASE_HOST || '',
     openSubtitlesApiKey: process.env.OPENSUBTITLES_API_KEY || '',
     openSubtitlesUsername: process.env.OPENSUBTITLES_USERNAME || '',

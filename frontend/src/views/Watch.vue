@@ -3,7 +3,7 @@
   <div class="watch" :class="{ 'play-mode': isPlayPage, theatre: theatre }">
     <!-- banner (detail page only; the /play player page is full-bleed video) -->
     <div class="w-banner" v-if="item && !isPlayPage">
-      <div class="w-banner-bg" v-if="item.backdrop || item.poster" :style="{ backgroundImage: `url(${item.backdrop || item.poster})` }"></div>
+      <div class="w-banner-bg" v-if="item.backdrop || item.banner || item.poster" :style="{ backgroundImage: `url(${item.backdrop || item.banner || item.poster})` }"></div>
       <div class="w-banner-scrim"></div>
     </div>
 
@@ -17,9 +17,11 @@
       <div class="w-head" v-if="!isPlayPage">
         <img class="w-poster" v-if="item.poster" loading="lazy" :src="item.poster" :alt="item.title" />
         <div class="w-head-text">
-          <h1 class="w-title">{{ item.title }}</h1>
+          <h1 class="w-title"><img v-if="item.logo" class="w-title-logo" :src="item.logo" :alt="item.title" /><span v-else>{{ item.title }}</span></h1>
           <div class="w-meta">
             <span class="w-rate">★ {{ formatRating(item.rating) || "NR" }}</span>
+            <span v-if="item.rtCriticsScore != null" class="rt-score">🍅 {{ item.rtCriticsScore }}% RT</span>
+            <span v-if="item.rtAudienceScore != null" class="rt-audience">Audience {{ item.rtAudienceScore }}%</span>
             <span v-if="item.year" class="m-dot">·</span><span v-if="item.year">{{ item.year }}</span>
             <span v-if="item.ageRating" class="m-dot">·</span><span v-if="item.ageRating" class="age-badge">{{ item.ageRating }}</span>
             <span v-if="runtimeLabel" class="m-dot">·</span><span v-if="runtimeLabel">{{ runtimeLabel }}</span>
@@ -1836,6 +1838,9 @@ onBeforeUnmount(() => {
 .play-mode .w-player { max-width: 1460px; margin: 0 auto; max-height: calc(100vh - 170px); }
 .play-mode .w-placeholder, .play-mode .w-desc { max-width: 1460px; margin-left: auto; margin-right: auto; }
 .w-head { display: flex; gap: 26px; align-items: flex-start; }
+.w-title-logo { display: block; width: min(100%, 340px); max-height: 110px; object-fit: contain; object-position: left center; margin: 0 0 10px; }
+.rt-score { color: #ff786f; font-weight: 800; }
+.rt-audience { color: rgba(255,255,255,0.72); font-weight: 700; }
 .w-poster { width: 170px; aspect-ratio: 2/3; border-radius: 12px; object-fit: cover; box-shadow: 0 14px 44px rgba(0,0,0,0.6); flex: 0 0 auto; }
 .w-head-text { flex: 1; min-width: 0; padding-top: 6px; }
 .w-title { font-size: clamp(28px, 4vw, 44px); font-weight: 900; margin: 0 0 10px; letter-spacing: 0.5px; }
