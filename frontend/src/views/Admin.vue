@@ -194,6 +194,9 @@
           </div>
           <label class="acc-label" for="announce">{{ t("adminAnnouncementPh") }}</label>
           <textarea id="announce" v-model="settingsForm.announcement" rows="3" maxlength="500"></textarea>
+          <label class="acc-label" for="discordInvite">Discord invite URL</label>
+          <input id="discordInvite" v-model.trim="settingsForm.discordInviteUrl" type="url" maxlength="256" placeholder="https://discord.gg/your-invite" />
+          <p class="user-meta">The public /discord route redirects to this invite. Leave blank to disable it.</p>
           <button type="button" class="acc-btn" @click="actSaveSettings">{{ t("adminSaveSettings") }}</button>
         </section>
 
@@ -323,7 +326,7 @@ const catalogQuery = ref("");
 const catalogItems = ref([]);
 const catalogArm = ref(null);
 const purgeArm = ref(false);
-const settingsForm = ref({ maintenance: false, registrationsOpen: true, customTorrentsOpen: true, trailersOpen: true, kidsModeEnforced: false, announcement: "", maxSessions: 4, maxEncodes: 2, sessionDays: 30 });
+const settingsForm = ref({ maintenance: false, registrationsOpen: true, customTorrentsOpen: true, trailersOpen: true, kidsModeEnforced: false, announcement: "", discordInviteUrl: "", maxSessions: 4, maxEncodes: 2, sessionDays: 30 });
 const streams = ref([]);
 const killAllArm = ref(false);
 const parties = ref([]);
@@ -400,6 +403,7 @@ async function loadSettings() {
     trailersOpen: s.trailersOpen !== false,
     kidsModeEnforced: !!s.kidsModeEnforced,
     announcement: s.announcement || "",
+    discordInviteUrl: s.discordInviteUrl || "",
     maxSessions: s.maxSessions ?? 4,
     maxEncodes: s.maxEncodes ?? 2,
     sessionDays: s.sessionDays ?? 30,
