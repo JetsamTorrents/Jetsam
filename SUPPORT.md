@@ -22,4 +22,4 @@ Do not report security vulnerabilities in public issues. Follow the private repo
 
 ## Official instance
 
-The public instance is available at [jetsam.of.to](https://jetsam.of.to). It is a hosted demonstration of the project, not a substitute for the self-hosting documentation or a promise of uninterrupted availability.
+The official public instance is available at [jetsam.of.to](https://jetsam.of.to). For independent deployments, follow the self-hosting documentation. Availability and support for the hosted instance may differ from a deployment you operate yourself.
