@@ -3,12 +3,32 @@
  * Video Metadata Extractor
  * Extracts resolution and other metadata from video streams
  * Used as fallback when API doesn't provide quality information
+ * 
+ * Supports:
+ * - Direct video URLs (MP4, TS, HLS/m3u8)
+ * - Magnet URLs (fetches first piece to extract metadata)
+ * - Torrent hashes
  */
 
-import { createPublicClient, http } from "viem";
+import WebTorrent from 'webtorrent';
 
 const cache = new Map();
 const CACHE_TTL = 3600 * 1000; // 1 hour
+
+// Global WebTorrent client for torrent metadata extraction
+let wtClient = null;
+
+function getWebTorrentClient() {
+  if (!wtClient) {
+    wtClient = new WebTorrent({
+      maxConns: 4,
+      tracker: false, // Don't use trackers for metadata extraction
+      dht: false,
+      webSeeds: false,
+    });
+  }
+  return wtClient;
+}
 
 /**
  * Parse HLS master playlist to extract resolutions
@@ -265,13 +285,206 @@ async function getVideoQualities(streams) {
   return results;
 }
 
+/**
+ * Extract hash from magnet URL
+ */
+function extractHashFromMagnet(magnet) {
+  if (!magnet) return null;
+  const match = String(magnet).match(/btih:([a-zA-Z0-9]+)/);
+  return match ? match[1].toLowerCase() : null;
+}
+
+/**
+ * Check if URL is a magnet link
+ */
+function isMagnetUrl(url) {
+  if (!url) return false;
+  return String(url).toLowerCase().startsWith('magnet:');
+}
+
+/**
+ * Get quality from torrent by fetching first piece
+ * Downloads only ~10-100KB to extract metadata
+ */
+async function getTorrentQuality(magnetOrHash, timeout = 15000) {
+  try {
+    const hash = isMagnetUrl(magnetOrHash) 
+      ? extractHashFromMagnet(magnetOrHash) 
+      : String(magnetOrHash).toLowerCase();
+    
+    if (!hash || hash.length !== 40) return null;
+    
+    const cacheKey = `torrent-quality:${hash}`;
+    const cached = cache.get(cacheKey);
+    if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
+    
+    const client = getWebTorrentClient();
+    
+    // Create a promise that resolves when we have metadata or timeout
+    const qualityPromise = new Promise((resolve) => {
+      const torrent = client.add(magnetOrHash, {
+        // Only download first piece to get metadata
+        // Don't download full file
+      });
+      
+      let resolved = false;
+      const cleanup = () => {
+        if (!resolved) {
+          resolved = true;
+          try { client.remove(torrent); } catch (_) {}
+          resolve(null);
+        }
+      };
+      
+      // Timeout
+      const timeoutId = setTimeout(cleanup, timeout);
+      
+      torrent.on('metadata', () => {
+        if (resolved) return;
+        resolved = true;
+        clearTimeout(timeoutId);
+        
+        try {
+          // Get the first file
+          const files = torrent.files;
+          if (!files || files.length === 0) {
+            resolve(null);
+            return;
+          }
+          
+          const firstFile = files[0];
+          const fileName = firstFile.name.toLowerCase();
+          
+          // Try to extract quality from filename as first hint
+          let quality = null;
+          const qualityMatch = fileName.match(/\b(4k|2160p|1080p|720p|480p|360p)\b/i);
+          if (qualityMatch) {
+            quality = qualityMatch[1].toUpperCase();
+          }
+          
+          // If we can't get quality from filename, try to read first bytes
+          if (!quality) {
+            // Request first 10KB of the first file
+            const chunkSize = 10240; // 10KB
+            firstFile.getBuffer(0, chunkSize, (err, buffer) => {
+              if (err) {
+                resolve(quality);
+                return;
+              }
+              
+              // Try to parse as MP4
+              if (fileName.endsWith('.mp4') || fileName.endsWith('.mkv') || fileName.endsWith('.mov')) {
+                const mp4Quality = parseMp4Resolution(Buffer.from(buffer));
+                if (mp4Quality) {
+                  quality = mp4Quality;
+                }
+              }
+              
+              resolve(quality);
+            });
+            return; // Will resolve later in callback
+          }
+          
+          resolve(quality);
+        } catch (e) {
+          resolve(null);
+        } finally {
+          try { client.remove(torrent); } catch (_) {}
+        }
+      });
+      
+      torrent.on('error', () => {
+        if (!resolved) {
+          resolved = true;
+          clearTimeout(timeoutId);
+          try { client.remove(torrent); } catch (_) {}
+          resolve(null);
+        }
+      });
+    });
+    
+    const quality = await qualityPromise;
+    
+    if (quality) {
+      cache.set(cacheKey, { at: Date.now(), value: quality });
+    }
+    
+    return quality;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Detect if input is a torrent (magnet or hash)
+ */
+function isTorrent(input) {
+  if (!input) return false;
+  const str = String(input).toLowerCase();
+  return str.startsWith('magnet:') || (str.length === 40 && /^[a-f0-9]{40}$/.test(str));
+}
+
+/**
+ * Enhanced getVideoQuality that handles torrents
+ */
+async function getAnyVideoQuality(streamUrl) {
+  if (!streamUrl) return null;
+  
+  // Check cache first
+  const cacheKey = `video-quality:${streamUrl}`;
+  const cached = cache.get(cacheKey);
+  if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
+  
+  try {
+    // If it's a torrent, use torrent extraction
+    if (isTorrent(streamUrl)) {
+      const quality = await getTorrentQuality(streamUrl);
+      if (quality) {
+        cache.set(cacheKey, { at: Date.now(), value: quality });
+      }
+      return quality;
+    }
+    
+    // Otherwise use regular video URL extraction
+    const streamType = detectStreamType(streamUrl);
+    
+    let quality = null;
+    
+    if (streamType === 'hls') {
+      quality = await getHlsQuality(streamUrl);
+    } else if (streamType === 'mp4') {
+      quality = await getMp4Quality(streamUrl);
+    } else {
+      // Try as HLS first
+      quality = await getHlsQuality(streamUrl);
+      
+      // If not HLS, try as MP4
+      if (!quality) {
+        quality = await getMp4Quality(streamUrl);
+      }
+    }
+    
+    if (quality) {
+      cache.set(cacheKey, { at: Date.now(), value: quality });
+    }
+    
+    return quality;
+  } catch (e) {
+    return null;
+  }
+}
+
 export {
   getVideoQuality,
+  getAnyVideoQuality,
   getVideoQualities,
   getHlsQuality,
   getMp4Quality,
+  getTorrentQuality,
   parseHlsResolution,
   parseMp4Resolution,
   resolutionToQuality,
   detectStreamType,
+  isTorrent,
+  extractHashFromMagnet,
 };

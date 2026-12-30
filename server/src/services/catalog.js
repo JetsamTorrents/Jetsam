@@ -28,6 +28,16 @@ import { createKickassTorrentsProvider } from "./catalog/providers/kickassTorren
 import { createTraktProvider } from "./catalog/providers/trakt.js";
 import { createTvdbProvider } from "./catalog/providers/tvdb.js";
 import { createWatchmodeProvider } from "./catalog/providers/watchmode.js";
+import { createFilemoonProvider } from "./catalog/providers/filemoon.js";
+import { createStreamtapeProvider } from "./catalog/providers/streamtape.js";
+import { createUqloadProvider } from "./catalog/providers/uqload.js";
+import { createDoodstreamProvider } from "./catalog/providers/doodstream.js";
+import { createStreamwishProvider } from "./catalog/providers/streamwish.js";
+import { createMultistreamProvider } from "./catalog/providers/multistream.js";
+import { createEmbedwaveProvider } from "./catalog/providers/embedwave.js";
+import { createTorrentquestProvider } from "./catalog/providers/torrentquest.js";
+import { createExtProvider } from "./catalog/providers/ext.js";
+import { createBitsearchProvider } from "./catalog/providers/bitsearch.js";
 
 
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
@@ -231,6 +241,36 @@ const { getMovieSources: getVidfastMovieSources, getTvSources: getVidfastTvSourc
   fetchJson,
 });
 
+// Additional streaming providers
+const { search: filemoonSearch, getMovieSources: getFilemoonMovieSources, getTvSources: getFilemoonTvSources, getAllProviders: getFilemoonProviders } = createFilemoonProvider({
+  fetchJson,
+  fetchText,
+});
+const { search: streamtapeSearch, getMovieSources: getStreamtapeMovieSources, getTvSources: getStreamtapeTvSources, getAllProviders: getStreamtapeProviders } = createStreamtapeProvider({
+  fetchJson,
+  fetchText,
+});
+const { search: uqloadSearch, getMovieSources: getUqloadMovieSources, getTvSources: getUqloadTvSources, getAllProviders: getUqloadProviders } = createUqloadProvider({
+  fetchJson,
+  fetchText,
+});
+const { search: doodstreamSearch, getMovieSources: getDoodstreamMovieSources, getTvSources: getDoodstreamTvSources, getAllProviders: getDoodstreamProviders } = createDoodstreamProvider({
+  fetchJson,
+  fetchText,
+});
+const { search: streamwishSearch, getMovieSources: getStreamwishMovieSources, getTvSources: getStreamwishTvSources, getAllProviders: getStreamwishProviders } = createStreamwishProvider({
+  fetchJson,
+  fetchText,
+});
+const { getMovieSources: getMultistreamMovieSources, getTvSources: getMultistreamTvSources, getAllProviders: getMultistreamProviders } = createMultistreamProvider({
+  fetchJson,
+  fetchText,
+});
+const { getMovieSources: getEmbedwaveMovieSources, getTvSources: getEmbedwaveTvSources, getAllProviders: getEmbedwaveProviders } = createEmbedwaveProvider({
+  fetchJson,
+  fetchText,
+});
+
 // Additional torrent providers
 const { glodlsList, glodlsSearch } = createGlodlsProvider({
   fetchJson,
@@ -261,6 +301,25 @@ const { torrentGalaxySearch } = createTorrentGalaxyProvider({
 });
 const { kickassSearch } = createKickassTorrentsProvider({
   fetchJson,
+  magnetFromHash,
+  hashFromMagnet,
+});
+
+// New torrent providers
+const { search: torrentquestSearch, searchByImdb: torrentquestByImdb, searchByTmdb: torrentquestByTmdb } = createTorrentquestProvider({
+  fetchJson,
+  magnetFromHash,
+  hashFromMagnet,
+});
+const { search: extSearch, searchByImdb: extByImdb } = createExtProvider({
+  fetchJson,
+  fetchText,
+  magnetFromHash,
+  hashFromMagnet,
+});
+const { search: bitsearchSearch, searchByImdb: bitsearchByImdb } = createBitsearchProvider({
+  fetchJson,
+  fetchText,
   magnetFromHash,
   hashFromMagnet,
 });
