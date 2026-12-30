@@ -7,6 +7,16 @@
 
 Jetsam is a self-hosted media catalogue and player with a Vue frontend, an Express API, and persistent storage. The official instance is [jetsam.of.to](https://jetsam.of.to).
 
+## Overview
+
+- **Self-hosted:** run the API and database on infrastructure you control.
+- **Modern web client:** Vue application built with Vite.
+- **Flexible persistence:** SQLite by default, with MySQL, MariaDB, and PostgreSQL support.
+- **Provider-based catalogue:** separate metadata and media-source integrations.
+- **Multiple deployment targets:** self-hosted Node.js, Vercel, and Cloudflare Workers.
+
+Only index, access, or distribute media that you own or are authorized to use. Follow applicable law and the terms of the services you configure.
+
 ## Quick Deploy
 
 Deploy the frontend to Vercel or Cloudflare. Both options keep API requests on the same browser origin through a platform proxy, including the WebSocket endpoints used by realtime playback features.
@@ -18,6 +28,20 @@ Deploy the frontend to Vercel or Cloudflare. Both options keep API requests on t
 
 **Important:** Quick Deploy hosts the frontend and its same-origin proxy only. It does not create a private backend, database, or media storage. Both templates default to the official API at `https://jetsam.of.to`. Set `JETSAM_API_ORIGIN` to the HTTPS origin of your own API if you run a separate backend. A self-hosted backend must include that origin in `CORS_ORIGINS`. See the [Quick Deploy guide](docs/QUICK-DEPLOY.md) for setup details and platform limits.
 
+## Project layout
+
+```text
+Jetsam/
+├── api/          # Vercel entry points and API proxy
+├── cloudflare/   # Cloudflare Worker and deployment tests
+├── docs/         # Architecture, deployment, and compatibility docs
+├── frontend/     # Vue application and Vite build
+├── ops/          # Self-hosted operations and deployment automation
+└── server/       # Express API, providers, persistence, and tests
+```
+
+See [Architecture](docs/ARCHITECTURE.md) for component boundaries and request flow.
+
 ## Links and Resources
 
 | Resource | Link |
@@ -27,10 +51,13 @@ Deploy the frontend to Vercel or Cloudflare. Both options keep API requests on t
 | Issues and bug reports | [Issue tracker](https://github.com/JetsamTorrents/Jetsam/issues) |
 | Quick Deploy setup | [Vercel and Cloudflare guide](docs/QUICK-DEPLOY.md) |
 | Self-hosting and server deployment | [Deployment guide](ops/README-auto-deploy.md) |
+| Architecture | [System overview](docs/ARCHITECTURE.md) |
 | Client support | [Feature parity matrix](docs/FEATURE_PARITY.md) |
+| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Support | [SUPPORT.md](SUPPORT.md) |
+| Security | [SECURITY.md](SECURITY.md) |
+| Code of Conduct | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) |
 | License | [GPL-3.0-or-later](LICENSE) |
-
-Only index, access, or distribute media that you own or are authorized to use. Follow applicable law and the terms of the services you configure.
 
 ## Running Locally
 
