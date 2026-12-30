@@ -13,6 +13,7 @@ const Friends = () => import("../views/Friends.vue");
 const Leaderboard = () => import("../views/Leaderboard.vue");
 const Account = () => import("../views/Account.vue");
 const Admin = () => import("../views/Admin.vue");
+const Discord = () => import("../views/Discord.vue");
 
 const router = createRouter({
   history: createWebHistory(),
@@ -33,6 +34,7 @@ const router = createRouter({
     { path: "/leaderboard", name: "leaderboard", component: Leaderboard },
     { path: "/account", name: "account", component: Account },
     { path: "/admin", name: "admin", component: Admin },
+    { path: "/discord", name: "discord", component: Discord },
     { path: "/browse/:kind", name: "browse", component: Browse },
     { path: "/:pathMatch(.*)*", name: "notfound", component: Home },
   ],
@@ -52,6 +54,7 @@ router.afterEach((to) => {
     friends: "Friends · Jetsam",
     leaderboard: "Leaderboard · Jetsam",
     admin: "Admin · Jetsam",
+    discord: "Discord · Jetsam",
     party: "Watch party · Jetsam",
     customplay: "Custom torrent · Jetsam",
     legal: "Legal · Jetsam",
