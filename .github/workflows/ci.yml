@@ -100,7 +100,12 @@ jobs:
       - name: Build Docker Compose images
         run: docker compose build --pull
       - name: Start Docker Compose stack
-        run: docker compose up -d --no-build
+        run: |
+          if ! docker compose up -d --no-build; then
+            docker compose ps -a
+            docker compose logs --no-color server web
+            exit 1
+          fi
       - name: Smoke-test the containerized app
         run: |
           set -euo pipefail
