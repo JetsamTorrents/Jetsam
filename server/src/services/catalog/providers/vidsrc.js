@@ -3,7 +3,7 @@
  * VidSrc Provider
  * Provides streaming links for movies and TV shows from multiple VidSrc domains
  * Supports: vidsrc.sh, vidsrc.to, vidsrc.cc, vidsrc.pk, vidsrc.mov
- * Quality information is extracted from API responses, not text matching
+ * Quality information from API fields only, with video metadata fallback
  * Providers with ads are marked in the servers list
  */
 
@@ -30,34 +30,83 @@ const STREAMING_PROVIDERS = [
   { id: "vidplus", domain: "vidplus.co", hasAds: true },
 ];
 
+// Quality mapping - direct mapping from common API quality values
+const QUALITY_MAP = {
+  "4k": "4K",
+  "2160p": "4K",
+  "2160": "4K",
+  "1080p": "1080p",
+  "1080": "1080p",
+  "fullhd": "1080p",
+  "full hd": "1080p",
+  "720p": "720p",
+  "720": "720p",
+  "hd": "720p",
+  "480p": "480p",
+  "480": "480p",
+  "sd": "480p",
+  "360p": "360p",
+  "360": "360p",
+};
+
+// Will be set by the factory function
+let videoMetadataUtils = null;
+
 function createVidsrcProvider({ config, fetchJson, fetchText }) {
   const providerCache = new Map();
   const CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 
+  // Lazy import video metadata utilities
+  async function getVideoMetadataUtils() {
+    if (!videoMetadataUtils) {
+      try {
+        const utils = await import("../utils/videoMetadata.js");
+        videoMetadataUtils = utils;
+      } catch (e) {
+        console.error("Failed to load videoMetadata utils:", e);
+        videoMetadataUtils = null;
+      }
+    }
+    return videoMetadataUtils;
+  }
+
   /**
-   * Extract quality from stream data or source label
-   * Uses API-provided quality field when available, not text matching
+   * Get quality from API field only
+   * Uses direct mapping, no text matching
    */
   function extractQuality(streamData) {
     if (!streamData) return null;
     
-    // Check for explicit quality field from API
-    if (streamData.quality) {
-      const q = String(streamData.quality).toLowerCase();
-      if (q.includes("4k") || q.includes("2160p")) return "4K";
-      if (q.includes("1080p")) return "1080p";
-      if (q.includes("720p")) return "720p";
-      if (q.includes("480p")) return "480p";
-      if (q.includes("360p")) return "360p";
+    // Direct field access - no regex, no text matching
+    const qualityField = streamData.quality;
+    if (qualityField) {
+      const normalized = String(qualityField).toLowerCase().trim();
+      return QUALITY_MAP[normalized] || null;
     }
     
-    // Check label for quality indicators
-    if (streamData.label) {
-      const label = String(streamData.label).toLowerCase();
-      if (label.includes("4k") || label.includes("2160p")) return "4K";
-      if (label.includes("1080p")) return "1080p";
-      if (label.includes("720p")) return "720p";
-      if (label.includes("480p")) return "480p";
+    return null;
+  }
+
+  /**
+   * Get quality from video metadata as fallback
+   */
+  async function getQualityWithFallback(streamData) {
+    // First try API field
+    const apiQuality = extractQuality(streamData);
+    if (apiQuality) {
+      return apiQuality;
+    }
+    
+    // Fallback to video metadata
+    if (streamData.streamUrl) {
+      try {
+        const utils = await getVideoMetadataUtils();
+        if (utils && utils.getVideoQuality) {
+          return await utils.getVideoQuality(streamData.streamUrl);
+        }
+      } catch (e) {
+        console.error("Failed to get video quality:", e);
+      }
     }
     
     return null;
@@ -120,8 +169,10 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
         
-        const quality = extractQuality(provider.data);
         const hasAds = provider.hasAds !== false; // Default to true
+        
+        // Get quality from API field, fallback to video metadata
+        const quality = await getQualityWithFallback(provider.data);
         
         sources.push({
           name: provider.name || provider.id,
@@ -166,8 +217,8 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
         
-        const quality = extractQuality(provider.data);
         const hasAds = provider.hasAds !== false;
+        const quality = await getQualityWithFallback(provider.data);
         
         sources.push({
           name: provider.name || provider.id,
@@ -210,13 +261,15 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
         
-        const quality = extractQuality(provider.data);
+        const hasAds = true; // 2Embed shows ads
+        const quality = await getQualityWithFallback(provider.data);
+        
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
           streamUrl: provider.data.stream,
           quality: quality || "Unknown",
-          hasAds: true, // 2Embed shows ads
+          hasAds,
           subtitles: provider.data.subtitles || [],
           domain: "2embed.to",
           source: "2embed",
@@ -241,7 +294,6 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     try {
       if (!tmdbId) return [];
       
-      // VidLink requires TMDB ID
       const url = `https://vidlink.pro/api/sources/movie/${encodeURIComponent(tmdbId)}`;
       const data = await fetchJson(url, { timeout: 10000 });
       
@@ -249,13 +301,15 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
         
-        const quality = extractQuality(provider.data);
+        const hasAds = true; // VidLink shows ads
+        const quality = await getQualityWithFallback(provider.data);
+        
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
           streamUrl: provider.data.stream,
           quality: quality || "Unknown",
-          hasAds: true, // VidLink shows ads
+          hasAds,
           subtitles: provider.data.subtitles || [],
           domain: "vidlink.pro",
           source: "vidlink",
@@ -287,13 +341,15 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
         
-        const quality = extractQuality(provider.data);
+        const hasAds = true;
+        const quality = await getQualityWithFallback(provider.data);
+        
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
           streamUrl: provider.data.stream,
           quality: quality || "Unknown",
-          hasAds: true,
+          hasAds,
           subtitles: provider.data.subtitles || [],
           domain: "vidcore.pro",
           source: "vidcore",
@@ -326,13 +382,15 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
         
-        const quality = extractQuality(provider.data);
+        const hasAds = true;
+        const quality = await getQualityWithFallback(provider.data);
+        
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
           streamUrl: provider.data.stream,
           quality: quality || "Unknown",
-          hasAds: true,
+          hasAds,
           subtitles: provider.data.subtitles || [],
           domain: "vidfast.co",
           source: "vidfast",
@@ -388,7 +446,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     
     // Sort by quality (best first) and then by provider
     return uniqueSources.sort((a, b) => {
-      const qualityOrder = { "4K": 4, "1080p": 3, "720p": 2, "480p": 1, "Unknown": 0 };
+      const qualityOrder = { "4K": 4, "1440p": 3.5, "1080p": 3, "720p": 2, "480p": 1, "360p": 0.5, "Unknown": 0 };
       const aQ = qualityOrder[a.quality] || 0;
       const bQ = qualityOrder[b.quality] || 0;
       return bQ - aQ || a.name.localeCompare(b.name);
@@ -414,13 +472,14 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
         
         for (const provider of data.providers || []) {
           if (!provider.data || !provider.data.stream) continue;
-          const quality = extractQuality(provider.data);
+          const hasAds = true;
+          const quality = await getQualityWithFallback(provider.data);
           allSources.push({
             name: provider.name || provider.id,
             providerId: provider.id,
             streamUrl: provider.data.stream,
             quality: quality || "Unknown",
-            hasAds: true,
+            hasAds,
             subtitles: provider.data.subtitles || [],
             domain: "2embed.to",
             source: "2embed",
@@ -440,7 +499,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     }
     
     return uniqueSources.sort((a, b) => {
-      const qualityOrder = { "4K": 4, "1080p": 3, "720p": 2, "480p": 1, "Unknown": 0 };
+      const qualityOrder = { "4K": 4, "1440p": 3.5, "1080p": 3, "720p": 2, "480p": 1, "360p": 0.5, "Unknown": 0 };
       const aQ = qualityOrder[a.quality] || 0;
       const bQ = qualityOrder[b.quality] || 0;
       return bQ - aQ || a.name.localeCompare(b.name);
