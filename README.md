@@ -23,6 +23,10 @@ Deploy the frontend to Vercel or Cloudflare. Both options keep API requests on t
 | Resource | Link |
 | --- | --- |
 | Official instance | [jetsam.of.to](https://jetsam.of.to) |
+| Discord | [jetsam.of.to/discord](https://jetsam.of.to/discord) |
+| Docker deployment | [Docker guide](docs/DOCKER.md) |
+| Architecture | [Architecture guide](docs/ARCHITECTURE.md) |
+| Support | [SUPPORT.md](SUPPORT.md) |
 | Source code | [GitHub](https://github.com/JetsamTorrents/Jetsam) |
 | Issues and bug reports | [Issue tracker](https://github.com/JetsamTorrents/Jetsam/issues) |
 | Quick Deploy setup | [Vercel and Cloudflare guide](docs/QUICK-DEPLOY.md) |
@@ -31,6 +35,19 @@ Deploy the frontend to Vercel or Cloudflare. Both options keep API requests on t
 | License | [GPL-3.0-or-later](LICENSE) |
 
 Only index, access, or distribute media that you own or are authorized to use. Follow applicable law and the terms of the services you configure.
+
+## Self-hosting with Docker
+
+Docker Compose builds the Vue frontend and Express API as separate images. Nginx serves the frontend and proxies API and WebSocket traffic to the private backend container.
+
+```bash
+git clone https://github.com/JetsamTorrents/Jetsam.git
+cd Jetsam
+cp .env.docker.example .env
+docker compose up --build -d
+```
+
+Open [http://localhost:8080](http://localhost:8080). Set `PUBLIC_URL` and `CORS_ORIGINS` in `.env` when using a domain or reverse proxy. SQLite is the default database; the database, temporary files, and image cache are stored in named Docker volumes. See [docs/DOCKER.md](docs/DOCKER.md) for configuration and update instructions.
 
 ## Running Locally
 
