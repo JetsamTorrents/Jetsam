@@ -40,6 +40,7 @@ import { createExtProvider } from "./catalog/providers/ext.js";
 import { createBitsearchProvider } from "./catalog/providers/bitsearch.js";
 import { createStreamSBProvider } from "./catalog/providers/streamSB.js";
 import { createStreamHubProvider } from "./catalog/providers/streamHub.js";
+import { createEttvProvider } from "./catalog/providers/ettv.js";
 
 
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
@@ -204,6 +205,7 @@ const { tvmazeShowMeta, cinemetaMeta, enrichPublicMetadata, findYoutubeTrailer, 
   cleanAgeRating,
 });
 const { eztvList } = createEztvProvider({ fetchJson, magnetFromHash, hashFromMagnet });
+const { search: ettvSearch } = createEttvProvider({ fetchJson, fetchText, magnetFromHash, hashFromMagnet });
 const { limeSearch, limeMovieItems } = createLimeTorrentsProvider({
   fetchText,
   decodeEntities,
