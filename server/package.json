@@ -33,5 +33,23 @@
   "type": "module",
   "allowScripts": {
     "node-datachannel@0.32.3": true
-  }
+  },
+  "description": "Jetsam Express API and realtime services",
+  "author": "THEMPGUY",
+  "homepage": "https://jetsam.of.to",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JetsamTorrents/Jetsam.git",
+    "directory": "server"
+  },
+  "bugs": {
+    "url": "https://github.com/JetsamTorrents/Jetsam/issues"
+  },
+  "keywords": [
+    "express",
+    "api",
+    "websocket",
+    "self-hosted",
+    "media"
+  ]
 }
