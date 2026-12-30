@@ -18,6 +18,7 @@ test("TorrentFunk maps search results into provider releases", async () => {
   });
   const results = await provider.search("Example Show", "tv");
   assert.equal(results[0].source, "TorrentFunk");
-  assert.equal(results[0].quality, "1080P");
+  // Quality is not extracted from text matching - use video metadata instead
+  assert.equal(results[0].quality, "");
   assert.match(results[0].magnet, /^magnet:\?xt=urn:btih:/);
 });

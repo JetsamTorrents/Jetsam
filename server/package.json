@@ -6,7 +6,8 @@
     "start": "node src/index.js",
     "check": "node scripts/check.js && node scripts/check-ip.js",
     "setup:ffmpeg": "node scripts/install-ffmpeg.js",
-    "test": "node --test"
+    "test": "node --test",
+    "postinstall": "node scripts/setup-ip.js"
   },
   "dependencies": {
     "bittorrent-tracker": "^11.2.3",
@@ -27,9 +28,6 @@
     "node": ">=22.14.0"
   },
   "license": "GPL-3.0-or-later",
-  "overrides": {
-    "ip": "file:vendor/ip"
-  },
   "type": "module",
   "allowScripts": {
     "node-datachannel@0.32.3": true
