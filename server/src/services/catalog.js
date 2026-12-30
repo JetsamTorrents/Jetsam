@@ -14,6 +14,17 @@ import { createTorrentFunkProvider } from "./catalog/providers/torrentFunk.js";
 import { createSolidTorrentsProvider } from "./catalog/providers/solidTorrents.js";
 import { createAnimeToshoProvider } from "./catalog/providers/animeTosho.js";
 import { createTvAggregator } from "./catalog/tvAggregation.js";
+import { createVidsrcProvider } from "./catalog/providers/vidsrc.js";
+import { createTwoEmbedProvider } from "./catalog/providers/twoEmbed.js";
+import { createVidlinkProvider } from "./catalog/providers/vidlink.js";
+import { createVidcoreProvider } from "./catalog/providers/vidcore.js";
+import { createVidfastProvider } from "./catalog/providers/vidfast.js";
+import { createGlodlsProvider } from "./catalog/providers/glodls.js";
+import { createPirateBayProvider } from "./catalog/providers/pirateBay.js";
+import { createRarbgProvider } from "./catalog/providers/rarbg.js";
+import { create1337xProvider } from "./catalog/providers/1337x.js";
+import { createTorrentGalaxyProvider } from "./catalog/providers/torrentGalaxy.js";
+import { createKickassTorrentsProvider } from "./catalog/providers/kickassTorrents.js";
 
 
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
@@ -197,6 +208,58 @@ const { aggregateEztv } = createTvAggregator({
   findYoutubeTrailer,
   omdbAgeRating,
   tvmazeEpisodeMeta,
+});
+
+// VidSrc family streaming providers
+const { getAllMovieSources, getAllTvSources, getAllProviders: getVidsrcProviders } = createVidsrcProvider({
+  config,
+  fetchJson,
+});
+const { getMovieSources: getTwoEmbedMovieSources, getTvSources: getTwoEmbedTvSources } = createTwoEmbedProvider({
+  fetchJson,
+});
+const { getMovieSources: getVidlinkMovieSources, getTvSources: getVidlinkTvSources } = createVidlinkProvider({
+  fetchJson,
+});
+const { getMovieSources: getVidcoreMovieSources, getTvSources: getVidcoreTvSources } = createVidcoreProvider({
+  fetchJson,
+});
+const { getMovieSources: getVidfastMovieSources, getTvSources: getVidfastTvSources } = createVidfastProvider({
+  fetchJson,
+});
+
+// Additional torrent providers
+const { glodlsList, glodlsSearch } = createGlodlsProvider({
+  fetchJson,
+  magnetFromHash,
+  hashFromMagnet,
+});
+const { pirateBaySearch } = createPirateBayProvider({
+  fetchJson,
+  fetchText,
+  magnetFromHash,
+  hashFromMagnet,
+});
+const { rarbgList, rarbgSearch } = createRarbgProvider({
+  fetchJson,
+  magnetFromHash,
+  hashFromMagnet,
+});
+const { x1337Search } = create1337xProvider({
+  fetchJson,
+  fetchText,
+  magnetFromHash,
+  hashFromMagnet,
+});
+const { torrentGalaxySearch } = createTorrentGalaxyProvider({
+  fetchJson,
+  magnetFromHash,
+  hashFromMagnet,
+});
+const { kickassSearch } = createKickassTorrentsProvider({
+  fetchJson,
+  magnetFromHash,
+  hashFromMagnet,
 });
 async function epRowHasSource(db, pid) {
   try {
