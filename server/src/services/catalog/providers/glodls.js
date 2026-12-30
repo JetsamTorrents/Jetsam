@@ -2,22 +2,20 @@
 /**
  * Glodls Provider
  * Torrent provider for movies and TV shows
- * Provides magnet links with quality information from API
+ * Quality from API field only - no text matching
  */
 
 function createGlodlsProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
   const cache = new Map();
-  const CACHE_TTL = 30 * 60 * 1000; // 30 minutes
+  const CACHE_TTL = 30 * 60 * 1000;
 
   function glodlsItem(t) {
     const magnet = t.magnet || magnetFromHash(hashFromMagnet(t.magnet), t.title);
     const hash = hashFromMagnet(magnet);
     const sizeBytes = t.size_bytes ? `${(Number(t.size_bytes) / 1073741824).toFixed(2)} GB` : "";
     
-    // Extract quality from title - API provides structured quality field when available
-    const titleStr = String(t.title || "");
-    const qm = titleStr.match(/\b(2160p|1080p|720p|480p|4K|UHD)\b/i);
-    const quality = qm ? qm[1].toUpperCase() : (t.quality || "");
+    // Quality from API field only - NO text matching
+    const quality = t.quality || "";
     
     return {
       key: `movie:glodls:${hash || t.id}`,
