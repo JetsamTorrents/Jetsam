@@ -1,9 +1,9 @@
 {
-  "name": "jetsam-deployment",
+  "name": "jetsam",
   "version": "1.0.0",
+  "description": "Jetsam - Self-hosted media catalog and streaming platform",
   "private": true,
   "type": "module",
-  "description": "Build and deploy the Jetsam static frontend and API proxy.",
   "engines": {
     "node": ">=22.19.0"
   },
@@ -18,5 +18,23 @@
   },
   "devDependencies": {
     "wrangler": "4.177.0"
-  }
+  },
+  "keywords": [
+    "streaming",
+    "media",
+    "catalog",
+    "self-hosted",
+    "torrent",
+    "video"
+  ],
+  "author": "JetsamTorrents",
+  "homepage": "https://jetsam.of.to",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JetsamTorrents/Jetsam.git"
+  },
+  "bugs": {
+    "url": "https://github.com/JetsamTorrents/Jetsam/issues"
+  },
+  "license": "GPL-3.0-or-later"
 }
