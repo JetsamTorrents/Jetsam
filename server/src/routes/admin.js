@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 import os from "node:os";
+import { normalizeDiscordInviteUrl } from "../utils/discordInvite.js";
 
 export default function registerAdminRoutes(app, context) {
   const { adminGuards, adminPublicUser, adminSettingsPayload, adminUserRow, applyRuntimeSettings, catalog, db, destroyUserStreams, hashPassword, invalidateAllKidsMode, ipMatchesBlock, isAdminUser, logActivity, normalizePartyCode, parseCookies, partyEnd, partyGet, sessionDays, setSetting, sha256, streams } = context;
@@ -217,6 +218,8 @@ app.get("/api/admin/settings", ...adminGuards, async (req, res) => {
 
 app.post("/api/admin/settings", ...adminGuards, async (req, res) => {
   const b = req.body || {};
+  const discordInviteUrl = "discordInviteUrl" in b ? normalizeDiscordInviteUrl(b.discordInviteUrl) : undefined;
+  if (discordInviteUrl === null) return res.status(400).json({ error: "Use a valid HTTPS Discord invite URL (discord.gg/... or discord.com/invite/...). Leave it blank to disable the redirect." });
   if ("maintenance" in b) await setSetting("maintenance", b.maintenance ? "1" : "0");
   if ("registrationsOpen" in b) await setSetting("registrations_open", b.registrationsOpen ? "1" : "0");
   if ("customTorrentsOpen" in b) await setSetting("custom_torrents_open", b.customTorrentsOpen ? "1" : "0");
@@ -224,6 +227,7 @@ app.post("/api/admin/settings", ...adminGuards, async (req, res) => {
   if ("kidsModeEnforced" in b) await setSetting("kids_mode_enforced", b.kidsModeEnforced ? "1" : "0");
   if ("kidsModeEnforced" in b && invalidateAllKidsMode) invalidateAllKidsMode();
   if ("announcement" in b) await setSetting("announcement", String(b.announcement || "").slice(0, 500));
+  if (discordInviteUrl !== undefined) await setSetting("discord_invite_url", discordInviteUrl);
   if ("maxSessions" in b) { const v = parseInt(b.maxSessions, 10); if (Number.isFinite(v)) await setSetting("max_sessions", String(Math.min(16, Math.max(1, v)))); }
   if ("maxEncodes" in b) { const v = parseInt(b.maxEncodes, 10); if (Number.isFinite(v)) await setSetting("max_encodes", String(Math.min(4, Math.max(1, v)))); }
   if ("sessionDays" in b) { const v = parseInt(b.sessionDays, 10); if (Number.isFinite(v)) await setSetting("session_days", String(Math.min(365, Math.max(1, v)))); }
