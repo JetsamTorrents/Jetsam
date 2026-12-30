@@ -4,6 +4,24 @@
   "private": true,
   "type": "module",
   "description": "Build and deploy the Jetsam static frontend and API proxy.",
+  "author": "THEMPGUY",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JetsamTorrents/Jetsam.git"
+  },
+  "homepage": "https://jetsam.of.to",
+  "bugs": {
+    "url": "https://github.com/JetsamTorrents/Jetsam/issues"
+  },
+  "keywords": [
+    "jetsam",
+    "self-hosted",
+    "media-catalogue",
+    "vue",
+    "cloudflare-workers",
+    "vercel"
+  ],
   "engines": {
     "node": ">=22.19.0"
   },
