@@ -7,7 +7,8 @@ function createTorrentRelease({ magnetFromHash, hashFromMagnet }) {
       ? String(magnet)
       : (infoHash ? magnetFromHash(infoHash, name) : "");
     if (!name || !link) return null;
-    const qualityMatch = name.match(/\b(2160p|1080p|720p|480p|4K)\b/i);
+    // Torrent release utility - no text matching for quality
+    // Quality should be provided by caller or left empty
     return {
       title: name,
       magnet: link,
@@ -15,7 +16,7 @@ function createTorrentRelease({ magnetFromHash, hashFromMagnet }) {
       seeds: Number(seeds) || 0,
       peers: Number(peers) || 0,
       size: String(size || "").trim(),
-      quality: qualityMatch ? qualityMatch[1].toUpperCase() : "",
+      quality: "",
       source,
       category: "",
     };
