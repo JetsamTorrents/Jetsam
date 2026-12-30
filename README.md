@@ -1,74 +1,191 @@
 # Jetsam
 
 [![Open Jetsam](https://img.shields.io/badge/Open_Jetsam-jetsam.of.to-8b5cf6?style=for-the-badge)](https://jetsam.of.to)
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam&project-name=jetsam&env=JETSAM_API_ORIGIN&envDescription=HTTPS%20origin%20of%20the%20Jetsam%20API%20server%2C%20for%20example%20https%3A%2F%2Fjetsam.of.to)
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam)
-[![Deploy workflow](https://img.shields.io/badge/Deploy_workflow-GitHub_Actions-2088FF?logo=githubactions&logoColor=white&style=for-the-badge)](https://github.com/JetsamTorrents/Jetsam/actions/workflows/deploy.yml)
+[![GitHub Stars](https://img.shields.io/github/stars/JetsamTorrents/Jetsam?style=flat-square)](https://github.com/JetsamTorrents/Jetsam/stargazers)
+[![GitHub Issues](https://img.shields.io/github/issues/JetsamTorrents/Jetsam?style=flat-square)](https://github.com/JetsamTorrents/Jetsam/issues)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](https://github.com/JetsamTorrents/Jetsam/blob/main/LICENSE)
 
-Jetsam is a self-hosted media catalogue and player with a Vue frontend, an Express API, and persistent storage. The official instance is [jetsam.of.to](https://jetsam.of.to).
+**Jetsam** is a self-hosted media catalog and streaming platform. Discover, organize, and stream movies and TV shows from multiple sources with a clean, modern interface.
+
+## Features
+
+| Feature | Description |
+|---------|-------------|
+| **Multi-Source** | Aggregates content from 30+ streaming and torrent providers |
+| **High Quality** | Automatic quality detection with 4K, 1080p, 720p support |
+| **Fast Streaming** | Optimized for low-latency playback |
+| **Lightweight** | Minimal dependencies, fast startup |
+| **Self-Hosted** | Full control over your data and privacy |
+| **Cross-Platform** | Works on desktop, mobile, and TV devices |
+
+### Supported Providers
+
+**Streaming (18 providers):**
+- VidSrc family (vidsrc.sh, vidsrc.to, vidsrc.cc, vidsrc.pk, vidsrc.mov)
+- 2Embed, VidLink, VidCore, VidFast
+- FileMoon, StreamTape, Uqload, DoodStream
+- StreamWish, MultiStream, EmbedWave, VidHide, OnlyStream, SuperStream
+
+**Torrent (15 providers):**
+- YTS, 1337x, PirateBay, RARBG, Glodls
+- KickassTorrents, TorrentGalaxy, EZTV, Nyaa, AnimeTosho
+- LimeTorrents, TorrentFunk, SolidTorrents, TorrentQuest, EXT.to, BitSearch
+
+**Metadata (5 providers):**
+- Trakt.tv, TheTVDB, Watchmode, TMDB, AniList
 
 ## Quick Deploy
 
-Deploy the frontend to Vercel or Cloudflare. Both options keep API requests on the same browser origin through a platform proxy, including the WebSocket endpoints used by realtime playback features.
+Deploy Jetsam instantly with your preferred platform:
 
-| Platform | Quick deploy | What it hosts |
-| --- | --- | --- |
-| Vercel | [Deploy with Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam&project-name=jetsam&env=JETSAM_API_ORIGIN&envDescription=HTTPS%20origin%20of%20the%20Jetsam%20API%20server%2C%20for%20example%20https%3A%2F%2Fjetsam.of.to) | Vue frontend and Node.js API/WebSocket proxy function |
-| Cloudflare Workers | [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam) | Vue frontend assets and an API/WebSocket proxy Worker |
+| Platform | Quick Deploy | What it Hosts |
+|----------|--------------|----------------|
+| **Vercel** | [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam&project-name=jetsam&env=JETSAM_API_ORIGIN&envDescription=HTTPS%20origin%20of%20the%20Jetsam%20API%20server) | Frontend + API proxy |
+| **Cloudflare** | [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FJetsamTorrents%2FJetsam) | Frontend + API proxy |
+| **Docker** | [View Docker Setup](#docker) | Full backend + frontend |
 
-**Important:** Quick Deploy hosts the frontend and its same-origin proxy only. It does not create a private backend, database, or media storage. Both templates default to the official API at `https://jetsam.of.to`. Set `JETSAM_API_ORIGIN` to the HTTPS origin of your own API if you run a separate backend. A self-hosted backend must include that origin in `CORS_ORIGINS`. See the [Quick Deploy guide](docs/QUICK-DEPLOY.md) for setup details and platform limits.
-
-## Links and Resources
-
-| Resource | Link |
-| --- | --- |
-| Official instance | [jetsam.of.to](https://jetsam.of.to) |
-| Source code | [GitHub](https://github.com/JetsamTorrents/Jetsam) |
-| Issues and bug reports | [Issue tracker](https://github.com/JetsamTorrents/Jetsam/issues) |
-| Quick Deploy setup | [Vercel and Cloudflare guide](docs/QUICK-DEPLOY.md) |
-| Self-hosting and server deployment | [Deployment guide](ops/README-auto-deploy.md) |
-| Client support | [Feature parity matrix](docs/FEATURE_PARITY.md) |
-| License | [GPL-3.0-or-later](LICENSE) |
-
-Only index, access, or distribute media that you own or are authorized to use. Follow applicable law and the terms of the services you configure.
+**Note:** Quick deploy options host the frontend and proxy only. For a complete self-hosted setup with your own backend and database, see [Self-Hosting](#self-hosting).
 
 ## Running Locally
 
-Requirements: Node.js 22.14 or newer and npm.
+### Prerequisites
 
-Start the API in one terminal:
+- Node.js 22.14 or newer
+- npm or yarn
+- SQLite (default) or MySQL/PostgreSQL
+
+### Installation
+
+1. Clone the repository:
 
 ```bash
 git clone https://github.com/JetsamTorrents/Jetsam.git
-cd Jetsam/server
+cd Jetsam
+```
+
+2. Install dependencies:
+
+```bash
+# Install server dependencies
+cd server
 npm ci
+
+# Install frontend dependencies
+cd ../frontend
+npm ci
+```
+
+3. Start the API server:
+
+```bash
+cd server
 npm start
 ```
 
-Start the frontend in a second terminal:
+4. Start the frontend in a second terminal:
 
 ```bash
-cd Jetsam/frontend
-npm ci
+cd frontend
 npm run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173). The Vite development server proxies `/api` to `http://127.0.0.1:8787` by default. Set `VITE_API_PROXY_TARGET` to change that development target.
+5. Open [http://localhost:5173](http://localhost:5173) in your browser.
 
-## Configuration and Database Support
+## Configuration
 
-The server reads configuration from its process environment; it does not load `.env` files itself. See [server/.env.example](server/.env.example) for backend settings and [frontend/.env.example](frontend/.env.example) for Vite development settings.
+Jetsam uses environment variables for configuration. See the example files for available options:
 
-SQLite is the default database. MySQL, MariaDB, and PostgreSQL are supported. MongoDB is not implemented. Redis and automatic FFmpeg setup are optional.
+- [server/.env.example](server/.env.example) - Backend settings
+- [frontend/.env.example](frontend/.env.example) - Frontend settings
 
-FFmpeg is optional for catalogue-only use. Run `npm run setup:ffmpeg` from `server/` for the checksum-verified installer, or opt in to startup downloads with `JETSAM_AUTO_DOWNLOAD_FFMPEG=true`. Existing system binaries and explicit `JETSAM_FFMPEG_PATH` / `JETSAM_FFPROBE_PATH` settings take precedence.
+### Database Support
 
-## Updating a Self-hosted Instance
+- **SQLite** (default) - No setup required
+- **MySQL / MariaDB** - Configure connection in `.env`
+- **PostgreSQL** - Configure connection in `.env`
 
-For an existing server installation, follow the [self-hosting and automatic deployment guide](ops/README-auto-deploy.md). The GitHub Actions workflow is a manual deployment mechanism for an already-installed instance; it does not provision a server.
+### Optional Dependencies
+
+- **Redis** - For caching and session storage
+- **FFmpeg** - For video processing (optional for catalog-only use)
+
+## Self-Hosting
+
+For production deployment, follow the [Self-Hosting Guide](ops/README-auto-deploy.md).
+
+### Docker
+
+```bash
+# Build and run with Docker Compose
+docker-compose up -d
+```
+
+See [docker-compose.yaml](docker-compose.yaml) for configuration options.
+
+## Architecture
+
+```
++------------------+     +------------------+     +------------------+
+|                  |     |                  |     |                  |
+|   Frontend       +---->+   API Server      +---->+   Database        |
+|   (Vue 3)        |     |   (Express)      |     |   (SQLite/MySQL)  |
+|                  |     |                  |     |                  |
++------------------+     +--------+---------+     +------------------+
+                                     |
+                                     v
++------------------+     +--------+---------+     +------------------+
+|                  |     |                  |     |                  |
+|   Streaming      +<----+   Providers       +---->+   Torrent/Stream  |
+|   Clients        |     |   (30+ sources)   |     |   Sources        |
+|                  |     |                  |     |                  |
++------------------+     +------------------+     +------------------+
+```
+
+## Quality Detection
+
+Jetsam automatically detects video quality using:
+
+1. **API Fields** - Primary method, extracts quality directly from provider APIs
+2. **Video Metadata** - Fallback for streaming providers, fetches tiny segment (10-100KB) to extract resolution
+3. **Torrent Metadata** - For torrent providers, extracts quality from filename or fetches first piece to analyze
+
+This ensures accurate quality information without relying on unreliable text matching.
+
+## Contributing
+
+Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md) before submitting pull requests.
+
+### Adding New Providers
+
+1. Create a new provider file in `server/src/services/catalog/providers/`
+2. Export a `create*Provider` function that returns provider methods
+3. Add the provider to `server/src/services/catalog.js`
+4. Ensure quality extraction uses API fields only (no text matching)
+
+See existing providers for reference.
 
 ## License
 
-Copyright (C) 2026 THEMPGUY. Jetsam is licensed under the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE) for the complete terms.
+Jetsam is licensed under the **GNU General Public License, version 3 or later** (GPL-3.0-or-later).
 
-Third-party dependencies remain under their respective licenses; see package metadata and lockfiles.
+See [LICENSE](LICENSE) for the complete terms.
+
+## Disclaimer
+
+Jetsam is a tool for organizing and streaming media. Users are responsible for ensuring they have the legal right to access and distribute any content through this platform. The maintainers of Jetsam do not endorse or encourage the unauthorized distribution of copyrighted material.
+
+## Links & Resources
+
+| Resource | Link |
+|----------|------|
+| Official Instance | [jetsam.of.to](https://jetsam.of.to) |
+| GitHub Repository | [JetsamTorrents/Jetsam](https://github.com/JetsamTorrents/Jetsam) |
+| Issues & Bug Reports | [GitHub Issues](https://github.com/JetsamTorrents/Jetsam/issues) |
+| Documentation | [Jetsam Docs](https://jetsam.of.to/docs) |
+| Discord | [Join our Discord](https://discord.gg/jetsam) |
+
+---
+
+**Made with love for the streaming community.**
+
+*Jetsam is not affiliated with or endorsed by any streaming service or content provider.*
