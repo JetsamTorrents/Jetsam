@@ -77,11 +77,12 @@ function createLimeTorrentsProvider({ fetchText, decodeEntities, magnetFromHash,
           _slug: slug, _year: year,
         });
       }
-      const qm = rel.title.match(/\b(2160p|1080p|720p|480p|4K)\b/i);
+      // LimeTorrents API does not provide quality field
+      // No text matching - use empty string as per requirements
       byKey.get(gk).magnets.push({
         label: rel.size || "LimeTorrents", magnet: rel.magnet, hash: rel.hash,
         seeds: rel.seeds || 0, peers: rel.peers || 0, size: rel.size || "",
-        quality: qm ? qm[1].toUpperCase() : "", source: "LimeTorrents",
+        quality: "", source: "LimeTorrents",
       });
     }
     return [...byKey.values()];
