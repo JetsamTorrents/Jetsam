@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
+  <title id="title">Jetsam</title>
+  <desc id="desc">Jetsam wordmark with a white J inside a hot-pink rounded square.</desc>
+  <rect width="1200" height="320" fill="#000000"/>
+  <rect x="54" y="42" width="236" height="236" rx="48" fill="#ff2a6e"/>
+  <path d="M201 91h-57v116c0 25-10 38-31 38-17 0-29-9-36-25l-47 25c14 34 42 52 83 52 60 0 88-34 88-91V91z" fill="#ffffff" transform="translate(40,-3) scale(.88)"/>
+  <text x="337" y="222" fill="#ffffff" font-family="Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="178" font-weight="800" letter-spacing="-8">Jetsam</text>
+</svg>
