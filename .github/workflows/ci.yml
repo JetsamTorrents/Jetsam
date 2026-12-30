@@ -83,3 +83,21 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx wrangler deploy --dry-run
+
+  docker:
+    name: Docker images and Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate Compose configuration
+        run: |
+          cp .env.docker.example .env
+          docker compose config --quiet
+      - uses: docker/setup-buildx-action@v3
+      - name: Build API image
+        run: docker buildx build --target server --load --tag jetsam-server:ci .
+      - name: Build frontend image
+        run: docker buildx build --target web --load --tag jetsam-web:ci .
