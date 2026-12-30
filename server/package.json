@@ -1,6 +1,7 @@
 {
   "name": "jetsam-server",
-  "version": "0.0.1",
+  "version": "1.0.0",
+  "description": "Jetsam API Server - Self-hosted media catalog and streaming platform",
   "private": true,
   "scripts": {
     "start": "node src/index.js",
@@ -31,5 +32,23 @@
   "type": "module",
   "allowScripts": {
     "node-datachannel@0.32.3": true
+  },
+  "keywords": [
+    "streaming",
+    "media",
+    "catalog",
+    "self-hosted",
+    "torrent",
+    "video",
+    "api"
+  ],
+  "author": "JetsamTorrents",
+  "homepage": "https://jetsam.of.to",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JetsamTorrents/Jetsam.git"
+  },
+  "bugs": {
+    "url": "https://github.com/JetsamTorrents/Jetsam/issues"
   }
 }
