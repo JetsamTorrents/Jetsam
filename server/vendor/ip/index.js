@@ -1,30 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/**
- * Setup IP module replacement
- * Creates a local ip module that uses ipaddr.js instead of the deprecated ip package
- */
-
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-
-const ipDir = resolve('.', 'node_modules', 'ip');
-const ipPackageJsonPath = resolve(ipDir, 'package.json');
-const ipIndexPath = resolve(ipDir, 'index.js');
-
-const ipPackageJson = `{
-  "name": "ip",
-  "version": "2.0.2",
-  "description": "IP address utilities - Jetsam maintained fork using ipaddr.js",
-  "main": "index.js",
-  "type": "module",
-  "exports": {
-    ".": "./index.js"
-  },
-  "license": "MIT"
-}
-`;
-
-const ipIndexJs = `/* SPDX-License-Identifier: GPL-3.0-or-later */
 import ipaddr from 'ipaddr.js';
 
 const ip = {};
@@ -40,7 +14,7 @@ ip.toBuffer = function (ipStr, buff, offset) {
     }
     return result;
   } catch (_) {
-    throw new Error(\`Invalid ip address: \${ipStr}\`);
+    throw new Error(`Invalid ip address: ${ipStr}`);
   }
 };
 
@@ -74,12 +48,12 @@ ip.toString = function (buff, offset, length) {
   return '';
 };
 
-const ipv4Regex = /^(\\d{1,3}\\.){3,3}\\d{1,3}$/;
+const ipv4Regex = /^(\d{1,3}\.){3,3}\d{1,3}$/;
 ip.isV4Format = function (ipStr) {
   return ipv4Regex.test(ipStr);
 };
 
-const ipv6Regex = /^(::)?(((\\d{1,3}\\.){3}(\\d{1,3}){1})?([0-9a-f]){0,4}:{0,2}){1,8}(::)?$/i;
+const ipv6Regex = /^(::)?(((\d{1,3}\.){3}(\d{1,3}){1})?([0-9a-f]){0,4}:{0,2}){1,8}(::)?$/i;
 ip.isV6Format = function (ipStr) {
   return ipv6Regex.test(ipStr);
 };
@@ -141,17 +115,3 @@ ip.isValid = function (addr) {
 };
 
 export default ip;
-`;
-
-// Create the ip module directory and files
-try {
-  if (!existsSync(ipDir)) {
-    mkdirSync(ipDir, { recursive: true });
-  }
-  writeFileSync(ipPackageJsonPath, ipPackageJson.trim() + '\n');
-  writeFileSync(ipIndexPath, ipIndexJs);
-  console.log('IP module replacement created successfully');
-} catch (e) {
-  console.error('Failed to create IP module replacement:', e.message);
-  process.exit(1);
-}
