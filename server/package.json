@@ -7,8 +7,7 @@
     "start": "node src/index.js",
     "check": "node scripts/check.js && node scripts/check-ip.js",
     "setup:ffmpeg": "node scripts/install-ffmpeg.js",
-    "test": "node --test",
-    "postinstall": "node scripts/setup-ip.js"
+    "test": "node --test"
   },
   "dependencies": {
     "bittorrent-tracker": "^11.2.3",
@@ -23,7 +22,8 @@
     "torrent-piece": "^4.0.1",
     "webtorrent": "^3.0.21",
     "ws": "^8.23.4",
-    "parse-torrent": "^11.0.24"
+    "parse-torrent": "^11.0.24",
+    "ip": "file:vendor/ip"
   },
   "engines": {
     "node": ">=22.14.0"
@@ -50,5 +50,8 @@
   },
   "bugs": {
     "url": "https://github.com/JetsamTorrents/Jetsam/issues"
+  },
+  "overrides": {
+    "ip": "$ip"
   }
 }

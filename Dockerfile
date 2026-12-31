@@ -10,6 +10,7 @@ RUN npm run check:i18n && npm run build
 FROM node:22-bookworm AS server-dependencies
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
+COPY server/vendor/ip ./vendor/ip
 RUN npm ci --omit=dev
 
 FROM node:22-bookworm-slim AS server

@@ -36,5 +36,8 @@
   "bugs": {
     "url": "https://github.com/JetsamTorrents/Jetsam/issues"
   },
-  "license": "GPL-3.0-or-later"
+  "license": "GPL-3.0-or-later",
+  "overrides": {
+    "ws": "8.23.4"
+  }
 }
