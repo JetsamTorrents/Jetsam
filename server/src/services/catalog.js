@@ -41,6 +41,10 @@ import { createBitsearchProvider } from "./catalog/providers/bitsearch.js";
 import { createStreamSBProvider } from "./catalog/providers/streamSB.js";
 import { createStreamHubProvider } from "./catalog/providers/streamHub.js";
 import { createEttvProvider } from "./catalog/providers/ettv.js";
+import { createMethstreamsProvider } from "./catalog/providers/methstreams.js";
+import { createStreameastProvider } from "./catalog/providers/streameast.js";
+import { createRushstreamsProvider } from "./catalog/providers/rushstreams.js";
+import { createSportsAggregator } from "./catalog/sportsAggregation.js";
 
 
 const UA = "Jetsam/1.0 (+" + config.publicUrl + ")";
@@ -206,6 +210,13 @@ const { tvmazeShowMeta, cinemetaMeta, enrichPublicMetadata, findYoutubeTrailer, 
 });
 const { eztvList } = createEztvProvider({ fetchJson, magnetFromHash, hashFromMagnet });
 const { search: ettvSearch } = createEttvProvider({ fetchJson, fetchText, magnetFromHash, hashFromMagnet });
+
+const methstreamsProvider = createMethstreamsProvider({ fetchText });
+const streameastProvider = createStreameastProvider({ fetchText });
+const rushstreamsProvider = createRushstreamsProvider({ fetchText });
+const { listLiveAndRecent: sportsLiveAndRecent, getSourcesForEvent: sportsSourcesForEvent } = createSportsAggregator({
+  providers: [methstreamsProvider, streameastProvider, rushstreamsProvider],
+});
 const { limeSearch, limeMovieItems } = createLimeTorrentsProvider({
   fetchText,
   decodeEntities,
@@ -1582,4 +1593,4 @@ async function cachedByIds(db, ids) {
   }
   return out;
 }
-export default { getHome, browseCatalog, searchAll, getItem, getItemByPublicId, resolveKeyToPublicId, cacheItem, magnetFromHash, hashFromMagnet, aggregateEztv, eztvList, parseRelease, resolveStreamSource, resolveStreamInfo, sourceIdForMagnet, magnetForSource, bestMagnet, sourceEntry, parseAnimeRelease, animeEpisodeItems, cachedByIds, nextEpisodeFor, parentEpisodeList, parentItem, enrichHistory, groupAnimeItems, withAnimeSiblings, animeSeasonParse };
+export default { getHome, browseCatalog, searchAll, getItem, getItemByPublicId, resolveKeyToPublicId, cacheItem, magnetFromHash, hashFromMagnet, aggregateEztv, eztvList, parseRelease, resolveStreamSource, resolveStreamInfo, sourceIdForMagnet, magnetForSource, bestMagnet, sourceEntry, parseAnimeRelease, animeEpisodeItems, cachedByIds, nextEpisodeFor, parentEpisodeList, parentItem, enrichHistory, groupAnimeItems, withAnimeSiblings, animeSeasonParse, sportsLiveAndRecent, sportsSourcesForEvent };
