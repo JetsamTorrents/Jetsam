@@ -1,0 +1,176 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import test from "node:test";
+import { createAuthService } from "../src/services/auth.js";
+import customSources, { putCustomSource } from "../src/services/customSources.js";
+import { validateMagnetUrl, validateMagnetNetworkUrls, validateTrackerUrls } from "../src/utils/magnetSafety.js";
+import { isPrivateOrSpecialAddress, safeFetchHttp, validateSafeHttpUrl } from "../src/utils/networkSafety.js";
+import { createSafeWebSeedConnection, prepareSafeTorrentInput, validateWebSeedUrls } from "../src/services/stream/webSeeds.js";
+import parseTorrent from "parse-torrent";
+import { Buffer } from "node:buffer";
+import { Readable } from "node:stream";
+import streams from "../src/services/streamManager.js";
+
+test("private, loopback, link-local, reserved and local hostname addresses are rejected", () => {
+  for (const address of [
+    "127.0.0.1",
+    "10.0.0.1",
+    "192.168.1.1",
+    "169.254.1.1",
+    "172.16.0.1",
+    "::1",
+    "fe80::1",
+    "fc00::1",
+  ]) {
+    assert.equal(isPrivateOrSpecialAddress(address), true, address);
+  }
+  assert.equal(isPrivateOrSpecialAddress("8.8.8.8"), false);
+});
+
+test("image URL validation rejects private hosts and unsafe schemes", () => {
+  assert.equal(validateSafeHttpUrl("http://127.0.0.1/image.jpg").ok, false);
+  assert.equal(validateSafeHttpUrl("file:///etc/passwd").ok, false);
+  assert.equal(validateSafeHttpUrl("https://user:pass@example.com/a.jpg").ok, false);
+  assert.equal(validateSafeHttpUrl("https://example.com/a.jpg").ok, true);
+});
+
+test("magnet validation allows standard btih magnet extras and rejects unsafe schemes", () => {
+  assert.equal(validateMagnetUrl("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef").ok, true);
+  assert.equal(validateMagnetUrl("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&ws=https://tracker.example/announce").ok, true);
+  assert.equal(validateMagnetUrl("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&xs=file:///etc/passwd").ok, false);
+  assert.equal(validateMagnetUrl("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&ws=http://127.0.0.1/announce").ok, false);
+  assert.equal(validateMagnetUrl("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&ws=wss://seed.example/file").ok, false);
+});
+
+test("magnet and torrent tracker network destinations reject private literals", async () => {
+  assert.equal((await validateMagnetNetworkUrls("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&ws=http://127.0.0.1/announce")).ok, false);
+  assert.equal((await validateMagnetNetworkUrls("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&tr=udp://127.0.0.1:80")).ok, false);
+  assert.equal((await validateTrackerUrls(["udp://127.0.0.1:80"])).ok, false);
+  assert.equal((await validateTrackerUrls(["udp://8.8.8.8:80"])).ok, true);
+});
+
+test("safe web seeds remain available while magnet xs/ws requests are sanitized", async () => {
+  const input = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&ws=https%3A%2F%2F8.8.8.8%2Fseed&xs=https%3A%2F%2F8.8.4.4%2Fmeta";
+  const prepared = await prepareSafeTorrentInput({ magnet: input });
+  assert.deepEqual(prepared.webSeeds, ["https://8.8.8.8/seed"]);
+  assert.deepEqual(new URL(prepared.magnet).searchParams.getAll("ws"), []);
+  assert.deepEqual(new URL(prepared.magnet).searchParams.getAll("xs"), []);
+  assert.equal((await validateWebSeedUrls(["http://127.0.0.1/file"])).ok, false);
+  assert.equal((await validateWebSeedUrls(["file:///etc/passwd"])).ok, false);
+});
+
+test("torrent web seeds are removed from the torrent metadata without changing its info hash", async () => {
+  const seed = "https://8.8.8.8/seed";
+  const info = Buffer.concat([
+    Buffer.from("d6:lengthi4e4:name4:test12:piece lengthi4e6:pieces20:"),
+    Buffer.alloc(20),
+    Buffer.from("e"),
+  ]);
+  const raw = Buffer.concat([
+    Buffer.from("d4:info"),
+    info,
+    Buffer.from(`8:url-listl${Buffer.byteLength(seed)}:${seed}ee`),
+  ]);
+  const original = await parseTorrent(raw);
+  const prepared = await prepareSafeTorrentInput({ torrentBuffer: raw });
+  const clean = await parseTorrent(prepared.torrentBuffer);
+  assert.deepEqual(prepared.webSeeds, [seed]);
+  assert.deepEqual(clean.urlList, []);
+  assert.equal(clean.infoHash, original.infoHash);
+});
+
+test("web seed block requests use bounded byte ranges through the safe fetcher", async () => {
+  const calls = [];
+  const torrent = { pieceLength: 16384, files: [] };
+  const conn = createSafeWebSeedConnection("https://8.8.8.8/seed", torrent, async (url, options) => {
+    calls.push({ url, options });
+    const response = Readable.from([Buffer.from("ab")]);
+    response.statusCode = 206;
+    response.headers = { "content-range": "bytes 0-1/2", "content-length": "2" };
+    return response;
+  });
+  try {
+    const data = await new Promise((resolve, reject) => {
+      conn.httpRequest(0, 0, 2, (error, result) => error ? reject(error) : resolve(result));
+    });
+    assert.equal(Buffer.from(data).toString(), "ab");
+    assert.equal(calls[0].options.headers.Range, "bytes=0-1");
+    assert.equal(calls[0].options.timeoutMs, 15000);
+  } finally {
+    conn.destroy();
+  }
+});
+
+test("safe HTTP fetching rejects private redirect destinations before connecting", async () => {
+  let requests = 0;
+  const response = Readable.from([]);
+  response.statusCode = 302;
+  response.headers = { location: "http://127.0.0.1/internal" };
+  await assert.rejects(
+    safeFetchHttp("https://seed.example/file", {}, {
+      resolveAddresses: async () => [{ address: "8.8.8.8", family: 4 }],
+      request: async () => { requests++; return { res: response }; },
+    }),
+    /private or reserved URL host/
+  );
+  assert.equal(requests, 1);
+});
+
+test("administrator privilege is database-backed, not username-backed", () => {
+  const db = { prepare() { return { get() { return null; }, run() {} }; }, cache: { rateLimit() { return true; } } };
+  const auth = createAuthService({
+    db,
+    parseCookies: () => ({}),
+    getSetting: async () => "30",
+  });
+  assert.equal(auth.publicUser({ id: 1, username: "thempguy", is_admin: 0 }).isAdmin, false);
+  assert.equal(auth.isAdminUser({ id: 1, username: "thempguy", is_admin: 1 }), true);
+  assert.equal(auth.isAdminUser({ id: 2, username: "someone-else", is_admin: 0 }), false);
+});
+
+test("stream tokens expire after six hours", async () => {
+  const tokenHash = crypto.createHash("sha256").update("expired").digest("hex");
+  let createdAt = Date.now() - (7 * 60 * 60 * 1000);
+  const db = {
+    prepare() {
+      return {
+        get() {
+          return {
+            id: "stream1",
+            status: "active",
+            created_at: createdAt,
+            token_hash: tokenHash,
+          };
+        },
+      };
+    },
+  };
+  const row = await streams.validateToken(db, "stream1", "expired");
+  assert.equal(row, null);
+
+  createdAt = Date.now();
+  assert.ok(await streams.validateToken(db, "stream1", "expired"));
+  assert.equal(await streams.validateToken(db, "stream1", "different"), null);
+});
+
+test("custom source storage enforces per-source and total memory bounds", () => {
+  const previous = [...customSources.entries()];
+  try {
+    customSources.clear();
+    customSources.set("oldest", { id: "oldest", storageBytes: 96 * 1024 * 1024, lastUsed: 1 });
+    customSources.set("newer", { id: "newer", storageBytes: 40 * 1024 * 1024, lastUsed: 2 });
+    const stored = putCustomSource({ title: "new source", ownerId: 12, createdAt: 3, lastUsed: 3 });
+    assert.equal(customSources.has("oldest"), false);
+    assert.equal(customSources.has("newer"), true);
+    assert.ok(stored.storageBytes < 1024);
+    assert.throws(
+      () => putCustomSource({ torrentBuffer: { byteLength: 13 * 1024 * 1024 } }),
+      (error) => error.status === 413
+    );
+  } finally {
+    customSources.clear();
+    for (const [id, source] of previous) customSources.set(id, source);
+  }
+});

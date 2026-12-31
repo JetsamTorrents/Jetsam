@@ -12,7 +12,7 @@ export default function registerLegacyRoutes(app, context) {
   } = context;
 
   function httpBanner(req) {
-    const secure = (req.headers["x-forwarded-proto"] || req.protocol || "http").startsWith("https");
+    const secure = req.secure || req.protocol === "https";
     if (secure) return "";
     return `<div style="background:#b91c1c;color:#fff;padding:12px 16px;border-radius:8px;margin-bottom:18px;font-size:14px;line-height:1.5">
 <strong>Unsecure connection.</strong> You are using HTTP, so anyone on your network may be able to see what you watch and your session can be tracked. Login and signup are disabled over HTTP. If your device supports it, use the secure version: <a href="${config.publicUrl}" style="color:#fff;text-decoration:underline">${config.publicUrl}</a></div>`;

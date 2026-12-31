@@ -4,6 +4,7 @@ import test from "node:test";
 import WebTorrent from "webtorrent";
 import Piece from "torrent-piece";
 import parseTorrent from "parse-torrent";
+import streams from "../src/services/streamManager.js";
 
 test("WebTorrent client starts and shuts down through native ESM imports", async () => {
   assert.equal(typeof WebTorrent, "function");
@@ -23,6 +24,14 @@ test("WebTorrent client starts and shuts down through native ESM imports", async
   assert.equal(block, 0);
   assert.equal(piece.set(block, Buffer.alloc(Piece.BLOCK_LENGTH), "test-peer"), true);
   assert.equal(piece.flush().byteLength, Piece.BLOCK_LENGTH);
+});
+
+test("server torrent client disables untrusted web seeds", async () => {
+  const client = streams.getClient();
+  assert.equal(client.enableWebSeeds, false);
+  await new Promise((resolve, reject) => {
+    client.destroy((error) => error ? reject(error) : resolve());
+  });
 });
 
 test("optional database drivers expose the ESM imports expected by the adapter", async () => {

@@ -80,3 +80,9 @@ test('database pools use conservative defaults and allow explicit sizing', () =>
   });
   assert.deepEqual(tuned.database.pool, { min: 2, max: 6, queueLimit: 12 });
 });
+
+test('trust proxy is opt-in and never accepts true as an unrestricted setting', () => {
+  assert.equal(loadConfig().trustProxy, false);
+  assert.equal(loadConfig({ TRUST_PROXY: "true" }).trustProxy, false);
+  assert.deepEqual(loadConfig({ TRUST_PROXY: "loopback, uniquelocal" }).trustProxy, ["loopback", "uniquelocal"]);
+});

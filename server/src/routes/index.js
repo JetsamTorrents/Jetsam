@@ -36,7 +36,7 @@ export default function registerRoutes(app, context) {
     "recommendIds", "requireAuth", "resolvePublicItemKey", "streamToken", "streams",
   ]));
   registerSocialRoutes(app, dependencies(context, [
-    "PARTY_HOST_TIMEOUT", "areFriends", "catalog", "crypto", "customSources", "db",
+    "PARTY_HOST_TIMEOUT", "areFriends", "catalog", "crypto", "customSources", "db", "getSetting",
     "filterKidsRows", "kidsModeGuard", "kidsModeAllowsPublicId", "logActivity",
     "normalizePartyCode", "partyBroadcast", "partyEnd", "partyGet", "partyJoin",
     "partyPayload", "partyPostSystem", "partyPromote", "partyTouch", "partyViewer",

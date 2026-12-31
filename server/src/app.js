@@ -20,7 +20,27 @@ import registerRoutes from "./routes/index.js";
 
 function createApp(db) {
   const app = express();
+  app.set("trust proxy", config.trustProxy);
   const IMG_DIR = config.paths.images;
+
+  app.use((req, res, next) => {
+    res.setHeader("Referrer-Policy", "no-referrer");
+    next();
+  });
+
+  app.use((req, res, next) => {
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return next();
+    const origin = String(req.headers.origin || "").trim();
+    const referer = String(req.headers.referer || "").trim();
+    const source = origin || (referer ? (() => { try { return new URL(referer).origin; } catch (_) { return ""; } })() : "");
+    if (!source) return next();
+    const allowed = new Set([new URL(config.publicUrl).origin, ...config.corsOrigins]);
+    let sameOrigin = "";
+    try { sameOrigin = new URL(`${req.protocol}://${req.get("host")}`).origin; } catch (_) {}
+    if (sameOrigin) allowed.add(sameOrigin);
+    if (!allowed.has(source)) return res.status(403).json({ error: "Cross-origin request rejected" });
+    next();
+  });
 
   const publicCatalog = createPublicCatalogService({ db, catalog });
   const {

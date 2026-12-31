@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+import { safeFetchHttp } from "../utils/networkSafety.js";
 
 function sha256(value) {
   return crypto.createHash("sha256").update(String(value)).digest("hex");
@@ -356,6 +357,7 @@ export default function registerCatalogRoutes(app, context) {
   // in-memory cache lost everything on restart and served full-size originals.
   const IMAGE_MAX_AGE = 86400;
   const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+  const IMAGE_MAX_IN_FLIGHT = 16;
   const imageInFlight = new Map();
   let imageMissCount = 0;
   try { fs.mkdirSync(IMG_DIR, { recursive: true }); } catch (_) {}
@@ -449,11 +451,28 @@ export default function registerCatalogRoutes(app, context) {
     } catch (_) { return null; }
   }
   async function fetchAndStoreImage(key, url, imageKind) {
-    const r = await fetch(url, { headers: { "User-Agent": "Jetsam/1.0", Accept: "image/*" }, redirect: "follow" });
-    if (!r.ok) throw new Error("upstream " + r.status);
-    const upType = (r.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const r = await safeFetchHttp(url, {
+      headers: { "User-Agent": "Jetsam/1.0", Accept: "image/*" },
+      timeoutMs: 15000,
+    });
+    if (!r.statusCode || r.statusCode < 200 || r.statusCode >= 300) throw new Error("upstream " + r.statusCode);
+    const upType = String(r.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
     if (!upType.startsWith("image/")) throw new Error("upstream did not return an image");
-    const buf = Buffer.from(await r.arrayBuffer());
+    const chunks = [];
+    let received = 0;
+    const buf = await new Promise((resolve, reject) => {
+      r.on("data", (chunk) => {
+        received += chunk.length;
+        if (received > IMAGE_MAX_BYTES) {
+          r.destroy();
+          reject(new Error("image too large"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      r.on("end", () => resolve(Buffer.concat(chunks)));
+      r.on("error", reject);
+    });
     if (buf.byteLength > IMAGE_MAX_BYTES) throw new Error("image too large");
     const compressed = await compressImage(buf, imageKind);
     const finalBuf = compressed || buf;
@@ -520,6 +539,7 @@ export default function registerCatalogRoutes(app, context) {
     }
     let pending = imageInFlight.get(key);
     if (!pending) {
+      if (imageInFlight.size >= IMAGE_MAX_IN_FLIGHT) return res.status(503).json({ error: "image service busy" });
       pending = (async () => {
         const row = await db.prepare("SELECT poster, meta FROM catalog_cache WHERE public_id=?").get(publicId);
         let url = imageKind === "poster" && row && row.poster ? String(row.poster) : "";

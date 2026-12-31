@@ -2,6 +2,8 @@
 
 import crypto from "node:crypto";
 
+const MAX_RATE_LIMIT_KEYS = 10000;
+const RATE_MAP_PRUNE_INTERVAL_MS = 1000;
 
 const RATE_LIMIT_SCRIPT = [
   "local now = tonumber(ARGV[1])",
@@ -23,6 +25,7 @@ class Cache {
   constructor() {
     this.client = null;
     this.rateMap = new Map();
+    this.lastRateMapPrune = 0;
   }
 
   setClient(client) {
@@ -55,19 +58,23 @@ class Cache {
     }
 
     const recent = (this.rateMap.get(key) || []).filter((timestamp) => now - timestamp < windowMs);
+    if (!this.rateMap.has(key) && this.rateMap.size >= MAX_RATE_LIMIT_KEYS) {
+      if (now - this.lastRateMapPrune >= RATE_MAP_PRUNE_INTERVAL_MS) {
+        this.lastRateMapPrune = now;
+        for (const [entry, timestamps] of this.rateMap) {
+          if (!timestamps.length || now - timestamps[timestamps.length - 1] >= windowMs) {
+            this.rateMap.delete(entry);
+          }
+        }
+      }
+      if (this.rateMap.size >= MAX_RATE_LIMIT_KEYS) return false;
+    }
     if (recent.length >= max) {
       this.rateMap.set(key, recent);
       return false;
     }
     recent.push(now);
     this.rateMap.set(key, recent);
-    if (this.rateMap.size > 10000) {
-      for (const [entry, timestamps] of this.rateMap) {
-        if (!timestamps.length || now - timestamps[timestamps.length - 1] >= windowMs) {
-          this.rateMap.delete(entry);
-        }
-      }
-    }
     return true;
   }
 

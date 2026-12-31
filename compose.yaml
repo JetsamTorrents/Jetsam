@@ -10,6 +10,7 @@ services:
       PORT: 8787
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      TRUST_PROXY: ${TRUST_PROXY:-}
       JETSAM_DATA_DIR: data
       JETSAM_TMP_DIR: tmp
       JETSAM_SESSION_DIR: /app/tmp/sessions

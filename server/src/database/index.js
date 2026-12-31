@@ -298,7 +298,6 @@ async function initialize() {
     "value TEXT PRIMARY KEY, reason TEXT, created_by INTEGER, created_at INTEGER NOT NULL, expires_at INTEGER);" +
     "CREATE TABLE IF NOT EXISTS site_settings(key TEXT PRIMARY KEY, value TEXT);"
   );
-  await db.prepare("UPDATE users SET is_admin=1 WHERE lower(username)='thempguy'").run();
 
   await ensureColumn("stream_sessions", "position", "REAL NOT NULL DEFAULT 0");
   await ensureColumn("stream_sessions", "duration", "REAL NOT NULL DEFAULT 0");

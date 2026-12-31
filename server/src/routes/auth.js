@@ -29,6 +29,15 @@ app.post("/api/auth/login", requireHttpsForAuth, async (req, res) => {
   if (!user || !verifyPassword(password, user.pass_hash)) return res.status(401).json({ error: "Invalid credentials" });
   if (isBannedUser(user)) return res.status(403).json({ error: "This account is suspended", bannedUntil: user.banned_until, banReason: user.ban_reason || "" });
   if (user.totp_enabled && user.totp_secret) {
+    const now = Date.now();
+    for (const [key, entry] of loginChallenges) {
+      if (entry.expiresAt <= now) loginChallenges.delete(key);
+    }
+    while (loginChallenges.size >= 1000) {
+      const oldest = [...loginChallenges.entries()].sort((a, b) => a[1].expiresAt - b[1].expiresAt)[0];
+      if (!oldest) break;
+      loginChallenges.delete(oldest[0]);
+    }
     const challenge = crypto.randomBytes(32).toString("base64url");
     loginChallenges.set(challenge, { userId: user.id, expiresAt: Date.now() + 10 * 60000, attempts: 0 });
     return res.json({ requires2fa: true, challenge });

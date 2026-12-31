@@ -5,7 +5,7 @@ export default function registerKidsModeRoutes(app, context) {
   const COOKIE_AGE = 31536000;
 
   function cookieOptions(req, age) {
-    const secure = (req.headers["x-forwarded-proto"] || req.protocol || "http").startsWith("https");
+    const secure = req.secure || req.protocol === "https";
     return `Path=/; Max-Age=${age}; SameSite=Lax; HttpOnly${secure ? "; Secure" : ""}`;
   }
   function setGuestPreference(req, res, enabled) {

@@ -11,12 +11,14 @@ import { selectCodecProfile } from "./stream/codecProfile.js";
 import { createTorrentFileServer } from "./stream/torrentHttpServer.js";
 import WebTorrent from "webtorrent";
 import Piece from "torrent-piece";
+import { createSafeWebSeedConnection, prepareSafeTorrentInput } from "./stream/webSeeds.js";
 
 
 const TMP_ROOT = config.paths.sessions;
 let MAX_ENCODES = 1;
 let MAX_SESSIONS = 2;
 const SEG_TIME = 2;
+const STREAM_TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_SEGMENT_BYTES = 48 * 1024 * 1024;
 const KEEP_BEHIND_SEGMENTS = 6;
 // Must cover everything hls.js can ask for ahead of a heartbeat. When this is
@@ -30,7 +32,8 @@ let activeGenerations = 0;
 const runtime = new Map();
 
 function getClient() {
-  if (!client) client = new WebTorrent({ maxConns: 24, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0 });
+  // Native URL-list fetching bypasses the pinned HTTP client; safe web seeds are attached manually.
+  if (!client) client = new WebTorrent({ maxConns: 24, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0, webSeeds: false });
   return client;
 }
 function httpErr(status, msg) { const e = new Error(msg); e.status = status; return e; }
@@ -584,10 +587,13 @@ async function setDuration(db, rt, duration) {
 
 async function createStream(
   db,
-  { magnet, torrentBuffer, title, userId, itemKey = null, startPosition = 0, durationSec = 0, wantedEpisode = 0, wantedSeason = 0, clientCapabilities = null }
+  { magnet, torrentBuffer, webSeeds = [], title, userId, itemKey = null, startPosition = 0, durationSec = 0, wantedEpisode = 0, wantedSeason = 0, clientCapabilities = null }
 ) {
   if (!magnet && !torrentBuffer) throw httpErr(400, "magnet or torrent file required");
-  if (magnet && !/^magnet:\?xt=urn:btih:/i.test(String(magnet).trim())) throw httpErr(400, "invalid magnet link");
+  const preparedInput = await prepareSafeTorrentInput({ magnet, torrentBuffer, webSeeds });
+  magnet = preparedInput.magnet;
+  torrentBuffer = preparedInput.torrentBuffer;
+  webSeeds = preparedInput.webSeeds;
   if (runtime.size >= MAX_SESSIONS) {
     // Free a slot instead of 429ing a refresh. A page refresh leaves the old
     // stream lingering until the 30s sweep, so two refreshes used to fill
@@ -646,6 +652,7 @@ async function createStream(
     ivHex,
     token,
     userId: userId || null,
+    webSeeds,
     torrent: null,
     wantedEpisode: Number(wantedEpisode) || 0,
     wantedSeason: Number(wantedSeason) || 0,
@@ -733,6 +740,13 @@ async function createStream(
     clearTimeout(metaTimer);
     if (rt.destroyed || torrent.destroyed) return;
     try {
+      for (const webSeed of webSeeds) {
+        try {
+          torrent.addWebSeed(createSafeWebSeedConnection(webSeed, torrent));
+        } catch (error) {
+          console.warn("Could not attach validated web seed:", error && error.message ? error.message : error);
+        }
+      }
       try { torrent.deselect(0, Math.max(0, torrent.pieces.length - 1), false); } catch (_) {}
       // Multi-episode packs: pick the file for the requested episode when
       // the torrent carries one; otherwise fall back to the largest file.
@@ -784,6 +798,7 @@ async function validateToken(db, id, token) {
   if (!id || !token) return null;
   const row = await db.prepare("SELECT * FROM stream_sessions WHERE id=?").get(id);
   if (!row || row.status === "ended") return null;
+  if (Date.now() - Number(row.created_at || 0) > STREAM_TOKEN_TTL_MS) return null;
   if (sha256(token) !== row.token_hash) return null;
   return row;
 }
@@ -1234,6 +1249,7 @@ export default {
   ensureLegacyChunk,
   legacyChunkInfo,
   runtime,
+  getClient,
   TMP_ROOT,
   SEG_TIME,
   BoundedChunkStore,

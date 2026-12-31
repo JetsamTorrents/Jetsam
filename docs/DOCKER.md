@@ -52,6 +52,19 @@ For an externally managed Redis cache, set `JETSAM_CACHE_PROVIDER=redis` and `JE
 
 The server image includes FFmpeg and SQLite command-line tools. Automatic FFmpeg downloads are disabled in the container.
 
+## Administrator access
+
+An account name does not grant administrator privileges. To bootstrap a new SQLite installation, first register the intended account, inspect its user ID, then promote it through the database:
+
+```bash
+docker compose exec server sqlite3 /app/data/jetsam.db 'SELECT id, username FROM users;'
+docker compose exec server sqlite3 /app/data/jetsam.db 'UPDATE users SET is_admin=1 WHERE id=<USER_ID>;'
+```
+
+For an externally managed database, run the equivalent update through its trusted administrative connection. Existing administrator flags are preserved across upgrades.
+
+Custom torrent uploads require a signed-in account. Administrators can disable custom-torrent creation and playback from the Admin settings page; the switch applies to uploads, direct torrent playback, and existing custom sources. Public HTTP(S) web seeds remain enabled only through DNS-pinned requests with redirect and byte-range validation.
+
 ## Updates
 
 ```bash
@@ -65,5 +78,7 @@ The database and cache volumes are not replaced by rebuilding the images. Take a
 ## Reverse proxy
 
 Terminate HTTPS at a trusted reverse proxy and forward traffic to the loopback-bound web port. Preserve the `Upgrade` and `Connection` headers for WebSockets and allow long-lived API responses. Set `PUBLIC_URL` and `CORS_ORIGINS` to the HTTPS origin users visit.
+
+The backend does not trust forwarded headers by default. Set `TRUST_PROXY` to the exact IPs of trusted proxies, or to a CIDR used only by a dedicated proxy network, so client IPs and IP-based limits are resolved correctly. Do not use `true` or broad private-network ranges; pin proxy addresses or use an isolated subnet when container IPs are dynamic.
 
 Do not publish the backend port directly. The Compose network keeps it available only to the frontend container and other explicitly attached services.

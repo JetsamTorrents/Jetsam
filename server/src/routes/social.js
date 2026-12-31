@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 export default function registerSocialRoutes(app, context) {
-  const { PARTY_HOST_TIMEOUT, areFriends, catalog, crypto, customSources, db, filterKidsRows, kidsModeGuard, kidsModeAllowsPublicId, logActivity, normalizePartyCode, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, rateLimit, requireAuth, resolvePublicItemKey, suggestionRow } = context;
+  const { PARTY_HOST_TIMEOUT, areFriends, catalog, crypto, customSources, db, filterKidsRows, getSetting, kidsModeGuard, kidsModeAllowsPublicId, logActivity, normalizePartyCode, partyBroadcast, partyEnd, partyGet, partyJoin, partyPayload, partyPostSystem, partyPromote, partyTouch, partyViewer, publicFriend, rateLimit, requireAuth, resolvePublicItemKey, suggestionRow } = context;
 
   async function partyAllowed(req, party) {
     if (!req.kidsModeEnabled) return true;
@@ -193,9 +193,13 @@ app.post("/api/party", requireAuth, kidsModeGuard, async (req, res) => {
   let magnetToStore = null;
   let resolvedMagnet = "";
   if (customId) {
+    if ((await getSetting("custom_torrents_open", "1")) !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
     let c = null;
     try { c = customSources.get(customId); } catch (_) {}
     if (!c) return res.status(404).json({ error: "custom source expired" });
+    if (c.ownerId != null && c.ownerId !== req.user.id && !req.user.is_admin) {
+      return res.status(403).json({ error: "Not authorized to use this custom source" });
+    }
     c.lastUsed = Date.now();
     magnetToStore = c.magnet || null;
     resolvedMagnet = c.magnet || "";

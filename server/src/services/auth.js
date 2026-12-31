@@ -86,7 +86,7 @@ function createAuthService({ db, parseCookies, getSetting }) {
   }
   // Pending second-factor challenges after correct password, before session.
   const loginChallenges = new Map();
-  function publicUser(u) { return u ? { id: u.id, username: u.username, email: u.email, createdAt: u.created_at, isAdmin: !!u.is_admin || String(u.username || "").toLowerCase() === "thempguy" } : null; }
+  function publicUser(u) { return u ? { id: u.id, username: u.username, email: u.email, createdAt: u.created_at, isAdmin: !!u.is_admin } : null; }
   
   // The browser never receives internal catalog keys, upstream source names,
   // upstream ids, or upstream poster URLs. It only receives an opaque public
@@ -102,7 +102,7 @@ function createAuthService({ db, parseCookies, getSetting }) {
     return row;
   }
   function isBannedUser(u) { return !!u && u.banned_until != null && Number(u.banned_until) > Date.now(); }
-  function isAdminUser(u) { return !!u && (!!u.is_admin || String(u.username || "").toLowerCase() === "thempguy"); }
+  function isAdminUser(u) { return !!u && !!u.is_admin; }
   async function sessionDays() {
     const d = parseInt(await getSetting("session_days", "30"), 10);
     return Number.isFinite(d) ? Math.min(365, Math.max(1, d)) : 30;
@@ -137,11 +137,11 @@ function createAuthService({ db, parseCookies, getSetting }) {
   }
   
   async function setSessionCookie(req, res, token) {
-    const secure = req.secure || req.headers["x-forwarded-proto"] === "https" || String(req.headers.host || "").includes("jetsam.of.to");
+    const secure = req.secure || req.protocol === "https";
     res.setHeader("Set-Cookie", `jetsam_session=${encodeURIComponent(token)}; HttpOnly; Path=/; Max-Age=${(await sessionDays()) * 86400}; SameSite=Lax${secure ? "; Secure" : ""}`);
   }
   function clearSessionCookie(req, res) {
-    const secure = req.secure || req.headers["x-forwarded-proto"] === "https";
+    const secure = req.secure || req.protocol === "https";
     res.setHeader("Set-Cookie", `jetsam_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax${secure ? "; Secure" : ""}`);
   }
   async function makeSession(req, userId) {
@@ -174,7 +174,7 @@ function createAuthService({ db, parseCookies, getSetting }) {
   
   // Block auth writes and me on plain HTTP — only allow HTTPS for account actions.
   function isRequestHttps(req) {
-    return (req.headers["x-forwarded-proto"] || req.protocol || "http").startsWith("https");
+    return req.protocol === "https";
   }
   function requireHttpsForAuth(req, res, next) {
     if (!isRequestHttps(req)) return res.status(403).json({ error: "Auth requires HTTPS. Please use the secure version." });

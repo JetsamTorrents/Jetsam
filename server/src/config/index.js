@@ -38,6 +38,11 @@ const corsOrigins = (process.env.CORS_ORIGINS
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+const trustProxyRaw = String(process.env.TRUST_PROXY || "").trim();
+const trustProxy = trustProxyRaw && !/^(true|false)$/i.test(trustProxyRaw)
+  ? trustProxyRaw.split(",").map((value) => value.trim()).filter(Boolean)
+  : false;
+
 export default {
   server: {
     host: process.env.HOST || '127.0.0.1',
@@ -46,6 +51,7 @@ export default {
   publicUrl: (process.env.PUBLIC_URL || 'https://jetsam.of.to').replace(/\/+$/, ''),
   database: loadDatabaseConfig(),
   corsOrigins,
+  trustProxy,
   paths: {
     projectRoot,
     serverRoot,

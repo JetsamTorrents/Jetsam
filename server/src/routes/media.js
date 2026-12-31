@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
-import crypto from "node:crypto";
 import express from "express";
-import customSources from "../services/customSources.js";
+import customSources, { putCustomSource } from "../services/customSources.js";
+import fs from "node:fs";
+import path from "node:path";
 import { spawn } from "node:child_process";
-import parseTorrent from "parse-torrent";
+import { prepareSafeTorrentInput } from "../services/stream/webSeeds.js";
 
 export default function registerMediaRoutes(app, context) {
   const {
@@ -37,58 +38,66 @@ export default function registerMediaRoutes(app, context) {
   }, 5 * 60 * 1000);
   if (customSweeper.unref) customSweeper.unref();
   
-  function customPut({ magnet, torrentBuffer, title, kind }) {
-    const id = crypto.randomBytes(12).toString("hex");
+  function customPut({ magnet, torrentBuffer, webSeeds = [], title, kind, ownerId }) {
     const name = String(title || "").trim();
-    customSources.set(id, {
-      id,
+    return putCustomSource({
       magnet: magnet ? String(magnet).trim() : "",
       torrentBuffer: torrentBuffer && torrentBuffer.length ? torrentBuffer : null,
+      webSeeds,
       title: name || "Custom torrent",
       kind: kind || "movie",
+      ownerId,
       createdAt: Date.now(),
       lastUsed: Date.now(),
     });
-    return customSources.get(id);
   }
   function customPublic(c) {
     return { id: c.id, title: c.title, kind: c.kind };
   }
   
-  app.post("/api/custom", optionalAuth, kidsModeGuard, async (req, res) => {
+  app.post("/api/custom", requireAuth, kidsModeGuard, async (req, res) => {
     if (req.kidsModeEnabled) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
     if ((await getSetting("custom_torrents_open", "1")) !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
-    if (!(await rateLimit("custom:" + req.ip, 12, 60000))) return res.status(429).json({ error: "Too many custom torrents" });
+    if (!(await rateLimit("custom:u" + req.user.id, 12, 60000))) return res.status(429).json({ error: "Too many custom torrents" });
     const magnet = String((req.body || {}).magnet || "").trim();
-    if (!/^magnet:\?xt=urn:btih:[a-z0-9]{32,40}/i.test(magnet)) return res.status(400).json({ error: "invalid magnet link" });
     try {
-      const c = customPut({ magnet, title: req.body.title, kind: req.body.kind });
+      const prepared = await prepareSafeTorrentInput({ magnet });
+      const c = customPut({ ...prepared, title: req.body.title, kind: req.body.kind, ownerId: req.user.id });
       res.status(201).json({ source: customPublic(c) });
-    } catch (e) { res.status(500).json({ error: "could not accept torrent" }); }
+    } catch (e) { res.status(e.status || 400).json({ error: e.message || "could not accept torrent" }); }
   });
-  app.post("/api/custom/torrent", optionalAuth, kidsModeGuard, express.raw({ type: "*/*", limit: "10mb" }), async (req, res) => {
+  app.post("/api/custom/torrent", requireAuth, kidsModeGuard, express.raw({ type: "*/*", limit: "10mb" }), async (req, res) => {
     if (req.kidsModeEnabled) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
     if ((await getSetting("custom_torrents_open", "1")) !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
-    if (!(await rateLimit("custom:" + req.ip, 12, 60000))) return res.status(429).json({ error: "Too many custom torrents" });
+    if (!(await rateLimit("custom:u" + req.user.id, 12, 60000))) return res.status(429).json({ error: "Too many custom torrents" });
     const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     if (!buf.length) return res.status(400).json({ error: "empty torrent file" });
     try {
-      const parsed = await parseTorrent(buf);
-      if (!parsed || !parsed.infoHash) return res.status(400).json({ error: "not a torrent file" });
-      const title = req.query.title ? String(req.query.title).slice(0, 200) : (parsed.name || "Custom torrent");
-      const c = customPut({ torrentBuffer: buf, title, kind: req.query.kind });
+      const prepared = await prepareSafeTorrentInput({ torrentBuffer: buf });
+      const title = req.query.title ? String(req.query.title).slice(0, 200) : (prepared.name || "Custom torrent");
+      const c = customPut({ ...prepared, title, kind: req.query.kind, ownerId: req.user.id });
       res.status(201).json({ source: customPublic(c) });
-    } catch (e) { res.status(400).json({ error: "not a torrent file" }); }
+    } catch (e) { res.status(e.status || 400).json({ error: e.message || "not a torrent file" }); }
   });
-  app.get("/api/custom/:id", kidsModeGuard, (req, res) => {
+  app.get("/api/custom/:id", requireAuth, kidsModeGuard, async (req, res) => {
     if (req.kidsModeEnabled) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
+    if ((await getSetting("custom_torrents_open", "1")) !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
     const c = customSources.get(String(req.params.id || ""));
     if (!c) return res.status(404).json({ error: "custom source expired" });
+    if (c.ownerId != null && c.ownerId !== req.user.id && !req.user.is_admin) {
+      return res.status(403).json({ error: "Not authorized to use this custom source" });
+    }
     c.lastUsed = Date.now();
     res.json({ source: customPublic(c) });
   });
-  app.delete("/api/custom/:id", (req, res) => {
-    customSources.delete(String(req.params.id || ""));
+  app.delete("/api/custom/:id", requireAuth, (req, res) => {
+    const id = String(req.params.id || "");
+    const c = customSources.get(id);
+    if (!c) return res.status(404).json({ error: "custom source expired" });
+    if (c.ownerId != null && c.ownerId !== req.user.id && !req.user.is_admin) {
+      return res.status(403).json({ error: "Not authorized to delete this custom source" });
+    }
+    customSources.delete(id);
     res.json({ ok: true });
   });
   
@@ -99,6 +108,8 @@ export default function registerMediaRoutes(app, context) {
   // long-term. This replaces the fragile YouTube iframe embed (Error 153).
   const TRAILER_DIR = config.paths.trailers;
   const trailerJobs = new Map();
+  const MAX_TRAILER_JOBS = 200;
+  const MAX_ACTIVE_TRAILER_JOBS = 4;
   try { fs.mkdirSync(TRAILER_DIR, { recursive: true }); } catch (_) {}
   function trailerFilePath(id) {
     for (const ext of ["mp4", "webm", "mkv"]) {
@@ -131,7 +142,16 @@ export default function registerMediaRoutes(app, context) {
   const trailerSweeper = setInterval(sweepTrailers, 10 * 60000);
   if (trailerSweeper.unref) trailerSweeper.unref();
   function startTrailerJob(id) {
-    if (trailerJobs.has(id)) return;
+    if (trailerJobs.has(id)) return true;
+    const activeJobs = [...trailerJobs.values()].filter((job) => job.status === "downloading").length;
+    if (activeJobs >= MAX_ACTIVE_TRAILER_JOBS) return false;
+    if (trailerJobs.size >= MAX_TRAILER_JOBS) {
+      for (const [jobId, job] of trailerJobs) {
+        if (job.status !== "downloading") trailerJobs.delete(jobId);
+        if (trailerJobs.size < MAX_TRAILER_JOBS) break;
+      }
+    }
+    if (trailerJobs.size >= MAX_TRAILER_JOBS) return false;
     const job = { status: "downloading", startedAt: Date.now(), error: null };
     trailerJobs.set(id, job);
     try {
@@ -148,21 +168,23 @@ export default function registerMediaRoutes(app, context) {
       child.on("error", () => {
         clearTimeout(killTimer);
         job.status = "error"; job.error = "could not load trailer";
-        setTimeout(() => trailerJobs.delete(id), 60000);
+        setTimeout(() => { if (trailerJobs.get(id) === job) trailerJobs.delete(id); }, 60000);
       });
       child.on("close", (code) => {
         clearTimeout(killTimer);
         if (code === 0 && trailerFilePath(id)) {
           job.status = "ready";
-          setTimeout(() => trailerJobs.delete(id), 10 * 60000);
+          setTimeout(() => { if (trailerJobs.get(id) === job) trailerJobs.delete(id); }, 10 * 60000);
         } else {
           job.status = "error"; job.error = "could not load trailer";
-          setTimeout(() => trailerJobs.delete(id), 60000);
+          setTimeout(() => { if (trailerJobs.get(id) === job) trailerJobs.delete(id); }, 60000);
         }
       });
     } catch (_) {
       job.status = "error"; job.error = "could not load trailer";
+      setTimeout(() => { if (trailerJobs.get(id) === job) trailerJobs.delete(id); }, 60000);
     }
+    return true;
   }
   app.post("/api/trailer", optionalAuth, kidsModeGuard, async (req, res) => {
     if ((await getSetting("trailers_open", "1")) !== "1") return res.status(403).json({ error: "Trailers are disabled" });
@@ -174,7 +196,7 @@ export default function registerMediaRoutes(app, context) {
     const publicId = String((req.body || {}).publicId || "");
     if (req.kidsModeEnabled && !(await isKidsSafeTrailer(publicId, id))) return res.status(403).json({ error: "Trailer unavailable in Kids Mode" });
     if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file${publicId ? `?publicId=${encodeURIComponent(publicId)}` : ""}` });
-    startTrailerJob(id);
+    if (!startTrailerJob(id)) return res.status(503).json({ error: "Trailer service is busy" });
     res.status(202).json({ id, status: "downloading" });
   });
   app.get("/api/trailer/:id/status", kidsModeGuard, async (req, res) => {
@@ -202,6 +224,9 @@ export default function registerMediaRoutes(app, context) {
     const streamItemKey = requestedKey.includes(":")
       ? (await catalog.resolveKeyToPublicId(db, requestedKey)) || ""
       : requestedKey;
+    const customId = String((req.body || {}).customId || "").trim();
+    if (customId && !req.user) return res.status(401).json({ error: "Login required" });
+    if (customId && (await getSetting("custom_torrents_open", "1")) !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
     const sk = streamRateKey(req);
     if (req.kidsModeEnabled && (String((req.body || {}).customId || "").trim() || !streamItemKey || !(await isKidsSafePublicId(streamItemKey)))) return res.status(403).json({ error: "This title is not available in Kids Mode" });
     if (!(await rateLimit(sk, 25, 60000))) { res.setHeader("Retry-After", String(await retryAfterSec(sk, 60000))); return res.status(429).json({ error: "Too many stream starts" }); }
@@ -215,13 +240,17 @@ export default function registerMediaRoutes(app, context) {
       let wantedEpisode = 0;
       let wantedSeason = 0;
       let title = String(req.body.title || "").trim();
-      const customId = String(req.body.customId || "").trim();
+      let webSeeds = [];
       if (customId) {
         const c = customSources.get(customId);
         if (!c) return res.status(404).json({ error: "custom source expired" });
+        if (c.ownerId != null && c.ownerId !== req.user.id && !req.user.is_admin) {
+          return res.status(403).json({ error: "Not authorized to use this custom source" });
+        }
         c.lastUsed = Date.now();
         magnet = c.magnet || "";
         torrentBuffer = c.torrentBuffer || null;
+        webSeeds = c.webSeeds || [];
         if (!title) title = c.title;
       }
       if (!magnet && !torrentBuffer) {
@@ -240,6 +269,7 @@ export default function registerMediaRoutes(app, context) {
       const s = await streams.createStream(db, {
         magnet: magnet || undefined,
         torrentBuffer: torrentBuffer || undefined,
+        webSeeds,
         title,
         userId: req.user ? req.user.id : null,
         itemKey: streamItemKey || null,
@@ -261,8 +291,9 @@ export default function registerMediaRoutes(app, context) {
       });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
-  app.post("/api/stream/torrent", optionalAuth, kidsModeGuard, express.raw({ type: "*/*", limit: "5mb" }), async (req, res) => {
+  app.post("/api/stream/torrent", requireAuth, kidsModeGuard, express.raw({ type: "*/*", limit: "5mb" }), async (req, res) => {
     if (req.kidsModeEnabled) return res.status(403).json({ error: "Custom torrents are unavailable in Kids Mode" });
+    if ((await getSetting("custom_torrents_open", "1")) !== "1") return res.status(403).json({ error: "Custom torrents are disabled" });
     const sk = streamRateKey(req);
     if (!(await rateLimit(sk, 25, 60000))) { res.setHeader("Retry-After", String(await retryAfterSec(sk, 60000))); return res.status(429).json({ error: "Too many stream starts" }); }
     try {
@@ -271,7 +302,7 @@ export default function registerMediaRoutes(app, context) {
       const s = await streams.createStream(db, {
         torrentBuffer: req.body,
         title: req.query.title || "Uploaded torrent",
-        userId: req.user ? req.user.id : null,
+        userId: req.user.id,
         startPosition,
         durationSec,
       });
@@ -408,7 +439,7 @@ export default function registerMediaRoutes(app, context) {
   
   // ---------------------------------------------------------------------------
   // Admin panel API. Every route requires an admin session over HTTPS.
-  // THEMPGUY is the founding admin (users.is_admin, username fallback).
+  // Admin access is controlled by the database-backed users.is_admin flag.
   const adminGuards = [requireHttpsForAuth, requireAuth, requireAdmin];
   
 };
