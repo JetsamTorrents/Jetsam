@@ -128,6 +128,10 @@ test("administrator privilege is database-backed, not username-backed", () => {
   assert.equal(auth.publicUser({ id: 1, username: "thempguy", is_admin: 0 }).isAdmin, false);
   assert.equal(auth.isAdminUser({ id: 1, username: "thempguy", is_admin: 1 }), true);
   assert.equal(auth.isAdminUser({ id: 2, username: "someone-else", is_admin: 0 }), false);
+  const recoveryCodes = auth.makeRecoveryCodes();
+  assert.equal(recoveryCodes.length, 8);
+  assert.ok(recoveryCodes.every((code) => /^(?:[A-F0-9]{4}-){5}[A-F0-9]{4}$/.test(code)));
+  assert.equal(new Set(recoveryCodes).size, recoveryCodes.length);
 });
 
 test("stream tokens expire after six hours", async () => {

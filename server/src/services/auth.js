@@ -64,8 +64,8 @@ function createAuthService({ db, parseCookies, getSetting }) {
   function makeRecoveryCodes() {
     const codes = [];
     for (let i = 0; i < 8; i++) {
-      const hex = crypto.randomBytes(4).toString("hex").toUpperCase();
-      codes.push(hex.slice(0, 4) + "-" + hex.slice(4));
+      const hex = crypto.randomBytes(12).toString("hex").toUpperCase();
+      codes.push(hex.match(/.{4}/g).join("-"));
     }
     return codes;
   }
