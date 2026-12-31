@@ -21,10 +21,10 @@ function create1337xProvider({ fetchJson, fetchText, magnetFromHash, hashFromMag
     const magnet = t.magnet || magnetFromHash(hashFromMagnet(t.magnet), t.title);
     const hash = hashFromMagnet(magnet);
     const sizeBytes = t.size ? `${(Number(t.size) / 1073741824).toFixed(2)} GB` : "";
-    
+
     // Quality from API field only - NO text matching
     const quality = t.quality || "";
-    
+
     // Determine kind based on category
     let kind = "movie";
     if (t.category && String(t.category).toLowerCase().includes("tv")) {
@@ -32,7 +32,7 @@ function create1337xProvider({ fetchJson, fetchText, magnetFromHash, hashFromMag
     } else if (t.category && String(t.category).toLowerCase().includes("anime")) {
       kind = "anime";
     }
-    
+
     return {
       key: `${kind}:1337x:${hash || t.id}`,
       kind,
@@ -61,7 +61,7 @@ function create1337xProvider({ fetchJson, fetchText, magnetFromHash, hashFromMag
     const cacheKey = `1337x-search:${query}:${category}:${page}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const categories = {
         "movies": "Movies",
@@ -74,7 +74,7 @@ function create1337xProvider({ fetchJson, fetchText, magnetFromHash, hashFromMag
         "all": "All"
       };
       const cat = categories[category] || "All";
-      
+
       // Try each domain until one works
       for (const domain of DOMAINS) {
         try {
@@ -88,15 +88,15 @@ function create1337xProvider({ fetchJson, fetchText, magnetFromHash, hashFromMag
           continue;
         }
       }
-      
+
       // Fallback: Try public API
       try {
         const apiUrl = `https://torrent-search-api.onrender.com/api/v1/search?site=1337x&query=${encodeURIComponent(query)}&page=${page}`;
         const data = await fetchJson(apiUrl, { timeout: 15000 });
-        
+
         const list = data?.results || data || [];
         const items = list.map(x1337Item).filter(Boolean);
-        
+
         cache.set(cacheKey, { at: Date.now(), value: items });
         return items;
       } catch (e) {

@@ -16,9 +16,9 @@ export function createBitsearchProvider({ fetchJson, fetchText, magnetFromHash, 
     try {
       const url = `${API_URL}/search?q=${encodeURIComponent(query)}&category=${category}&page=${page}&limit=${limit}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.data) return [];
-      
+
       return data.data.map(torrent => ({
         id: torrent.id,
         title: torrent.title,

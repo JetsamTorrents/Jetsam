@@ -14,11 +14,11 @@ function createTvdbProvider({ config, fetchJson }) {
 
   async function getAuthToken() {
     if (!API_KEY) return null;
-    
+
     const cacheKey = "tvdb-auth-token";
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.expiresAt < 0) return cached.token;
-    
+
     try {
       const url = `${API_BASE}/login`;
       const data = await fetchJson(url, {
@@ -32,10 +32,10 @@ function createTvdbProvider({ config, fetchJson }) {
           apikey: API_KEY,
         }),
       });
-      
+
       const token = data?.token;
       if (!token) return null;
-      
+
       // TVDB tokens expire after 24 hours
       cache.set(cacheKey, { token, expiresAt: Date.now() + 24 * 3600 * 1000 });
       return token;
@@ -46,14 +46,14 @@ function createTvdbProvider({ config, fetchJson }) {
 
   async function tvdbShowMeta(tvdbId, imdbId) {
     if (!tvdbId && !imdbId) return null;
-    
+
     const token = await getAuthToken();
     if (!token) return null;
-    
+
     const cacheKey = `tvdb-show:${tvdbId || imdbId}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       // Try by TVDB ID first
       let url;
@@ -65,7 +65,7 @@ function createTvdbProvider({ config, fetchJson }) {
       } else {
         return null;
       }
-      
+
       const data = await fetchJson(url, {
         timeout: 10000,
         headers: {
@@ -73,10 +73,10 @@ function createTvdbProvider({ config, fetchJson }) {
           "apikey": API_KEY,
         },
       });
-      
+
       const show = data?.data || data;
       if (!show) return null;
-      
+
       const meta = {
         tvdbId: show.id,
         imdbId: show.imdbId || null,
@@ -91,7 +91,7 @@ function createTvdbProvider({ config, fetchJson }) {
         status: show.status || null,
         network: show.network || null,
       };
-      
+
       cache.set(cacheKey, { at: Date.now(), value: meta });
       return meta;
     } catch (e) {
@@ -101,14 +101,14 @@ function createTvdbProvider({ config, fetchJson }) {
 
   async function tvdbEpisodeMeta(tvdbId, season, episode) {
     if (!tvdbId || !season || !episode) return null;
-    
+
     const token = await getAuthToken();
     if (!token) return null;
-    
+
     const cacheKey = `tvdb-episode:${tvdbId}:${season}:${episode}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const url = `${API_BASE}/episodes/${tvdbId}/season/${season}/episode/${episode}`;
       const data = await fetchJson(url, {
@@ -118,10 +118,10 @@ function createTvdbProvider({ config, fetchJson }) {
           "apikey": API_KEY,
         },
       });
-      
+
       const ep = data?.data || data;
       if (!ep) return null;
-      
+
       const meta = {
         tvdbId: ep.id,
         title: ep.name,
@@ -132,7 +132,7 @@ function createTvdbProvider({ config, fetchJson }) {
         rating: ep.rating != null && Number.isFinite(Number(ep.rating)) ? Number(ep.rating) : null,
         image: ep.image ? `https://www.thetvdb.com/banners/${ep.image}` : null,
       };
-      
+
       cache.set(cacheKey, { at: Date.now(), value: meta });
       return meta;
     } catch (e) {

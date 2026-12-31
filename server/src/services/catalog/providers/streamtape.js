@@ -9,7 +9,7 @@
 export function createStreamtapeProvider({ fetchJson, fetchText }) {
   const BASE_URL = 'https://streamtape.com';
   const API_URL = 'https://api.streamtape.com';
-  
+
   const QUALITY_MAP = {
     '4k': '4K',
     '2160p': '4K',
@@ -24,7 +24,7 @@ export function createStreamtapeProvider({ fetchJson, fetchText }) {
    */
   function extractQuality(item) {
     if (!item) return 'Unknown';
-    
+
     // Try quality field first
     if (item.quality) {
       const normalized = String(item.quality).toLowerCase();
@@ -32,7 +32,7 @@ export function createStreamtapeProvider({ fetchJson, fetchText }) {
         if (normalized.includes(key)) return value;
       }
     }
-    
+
     // Try resolution field
     if (item.resolution) {
       const res = String(item.resolution).toLowerCase();
@@ -40,7 +40,7 @@ export function createStreamtapeProvider({ fetchJson, fetchText }) {
         if (res.includes(key)) return value;
       }
     }
-    
+
     // Try height
     if (item.height) {
       const height = parseInt(item.height);
@@ -50,7 +50,7 @@ export function createStreamtapeProvider({ fetchJson, fetchText }) {
       if (height >= 480) return '480p';
       if (height >= 360) return '360p';
     }
-    
+
     return 'Unknown';
   }
 
@@ -61,9 +61,9 @@ export function createStreamtapeProvider({ fetchJson, fetchText }) {
     try {
       const url = `${BASE_URL}/api/torrent/search?query=${encodeURIComponent(query)}&page=${page}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.result || !data.result.videos) return [];
-      
+
       return data.result.videos.map(video => ({
         id: video.id || video.video_id,
         title: video.title,
@@ -88,12 +88,12 @@ export function createStreamtapeProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tmdb:${tmdbId}` : imdbId ? `imdb:${imdbId}` : '';
       if (!searchTerm) return [];
-      
+
       const url = `${BASE_URL}/api/torrent/search?query=${encodeURIComponent(searchTerm)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.result || !data.result.videos) return [];
-      
+
       return data.result.videos
         .filter(v => v.type === 'movie')
         .map(video => ({
@@ -120,12 +120,12 @@ export function createStreamtapeProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tmdb:${tmdbId}` : imdbId ? `imdb:${imdbId}` : '';
       if (!searchTerm) return [];
-      
+
       const url = `${BASE_URL}/api/torrent/search?query=${encodeURIComponent(searchTerm)}&season=${season}&episode=${episode}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.result || !data.result.videos) return [];
-      
+
       return data.result.videos
         .filter(v => v.type === 'series')
         .map(video => ({

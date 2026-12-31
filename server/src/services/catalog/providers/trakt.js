@@ -16,45 +16,45 @@ function createTraktProvider({ config, fetchJson }) {
     const apiKey = config.integrations.traktApiKey;
     const clientId = config.integrations.traktClientId;
     const clientSecret = config.integrations.traktClientSecret;
-    
+
     const headers = {
       "Content-Type": "application/json",
       "trakt-api-version": API_VERSION,
     };
-    
+
     if (apiKey) {
       headers["trakt-api-key"] = apiKey;
     }
-    
+
     if (clientId) {
       headers["trakt-client-id"] = clientId;
     }
-    
+
     if (clientSecret) {
       headers["trakt-client-secret"] = clientSecret;
     }
-    
+
     return headers;
   }
 
   async function traktMovieMeta(imdbId, tmdbId) {
     if (!imdbId && !tmdbId) return null;
-    
+
     const cacheKey = `trakt-movie:${imdbId || tmdbId}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const lookupId = imdbId ? `imdb:${imdbId}` : `tmdb:${tmdbId}`;
       const url = `${API_BASE}/search/${encodeURIComponent(lookupId)}?type=movie`;
-      const data = await fetchJson(url, { 
+      const data = await fetchJson(url, {
         timeout: 10000,
         headers: getHeaders()
       });
-      
+
       const movie = (data || [])[0];
       if (!movie || !movie.movie) return null;
-      
+
       const meta = {
         traktId: movie.movie.ids?.trakt,
         imdbId: movie.movie.ids?.imdb,
@@ -69,7 +69,7 @@ function createTraktProvider({ config, fetchJson }) {
         poster: movie.movie.images?.poster?.full || null,
         backdrop: movie.movie.images?.fanart?.full || null,
       };
-      
+
       cache.set(cacheKey, { at: Date.now(), value: meta });
       return meta;
     } catch (e) {
@@ -79,22 +79,22 @@ function createTraktProvider({ config, fetchJson }) {
 
   async function traktTvMeta(imdbId, tmdbId, tvdbId) {
     if (!imdbId && !tmdbId && !tvdbId) return null;
-    
+
     const cacheKey = `trakt-tv:${imdbId || tmdbId || tvdbId}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const lookupId = imdbId ? `imdb:${imdbId}` : tmdbId ? `tmdb:${tmdbId}` : `tvdb:${tvdbId}`;
       const url = `${API_BASE}/search/${encodeURIComponent(lookupId)}?type=show`;
-      const data = await fetchJson(url, { 
+      const data = await fetchJson(url, {
         timeout: 10000,
         headers: getHeaders()
       });
-      
+
       const show = (data || [])[0];
       if (!show || !show.show) return null;
-      
+
       const meta = {
         traktId: show.show.ids?.trakt,
         imdbId: show.show.ids?.imdb,
@@ -115,7 +115,7 @@ function createTraktProvider({ config, fetchJson }) {
           title: s.title,
         })) : [],
       };
-      
+
       cache.set(cacheKey, { at: Date.now(), value: meta });
       return meta;
     } catch (e) {

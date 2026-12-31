@@ -13,10 +13,10 @@ function createGlodlsProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
     const magnet = t.magnet || magnetFromHash(hashFromMagnet(t.magnet), t.title);
     const hash = hashFromMagnet(magnet);
     const sizeBytes = t.size_bytes ? `${(Number(t.size_bytes) / 1073741824).toFixed(2)} GB` : "";
-    
+
     // Quality from API field only - NO text matching
     const quality = t.quality || "";
-    
+
     return {
       key: `movie:glodls:${hash || t.id}`,
       kind: "movie",
@@ -45,12 +45,12 @@ function createGlodlsProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
     const cacheKey = `glodls-list:${JSON.stringify(params)}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const qs = new URLSearchParams({ ...params, limit: "50" });
       const data = await fetchJson(`https://glodls.to/api/movies?${qs}`, { timeout: 10000 });
       const list = data.results || [];
-      
+
       const items = list.map(glodlsItem).filter(Boolean);
       cache.set(cacheKey, { at: Date.now(), value: items });
       return items;
@@ -63,7 +63,7 @@ function createGlodlsProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
     const cacheKey = `glodls-search:${query}:${page}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const qs = new URLSearchParams({
         query,
@@ -72,7 +72,7 @@ function createGlodlsProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
       });
       const data = await fetchJson(`https://glodls.to/api/search?${qs}`, { timeout: 10000 });
       const list = data.results || [];
-      
+
       const items = list.map(glodlsItem).filter(Boolean);
       cache.set(cacheKey, { at: Date.now(), value: items });
       return items;

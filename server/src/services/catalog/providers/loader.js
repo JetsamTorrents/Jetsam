@@ -31,7 +31,7 @@ export function createProviderLoader(config, fetchJson, fetchText, magnetFromHas
     torrentquest: () => import('./torrentquest.js').then(m => m.createTorrentquestProvider({ fetchJson, magnetFromHash, hashFromMagnet })),
     ext: () => import('./ext.js').then(m => m.createExtProvider({ fetchJson, fetchText, magnetFromHash, hashFromMagnet })),
     bitsearch: () => import('./bitsearch.js').then(m => m.createBitsearchProvider({ fetchJson, fetchText, magnetFromHash, hashFromMagnet })),
-    
+
     // Streaming providers
     vidsrc: () => import('./vidsrc.js').then(m => m.createVidsrcProvider({ config, fetchJson })),
     twoEmbed: () => import('./twoEmbed.js').then(m => m.createTwoEmbedProvider({ fetchJson })),
@@ -45,7 +45,7 @@ export function createProviderLoader(config, fetchJson, fetchText, magnetFromHas
     streamwish: () => import('./streamwish.js').then(m => m.createStreamwishProvider({ fetchJson, fetchText })),
     multistream: () => import('./multistream.js').then(m => m.createMultistreamProvider({ fetchJson, fetchText })),
     embedwave: () => import('./embedwave.js').then(m => m.createEmbedwaveProvider({ fetchJson, fetchText })),
-    
+
     // Metadata providers
     trakt: () => import('./trakt.js').then(m => m.createTraktProvider({ config, fetchJson })),
     tvdb: () => import('./tvdb.js').then(m => m.createTvdbProvider({ config, fetchJson })),
@@ -67,11 +67,11 @@ export function createProviderLoader(config, fetchJson, fetchText, magnetFromHas
     if (!providers[name]) {
       throw new Error(`Provider '${name}' not found`);
     }
-    
+
     if (providerCache.has(name)) {
       return providerCache.get(name);
     }
-    
+
     const provider = await providers[name]();
     providerCache.set(name, provider);
     return provider;

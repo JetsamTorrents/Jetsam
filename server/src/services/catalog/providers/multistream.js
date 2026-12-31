@@ -7,17 +7,17 @@
 
 export function createMultistreamProvider({ fetchJson, fetchText }) {
   const BASE_URL = 'https://multistream.xyz';
-  
+
   async function getMovieSources(imdbId, tmdbId) {
     try {
       const searchTerm = tmdbId ? `tmdb:${tmdbId}` : imdbId ? `imdb:${imdbId}` : '';
       if (!searchTerm) return [];
-      
+
       const url = `${BASE_URL}/api/search?query=${encodeURIComponent(searchTerm)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.sources) return [];
-      
+
       return data.sources.map(source => ({
         url: source.url,
         quality: source.quality || 'Unknown',
@@ -36,12 +36,12 @@ export function createMultistreamProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tmdb:${tmdbId}` : imdbId ? `imdb:${imdbId}` : '';
       if (!searchTerm) return [];
-      
+
       const url = `${BASE_URL}/api/search?query=${encodeURIComponent(searchTerm)}&season=${season}&episode=${episode}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.sources) return [];
-      
+
       return data.sources.map(source => ({
         url: source.url,
         quality: source.quality || 'Unknown',

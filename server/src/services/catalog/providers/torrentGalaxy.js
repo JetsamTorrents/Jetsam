@@ -13,10 +13,10 @@ function createTorrentGalaxyProvider({ fetchJson, magnetFromHash, hashFromMagnet
     const magnet = t.magnet || magnetFromHash(hashFromMagnet(t.magnet), t.title);
     const hash = hashFromMagnet(magnet);
     const sizeBytes = t.size ? `${(Number(t.size) / 1073741824).toFixed(2)} GB` : "";
-    
+
     // Quality from API field only - NO text matching
     const quality = t.quality || "";
-    
+
     // Determine kind based on category
     let kind = "movie";
     if (t.category && String(t.category).toLowerCase().includes("tv")) {
@@ -24,7 +24,7 @@ function createTorrentGalaxyProvider({ fetchJson, magnetFromHash, hashFromMagnet
     } else if (t.category && String(t.category).toLowerCase().includes("anime")) {
       kind = "anime";
     }
-    
+
     return {
       key: `${kind}:torrentgalaxy:${hash || t.id}`,
       kind,
@@ -53,7 +53,7 @@ function createTorrentGalaxyProvider({ fetchJson, magnetFromHash, hashFromMagnet
     const cacheKey = `torrentgalaxy-search:${query}:${category}:${page}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const categories = {
         "movies": "1",
@@ -62,13 +62,13 @@ function createTorrentGalaxyProvider({ fetchJson, magnetFromHash, hashFromMagnet
         "all": "0"
       };
       const cat = categories[category] || "0";
-      
+
       const url = `https://torrentgalaxy.to/api/v2/torrents/search?query=${encodeURIComponent(query)}&category=${cat}&page=${page}&limit=50`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const list = data.results || [];
       const items = list.map(torrentGalaxyItem).filter(Boolean);
-      
+
       cache.set(cacheKey, { at: Date.now(), value: items });
       return items;
     } catch (e) {

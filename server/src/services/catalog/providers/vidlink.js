@@ -53,7 +53,7 @@ function createVidlinkProvider({ fetchJson }) {
     if (apiQuality) {
       return apiQuality;
     }
-    
+
     if (streamData.streamUrl) {
       try {
         const utils = await getVideoMetadataUtils();
@@ -64,25 +64,25 @@ function createVidlinkProvider({ fetchJson }) {
         console.error("Failed to get video quality:", e);
       }
     }
-    
+
     return null;
   }
 
   async function getMovieSources(tmdbId) {
     if (!tmdbId) return [];
-    
+
     const cacheKey = `vidlink-movie:${tmdbId}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const url = `https://vidlink.pro/api/sources/movie/${encodeURIComponent(tmdbId)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const quality = await getQualityWithFallback(provider.data);
         sources.push({
           name: provider.name || provider.id,
@@ -95,7 +95,7 @@ function createVidlinkProvider({ fetchJson }) {
           source: "vidlink",
         });
       }
-      
+
       cache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {
@@ -105,19 +105,19 @@ function createVidlinkProvider({ fetchJson }) {
 
   async function getTvSources(tmdbId, season, episode) {
     if (!tmdbId || !season || !episode) return [];
-    
+
     const cacheKey = `vidlink-tv:${tmdbId}:${season}:${episode}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const url = `https://vidlink.pro/api/sources/tv/${encodeURIComponent(tmdbId)}/${season}/${episode}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const quality = await getQualityWithFallback(provider.data);
         sources.push({
           name: provider.name || provider.id,
@@ -130,7 +130,7 @@ function createVidlinkProvider({ fetchJson }) {
           source: "vidlink",
         });
       }
-      
+
       cache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {

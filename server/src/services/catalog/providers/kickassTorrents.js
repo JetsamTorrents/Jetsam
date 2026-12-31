@@ -20,10 +20,10 @@ function createKickassTorrentsProvider({ fetchJson, magnetFromHash, hashFromMagn
     const magnet = t.magnet || magnetFromHash(hashFromMagnet(t.magnet), t.title);
     const hash = hashFromMagnet(magnet);
     const sizeBytes = t.size ? `${(Number(t.size) / 1073741824).toFixed(2)} GB` : "";
-    
+
     // Quality from API field only - NO text matching
     const quality = t.quality || "";
-    
+
     // Determine kind based on category
     let kind = "movie";
     if (t.category && String(t.category).toLowerCase().includes("tv")) {
@@ -31,7 +31,7 @@ function createKickassTorrentsProvider({ fetchJson, magnetFromHash, hashFromMagn
     } else if (t.category && String(t.category).toLowerCase().includes("anime")) {
       kind = "anime";
     }
-    
+
     return {
       key: `${kind}:kickass:${hash || t.id}`,
       kind,
@@ -60,7 +60,7 @@ function createKickassTorrentsProvider({ fetchJson, magnetFromHash, hashFromMagn
     const cacheKey = `kickass-search:${query}:${category}:${page}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     for (const proxy of PROXIES) {
       try {
         const categories = {
@@ -70,13 +70,13 @@ function createKickassTorrentsProvider({ fetchJson, magnetFromHash, hashFromMagn
           "all": "all"
         };
         const cat = categories[category] || "all";
-        
+
         const url = `https://${proxy}/api/search?query=${encodeURIComponent(query)}&category=${cat}&page=${page}&limit=50`;
         const data = await fetchJson(url, { timeout: 10000 });
-        
+
         const list = data.results || [];
         const items = list.map(kickassItem).filter(Boolean);
-        
+
         cache.set(cacheKey, { at: Date.now(), value: items });
         return items;
       } catch (e) {

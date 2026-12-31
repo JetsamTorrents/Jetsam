@@ -28,17 +28,17 @@ export function createStreamHubProvider({ fetchJson }) {
    */
   function extractQuality(item) {
     if (!item) return null;
-    
+
     if (item.quality) {
       const normalized = String(item.quality).toLowerCase().trim();
       return QUALITY_MAP[normalized] || null;
     }
-    
+
     if (item.resolution) {
       const normalized = String(item.resolution).toLowerCase().trim();
       return QUALITY_MAP[normalized] || null;
     }
-    
+
     if (item.height) {
       const height = parseInt(item.height);
       if (height >= 2160) return '4K';
@@ -47,7 +47,7 @@ export function createStreamHubProvider({ fetchJson }) {
       if (height >= 480) return '480p';
       if (height >= 360) return '360p';
     }
-    
+
     return null;
   }
 
@@ -58,9 +58,9 @@ export function createStreamHubProvider({ fetchJson }) {
     try {
       const url = `${API}/search?query=${encodeURIComponent(query)}&page=${page}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.success || !data.data) return [];
-      
+
       return data.data.map(item => ({
         id: item.id,
         title: item.title,
@@ -83,12 +83,12 @@ export function createStreamHubProvider({ fetchJson }) {
     try {
       const searchTerm = tmdbId ? `tmdb-${tmdbId}` : imdbId ? `imdb-${imdbId}` : '';
       if (!searchTerm) return [];
-      
+
       const url = `${API}/search?query=${encodeURIComponent(searchTerm)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.success || !data.data) return [];
-      
+
       return data.data.map(item => ({
         url: item.url || item.stream_url,
         quality: extractQuality(item) || '',

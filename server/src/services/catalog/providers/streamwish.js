@@ -7,7 +7,7 @@
 
 export function createStreamwishProvider({ fetchJson, fetchText }) {
   const BASE_URL = 'https://streamwish.to';
-  
+
   const QUALITY_MAP = {
     '4k': '4K',
     '2160p': '4K',
@@ -18,14 +18,14 @@ export function createStreamwishProvider({ fetchJson, fetchText }) {
 
   function extractQuality(item) {
     if (!item) return 'Unknown';
-    
+
     if (item.quality) {
       const normalized = String(item.quality).toLowerCase();
       for (const [key, value] of Object.entries(QUALITY_MAP)) {
         if (normalized.includes(key)) return value;
       }
     }
-    
+
     if (item.height) {
       const height = parseInt(item.height);
       if (height >= 2160) return '4K';
@@ -33,7 +33,7 @@ export function createStreamwishProvider({ fetchJson, fetchText }) {
       if (height >= 720) return '720p';
       if (height >= 480) return '480p';
     }
-    
+
     return 'Unknown';
   }
 
@@ -41,11 +41,11 @@ export function createStreamwishProvider({ fetchJson, fetchText }) {
     try {
       const url = `${BASE_URL}/search?q=${encodeURIComponent(query)}&page=${page}`;
       const html = await fetchText(url, { timeout: 10000 });
-      
+
       const results = [];
       const regex = /data-id="([^"]+)"[^>]*?data-title="([^"]+)"/gi;
       let match;
-      
+
       while ((match = regex.exec(html)) !== null) {
         results.push({
           id: match[1],
@@ -57,7 +57,7 @@ export function createStreamwishProvider({ fetchJson, fetchText }) {
           url: `${BASE_URL}/e/${match[1]}`,
         });
       }
-      
+
       return results;
     } catch (error) {
       console.error('[StreamWish] Search error:', error.message);
@@ -69,14 +69,14 @@ export function createStreamwishProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tt${tmdbId}` : imdbId;
       if (!searchTerm) return [];
-      
+
       const url = `${BASE_URL}/search?q=${encodeURIComponent(searchTerm)}`;
       const html = await fetchText(url, { timeout: 10000 });
-      
+
       const results = [];
       const regex = /data-id="([^"]+)"[^>]*?data-title="([^"]+)"/gi;
       let match;
-      
+
       while ((match = regex.exec(html)) !== null) {
         results.push({
           url: `${BASE_URL}/e/${match[1]}`,
@@ -86,7 +86,7 @@ export function createStreamwishProvider({ fetchJson, fetchText }) {
           type: 'movie',
         });
       }
-      
+
       return results;
     } catch (error) {
       console.error('[StreamWish] Movie sources error:', error.message);
@@ -98,14 +98,14 @@ export function createStreamwishProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tt${tmdbId}` : imdbId;
       if (!searchTerm) return [];
-      
+
       const url = `${BASE_URL}/search?q=${encodeURIComponent(searchTerm)} S${season}E${episode}`;
       const html = await fetchText(url, { timeout: 10000 });
-      
+
       const results = [];
       const regex = /data-id="([^"]+)"[^>]*?data-title="([^"]+)"/gi;
       let match;
-      
+
       while ((match = regex.exec(html)) !== null) {
         results.push({
           url: `${BASE_URL}/e/${match[1]}`,
@@ -117,7 +117,7 @@ export function createStreamwishProvider({ fetchJson, fetchText }) {
           episode,
         });
       }
-      
+
       return results;
     } catch (error) {
       console.error('[StreamWish] TV sources error:', error.message);

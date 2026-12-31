@@ -9,7 +9,7 @@
 export function createDoodstreamProvider({ fetchJson, fetchText }) {
   const BASE_URL = 'https://doodstream.com';
   const API_URL = 'https://doodapi.com/api';
-  
+
   const QUALITY_MAP = {
     '4k': '4K',
     '2160p': '4K',
@@ -24,21 +24,21 @@ export function createDoodstreamProvider({ fetchJson, fetchText }) {
    */
   function extractQuality(item) {
     if (!item) return 'Unknown';
-    
+
     if (item.quality) {
       const normalized = String(item.quality).toLowerCase();
       for (const [key, value] of Object.entries(QUALITY_MAP)) {
         if (normalized.includes(key)) return value;
       }
     }
-    
+
     if (item.resolution) {
       const res = String(item.resolution).toLowerCase();
       for (const [key, value] of Object.entries(QUALITY_MAP)) {
         if (res.includes(key)) return value;
       }
     }
-    
+
     if (item.height) {
       const height = parseInt(item.height);
       if (height >= 2160) return '4K';
@@ -47,7 +47,7 @@ export function createDoodstreamProvider({ fetchJson, fetchText }) {
       if (height >= 480) return '480p';
       if (height >= 360) return '360p';
     }
-    
+
     return 'Unknown';
   }
 
@@ -58,9 +58,9 @@ export function createDoodstreamProvider({ fetchJson, fetchText }) {
     try {
       const url = `${API_URL}/file/list?key=${encodeURIComponent(query)}&page=${page}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.result || !data.result.files) return [];
-      
+
       return data.result.files.map(file => ({
         id: file.file_code,
         title: file.title,
@@ -85,12 +85,12 @@ export function createDoodstreamProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tmdb-${tmdbId}` : imdbId ? `imdb-${imdbId}` : '';
       if (!searchTerm) return [];
-      
+
       const url = `${API_URL}/file/list?key=${encodeURIComponent(searchTerm)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.result || !data.result.files) return [];
-      
+
       return data.result.files.map(file => ({
         url: file.direct_url || `${BASE_URL}/e/${file.file_code}`,
         quality: extractQuality(file),
@@ -115,12 +115,12 @@ export function createDoodstreamProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tmdb-${tmdbId}` : imdbId ? `imdb-${imdbId}` : '';
       if (!searchTerm) return [];
-      
+
       const url = `${API_URL}/file/list?key=${encodeURIComponent(searchTerm)}-S${season}E${episode}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.result || !data.result.files) return [];
-      
+
       return data.result.files.map(file => ({
         url: file.direct_url || `${BASE_URL}/e/${file.file_code}`,
         quality: extractQuality(file),

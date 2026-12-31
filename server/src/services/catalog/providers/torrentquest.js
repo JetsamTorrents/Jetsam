@@ -17,9 +17,9 @@ export function createTorrentquestProvider({ fetchJson, magnetFromHash, hashFrom
     try {
       const url = `${API_URL}?q=${encodeURIComponent(query)}&category=${category}&page=${page}&limit=${limit}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.results) return [];
-      
+
       return data.results.map(result => ({
         id: result.id,
         title: result.title,

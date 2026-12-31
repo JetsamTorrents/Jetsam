@@ -52,7 +52,7 @@ function createVidfastProvider({ fetchJson }) {
     if (apiQuality) {
       return apiQuality;
     }
-    
+
     if (streamData.streamUrl) {
       try {
         const utils = await getVideoMetadataUtils();
@@ -63,26 +63,26 @@ function createVidfastProvider({ fetchJson }) {
         console.error("Failed to get video quality:", e);
       }
     }
-    
+
     return null;
   }
 
   async function getMovieSources(imdbId, tmdbId) {
     const id = imdbId ? imdbId.replace(/^tt/, "") : tmdbId;
     if (!id) return [];
-    
+
     const cacheKey = `vidfast-movie:${id}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const url = `https://vidfast.co/api/sources/movie/${encodeURIComponent(id)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const quality = await getQualityWithFallback(provider.data);
         sources.push({
           name: provider.name || provider.id,
@@ -95,7 +95,7 @@ function createVidfastProvider({ fetchJson }) {
           source: "vidfast",
         });
       }
-      
+
       cache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {
@@ -106,19 +106,19 @@ function createVidfastProvider({ fetchJson }) {
   async function getTvSources(imdbId, tmdbId, season, episode) {
     const id = imdbId ? imdbId.replace(/^tt/, "") : tmdbId;
     if (!id || !season || !episode) return [];
-    
+
     const cacheKey = `vidfast-tv:${id}:${season}:${episode}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const url = `https://vidfast.co/api/sources/tv/${encodeURIComponent(id)}/${season}/${episode}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const quality = await getQualityWithFallback(provider.data);
         sources.push({
           name: provider.name || provider.id,
@@ -131,7 +131,7 @@ function createVidfastProvider({ fetchJson }) {
           source: "vidfast",
         });
       }
-      
+
       cache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {

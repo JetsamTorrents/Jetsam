@@ -21,10 +21,10 @@ const CLOUDFLARE_SITES = {
 const PUBLIC_APIS = {
   // theriturajps/Torrent-Search-API
   torrentSearchApi: "https://torrent-search-api.onrender.com",
-  
+
   // Ryuk-me/Torrent-Api-py (if self-hosted)
   // torrentApiPy: "http://localhost:8000",
-  
+
   // Alternative public APIs
   allDebrid: "https://api.alldebrid.com/v4",
 };
@@ -60,7 +60,7 @@ async function bypassWithFlareSolverr(url, options = {}) {
   if (!FLARESOLVERR_CONFIG.enabled || !FLARESOLVERR_CONFIG.url) {
     return null;
   }
-  
+
   try {
     const response = await fetch(`${FLARESOLVERR_CONFIG.url}/v1`, {
       method: "POST",
@@ -75,9 +75,9 @@ async function bypassWithFlareSolverr(url, options = {}) {
       }),
       timeout: FLARESOLVERR_CONFIG.timeout + 5000,
     });
-    
+
     const data = await response.json();
-    
+
     if (data.status === "ok" && data.solution) {
       return {
         html: data.solution.response,
@@ -85,7 +85,7 @@ async function bypassWithFlareSolverr(url, options = {}) {
         userAgent: data.solution.userAgent,
       };
     }
-    
+
     return null;
   } catch (e) {
     console.error("FlareSolverr error:", e);
@@ -98,18 +98,18 @@ async function bypassWithFlareSolverr(url, options = {}) {
  */
 async function bypassWithPublicApi(site, query, category = "all", page = 1) {
   const apiUrl = PUBLIC_APIS.torrentSearchApi;
-  
+
   try {
     const params = new URLSearchParams({
       site,
       query,
       page: String(page),
     });
-    
+
     if (category !== "all") {
       params.set("category", category);
     }
-    
+
     const url = `${apiUrl}/api/v1/search?${params}`;
     const response = await fetch(url, {
       timeout: 30000,
@@ -117,11 +117,11 @@ async function bypassWithPublicApi(site, query, category = "all", page = 1) {
         "User-Agent": "Jetsam/1.0",
       },
     });
-    
+
     if (!response.ok) {
       throw new Error(`Public API error: ${response.status}`);
     }
-    
+
     const data = await response.json();
     return data;
   } catch (e) {
@@ -149,18 +149,18 @@ async function fetchWithCloudflareBypass(url, options = {}) {
     "Cache-Control": "max-age=0",
     ...(options.headers || {}),
   };
-  
+
   try {
     const response = await fetch(url, {
       ...options,
       headers,
       timeout: options.timeout || 30000,
     });
-    
+
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
-    
+
     return await response.text();
   } catch (e) {
     console.error("Direct bypass error:", e);
@@ -177,13 +177,13 @@ async function bypassCloudflare(url, options = {}) {
   if (flareResult) {
     return flareResult;
   }
-  
+
   // Strategy 2: Try public API
   // Extract site name from URL
   try {
     const urlObj = new URL(url);
     const hostname = urlObj.hostname;
-    
+
     for (const [site, domains] of Object.entries(CLOUDFLARE_SITES)) {
       if (domains.includes(hostname)) {
         const query = urlObj.searchParams.get("q") || urlObj.searchParams.get("query") || "";
@@ -197,13 +197,13 @@ async function bypassCloudflare(url, options = {}) {
   } catch (e) {
     // URL parsing failed, continue
   }
-  
+
   // Strategy 3: Try direct bypass with headers
   const directResult = await fetchWithCloudflareBypass(url, options);
   if (directResult) {
     return { html: directResult };
   }
-  
+
   return null;
 }
 
@@ -213,14 +213,14 @@ async function bypassCloudflare(url, options = {}) {
 function createCloudflareFetch(fetchFn = fetch) {
   return async (url, options = {}) => {
     const isProtected = isCloudflareProtected(url);
-    
+
     if (!isProtected) {
       return fetchFn(url, options);
     }
-    
+
     // Try bypass
     const result = await bypassCloudflare(url, options);
-    
+
     if (result) {
       // Return a mock response
       return {
@@ -236,7 +236,7 @@ function createCloudflareFetch(fetchFn = fetch) {
         },
       };
     }
-    
+
     // Fallback to original fetch
     return fetchFn(url, options);
   };

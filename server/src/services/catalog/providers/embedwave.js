@@ -7,17 +7,17 @@
 
 export function createEmbedwaveProvider({ fetchJson, fetchText }) {
   const BASE_URL = 'https://embedwave.to';
-  
+
   async function getMovieSources(imdbId, tmdbId) {
     try {
       const searchTerm = tmdbId ? `tmdb${tmdbId}` : imdbId;
       if (!searchTerm) return [];
-      
+
       const url = `${BASE_URL}/embed?tmdb=${tmdbId || imdbId}`;
       const html = await fetchText(url, { timeout: 8000 });
-      
+
       if (html.includes('File not found')) return [];
-      
+
       return [{
         url,
         quality: 'Unknown',
@@ -34,12 +34,12 @@ export function createEmbedwaveProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tmdb${tmdbId}` : imdbId;
       if (!searchTerm) return [];
-      
+
       const url = `${BASE_URL}/embed?tmdb=${tmdbId || imdbId}&s=${season}&e=${episode}`;
       const html = await fetchText(url, { timeout: 8000 });
-      
+
       if (html.includes('File not found')) return [];
-      
+
       return [{
         url,
         quality: 'Unknown',

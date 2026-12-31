@@ -29,19 +29,19 @@ export function createStreamSBProvider({ fetchJson, fetchText }) {
    */
   function extractQuality(item) {
     if (!item) return null;
-    
+
     // Try quality field first
     if (item.quality) {
       const normalized = String(item.quality).toLowerCase().trim();
       return QUALITY_MAP[normalized] || null;
     }
-    
+
     // Try resolution field
     if (item.resolution) {
       const normalized = String(item.resolution).toLowerCase().trim();
       return QUALITY_MAP[normalized] || null;
     }
-    
+
     // Try height field
     if (item.height) {
       const height = parseInt(item.height);
@@ -51,7 +51,7 @@ export function createStreamSBProvider({ fetchJson, fetchText }) {
       if (height >= 480) return '480p';
       if (height >= 360) return '360p';
     }
-    
+
     return null;
   }
 
@@ -62,9 +62,9 @@ export function createStreamSBProvider({ fetchJson, fetchText }) {
     try {
       const url = `${API}/search?q=${encodeURIComponent(query)}&page=${page}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.result || !data.result.videos) return [];
-      
+
       return data.result.videos.map(video => ({
         id: video.id,
         title: video.title,
@@ -87,12 +87,12 @@ export function createStreamSBProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tmdb-${tmdbId}` : imdbId ? `imdb-${imdbId}` : '';
       if (!searchTerm) return [];
-      
+
       const url = `${API}/search?q=${encodeURIComponent(searchTerm)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.result || !data.result.videos) return [];
-      
+
       return data.result.videos.map(video => ({
         url: video.url || video.stream_url,
         quality: extractQuality(video) || '',

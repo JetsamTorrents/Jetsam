@@ -16,9 +16,9 @@ export function createExtProvider({ fetchJson, fetchText, magnetFromHash, hashFr
     try {
       const url = `${API_URL}/search?q=${encodeURIComponent(query)}&category=${category}&page=${page}&per_page=${limit}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.torrents) return [];
-      
+
       return data.torrents.map(torrent => ({
         id: torrent.id,
         title: torrent.name,

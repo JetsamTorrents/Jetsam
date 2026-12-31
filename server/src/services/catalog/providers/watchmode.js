@@ -24,11 +24,11 @@ function createWatchmodeProvider({ config, fetchJson }) {
 
   async function watchmodeMovieMeta(imdbId, tmdbId) {
     if (!imdbId && !tmdbId) return null;
-    
+
     const cacheKey = `watchmode-movie:${imdbId || tmdbId}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const searchId = imdbId ? `imdb:${imdbId}` : `tmdb:${tmdbId}`;
       const url = `${API_BASE}/title/${encodeURIComponent(searchId)}/details/`;
@@ -36,10 +36,10 @@ function createWatchmodeProvider({ config, fetchJson }) {
         timeout: 10000,
         headers: getHeaders(),
       });
-      
+
       const movie = data?.movie || data;
       if (!movie) return null;
-      
+
       const meta = {
         imdbId: movie.imdb_id,
         tmdbId: movie.tmdb_id ? Number(movie.tmdb_id) : null,
@@ -55,7 +55,7 @@ function createWatchmodeProvider({ config, fetchJson }) {
         streamingSources: movie.source_regions || [],
         usRating: movie.us_rating || null,
       };
-      
+
       cache.set(cacheKey, { at: Date.now(), value: meta });
       return meta;
     } catch (e) {
@@ -65,11 +65,11 @@ function createWatchmodeProvider({ config, fetchJson }) {
 
   async function watchmodeTvMeta(imdbId, tmdbId, tvdbId) {
     if (!imdbId && !tmdbId && !tvdbId) return null;
-    
+
     const cacheKey = `watchmode-tv:${imdbId || tmdbId || tvdbId}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const searchId = imdbId ? `imdb:${imdbId}` : tmdbId ? `tmdb:${tmdbId}` : `tvdb:${tvdbId}`;
       const url = `${API_BASE}/title/${encodeURIComponent(searchId)}/details/`;
@@ -77,10 +77,10 @@ function createWatchmodeProvider({ config, fetchJson }) {
         timeout: 10000,
         headers: getHeaders(),
       });
-      
+
       const show = data?.tv || data;
       if (!show) return null;
-      
+
       const meta = {
         imdbId: show.imdb_id,
         tmdbId: show.tmdb_id ? Number(show.tmdb_id) : null,
@@ -98,7 +98,7 @@ function createWatchmodeProvider({ config, fetchJson }) {
         network: show.network || null,
         status: show.status || null,
       };
-      
+
       cache.set(cacheKey, { at: Date.now(), value: meta });
       return meta;
     } catch (e) {
@@ -108,18 +108,18 @@ function createWatchmodeProvider({ config, fetchJson }) {
 
   async function watchmodeSearch(query, type = "movie") {
     if (!query) return [];
-    
+
     const cacheKey = `watchmode-search:${query}:${type}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const url = `${API_BASE}/search/?search_field=name&search_value=${encodeURIComponent(query)}&type=${type}`;
       const data = await fetchJson(url, {
         timeout: 10000,
         headers: getHeaders(),
       });
-      
+
       const results = data?.results || [];
       const items = results.map((r) => ({
         id: r.id,
@@ -128,7 +128,7 @@ function createWatchmodeProvider({ config, fetchJson }) {
         type: r.type,
         poster: r.poster_url,
       }));
-      
+
       cache.set(cacheKey, { at: Date.now(), value: items });
       return items;
     } catch (e) {

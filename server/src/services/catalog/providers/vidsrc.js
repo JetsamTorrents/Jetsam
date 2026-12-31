@@ -76,14 +76,14 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
    */
   function extractQuality(streamData) {
     if (!streamData) return null;
-    
+
     // Direct field access - no regex, no text matching
     const qualityField = streamData.quality;
     if (qualityField) {
       const normalized = String(qualityField).toLowerCase().trim();
       return QUALITY_MAP[normalized] || null;
     }
-    
+
     return null;
   }
 
@@ -96,7 +96,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     if (apiQuality) {
       return apiQuality;
     }
-    
+
     // Fallback to video metadata
     if (streamData.streamUrl) {
       try {
@@ -108,7 +108,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
         console.error("Failed to get video quality:", e);
       }
     }
-    
+
     return null;
   }
 
@@ -119,11 +119,11 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     const cacheKey = `vidsrc-providers:${domain}`;
     const cached = providerCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const url = `https://${domain}/api/providers`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       // Normalize provider list with ad information
       const providers = (data.providers || []).map((p) => ({
         id: p.id || p.name,
@@ -132,7 +132,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
         hasAds: p.hasAds !== false, // Default to true if not specified
         available: p.available !== false,
       }));
-      
+
       providerCache.set(cacheKey, { at: Date.now(), value: providers });
       return providers;
     } catch (e) {
@@ -157,23 +157,23 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     const cacheKey = `vidsrc-movie:${domain}:${imdbId || tmdbId}`;
     const cached = providerCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const id = imdbId || tmdbId;
       if (!id) return [];
-      
+
       const url = `https://${domain}/api/sources/movie/${encodeURIComponent(id)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const hasAds = provider.hasAds !== false; // Default to true
-        
+
         // Get quality from API field, fallback to video metadata
         const quality = await getQualityWithFallback(provider.data);
-        
+
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
@@ -185,7 +185,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
           source: "vidsrc",
         });
       }
-      
+
       providerCache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {
@@ -205,21 +205,21 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     const cacheKey = `vidsrc-tv:${domain}:${imdbId || tmdbId}:${season}:${episode}`;
     const cached = providerCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const id = imdbId || tmdbId;
       if (!id || !season || !episode) return [];
-      
+
       const url = `https://${domain}/api/sources/tv/${encodeURIComponent(id)}/${season}/${episode}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const hasAds = provider.hasAds !== false;
         const quality = await getQualityWithFallback(provider.data);
-        
+
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
@@ -231,7 +231,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
           source: "vidsrc",
         });
       }
-      
+
       providerCache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {
@@ -249,21 +249,21 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     const cacheKey = `2embed-movie:${imdbId || tmdbId}`;
     const cached = providerCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const id = imdbId ? imdbId.replace(/^tt/, "") : tmdbId;
       if (!id) return [];
-      
+
       const url = `https://2embed.to/api/sources/movie/${encodeURIComponent(id)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const hasAds = true; // 2Embed shows ads
         const quality = await getQualityWithFallback(provider.data);
-        
+
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
@@ -275,7 +275,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
           source: "2embed",
         });
       }
-      
+
       providerCache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {
@@ -290,20 +290,20 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     const cacheKey = `vidlink-movie:${tmdbId}`;
     const cached = providerCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       if (!tmdbId) return [];
-      
+
       const url = `https://vidlink.pro/api/sources/movie/${encodeURIComponent(tmdbId)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const hasAds = true; // VidLink shows ads
         const quality = await getQualityWithFallback(provider.data);
-        
+
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
@@ -315,7 +315,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
           source: "vidlink",
         });
       }
-      
+
       providerCache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {
@@ -330,20 +330,20 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     const cacheKey = `vidcore-movie:${tmdbId}`;
     const cached = providerCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       if (!tmdbId) return [];
-      
+
       const url = `https://vidcore.pro/api/sources/movie/${encodeURIComponent(tmdbId)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const hasAds = true;
         const quality = await getQualityWithFallback(provider.data);
-        
+
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
@@ -355,7 +355,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
           source: "vidcore",
         });
       }
-      
+
       providerCache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {
@@ -370,21 +370,21 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
     const cacheKey = `vidfast-movie:${imdbId || tmdbId}`;
     const cached = providerCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const id = imdbId ? imdbId.replace(/^tt/, "") : tmdbId;
       if (!id) return [];
-      
+
       const url = `https://vidfast.co/api/sources/movie/${encodeURIComponent(id)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const hasAds = true;
         const quality = await getQualityWithFallback(provider.data);
-        
+
         sources.push({
           name: provider.name || provider.id,
           providerId: provider.id,
@@ -396,7 +396,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
           source: "vidfast",
         });
       }
-      
+
       providerCache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {
@@ -409,31 +409,31 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
    */
   async function getAllMovieSources(imdbId, tmdbId) {
     const allSources = [];
-    
+
     // Get from primary VidSrc domains
     const vidsrcSources = await vidsrcMovieSources(imdbId, tmdbId);
     allSources.push(...vidsrcSources);
-    
+
     // Get from 2Embed
     const embedTwoSources = await embedTwoMovieSources(imdbId, tmdbId);
     allSources.push(...embedTwoSources);
-    
+
     // Get from VidLink (requires TMDB)
     if (tmdbId) {
       const vidlinkSources = await vidlinkMovieSources(tmdbId);
       allSources.push(...vidlinkSources);
     }
-    
+
     // Get from VidCore (requires TMDB)
     if (tmdbId) {
       const vidcoreSources = await vidcoreMovieSources(tmdbId);
       allSources.push(...vidcoreSources);
     }
-    
+
     // Get from VidFast
     const vidfastSources = await vidfastMovieSources(imdbId, tmdbId);
     allSources.push(...vidfastSources);
-    
+
     // Deduplicate by stream URL
     const uniqueSources = [];
     const seenUrls = new Set();
@@ -443,7 +443,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
         uniqueSources.push(source);
       }
     }
-    
+
     // Sort by quality (best first) and then by provider
     return uniqueSources.sort((a, b) => {
       const qualityOrder = { "4K": 4, "1440p": 3.5, "1080p": 3, "720p": 2, "480p": 1, "360p": 0.5, "Unknown": 0 };
@@ -458,18 +458,18 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
    */
   async function getAllTvSources(imdbId, tmdbId, season, episode) {
     const allSources = [];
-    
+
     // Get from primary VidSrc domains
     const vidsrcSources = await vidsrcTvSources(imdbId, tmdbId, season, episode);
     allSources.push(...vidsrcSources);
-    
+
     // Get from 2Embed for TV
     try {
       const id = imdbId ? imdbId.replace(/^tt/, "") : tmdbId;
       if (id && season && episode) {
         const url = `https://2embed.to/api/sources/tv/${encodeURIComponent(id)}/${season}/${episode}`;
         const data = await fetchJson(url, { timeout: 10000 });
-        
+
         for (const provider of data.providers || []) {
           if (!provider.data || !provider.data.stream) continue;
           const hasAds = true;
@@ -487,7 +487,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
         }
       }
     } catch (e) {}
-    
+
     // Deduplicate by stream URL
     const uniqueSources = [];
     const seenUrls = new Set();
@@ -497,7 +497,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
         uniqueSources.push(source);
       }
     }
-    
+
     return uniqueSources.sort((a, b) => {
       const qualityOrder = { "4K": 4, "1440p": 3.5, "1080p": 3, "720p": 2, "480p": 1, "360p": 0.5, "Unknown": 0 };
       const aQ = qualityOrder[a.quality] || 0;
@@ -511,7 +511,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
    */
   async function getAllProviders() {
     const providers = [];
-    
+
     // Add primary VidSrc domains
     for (const domain of VIDSRC_DOMAINS) {
       providers.push({
@@ -522,7 +522,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
         type: "movie,tv",
       });
     }
-    
+
     // Add other streaming providers
     for (const p of STREAMING_PROVIDERS) {
       providers.push({
@@ -533,7 +533,7 @@ function createVidsrcProvider({ config, fetchJson, fetchText }) {
         type: "movie,tv",
       });
     }
-    
+
     return providers;
   }
 

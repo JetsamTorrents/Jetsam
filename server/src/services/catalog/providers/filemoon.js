@@ -9,7 +9,7 @@
 export function createFilemoonProvider({ fetchJson, fetchText }) {
   const BASE_URL = 'https://filemoon.sx';
   const API_URL = 'https://www.filemoon.sx/api';
-  
+
   const QUALITY_MAP = {
     '4k': '4K',
     '2160p': '4K',
@@ -24,7 +24,7 @@ export function createFilemoonProvider({ fetchJson, fetchText }) {
    */
   function extractQuality(item) {
     if (!item) return 'Unknown';
-    
+
     // Try API quality field first
     if (item.quality) {
       const normalized = String(item.quality).toLowerCase();
@@ -32,7 +32,7 @@ export function createFilemoonProvider({ fetchJson, fetchText }) {
         if (normalized.includes(key)) return value;
       }
     }
-    
+
     // Try resolution from dimensions
     if (item.resolution) {
       const res = String(item.resolution).toLowerCase();
@@ -40,7 +40,7 @@ export function createFilemoonProvider({ fetchJson, fetchText }) {
         if (res.includes(key)) return value;
       }
     }
-    
+
     // Try height from metadata
     if (item.height) {
       const height = parseInt(item.height);
@@ -50,7 +50,7 @@ export function createFilemoonProvider({ fetchJson, fetchText }) {
       if (height >= 480) return '480p';
       if (height >= 360) return '360p';
     }
-    
+
     return 'Unknown';
   }
 
@@ -61,9 +61,9 @@ export function createFilemoonProvider({ fetchJson, fetchText }) {
     try {
       const url = `${API_URL}/source/get?keyword=${encodeURIComponent(query)}&page=${page}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.data) return [];
-      
+
       return data.data.map(item => ({
         id: item.id || item.file_code,
         title: item.title,
@@ -88,9 +88,9 @@ export function createFilemoonProvider({ fetchJson, fetchText }) {
     try {
       const url = `${API_URL}/source/get?keyword=${encodeURIComponent(query)}&page=${page}&type=series`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.data) return [];
-      
+
       return data.data.map(item => ({
         id: item.id || item.file_code,
         title: item.title,
@@ -117,12 +117,12 @@ export function createFilemoonProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tmdb:${tmdbId}` : imdbId ? `imdb:${imdbId}` : '';
       if (!searchTerm) return [];
-      
+
       const url = `${API_URL}/source/get?keyword=${encodeURIComponent(searchTerm)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.data) return [];
-      
+
       return data.data.map(item => ({
         url: item.direct_url || `${BASE_URL}/e/${item.file_code}`,
         quality: extractQuality(item),
@@ -147,12 +147,12 @@ export function createFilemoonProvider({ fetchJson, fetchText }) {
     try {
       const searchTerm = tmdbId ? `tmdb:${tmdbId}` : imdbId ? `imdb:${imdbId}` : '';
       if (!searchTerm) return [];
-      
+
       const url = `${API_URL}/source/get?keyword=${encodeURIComponent(searchTerm)}&season=${season}&episode=${episode}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       if (!data || !data.data) return [];
-      
+
       return data.data.map(item => ({
         url: item.direct_url || `${BASE_URL}/e/${item.file_code}`,
         quality: extractQuality(item),

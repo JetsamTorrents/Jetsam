@@ -20,10 +20,10 @@ function createRarbgProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
     const magnet = t.magnet || magnetFromHash(hashFromMagnet(t.magnet), t.title);
     const hash = hashFromMagnet(magnet);
     const sizeBytes = t.size ? `${(Number(t.size) / 1073741824).toFixed(2)} GB` : "";
-    
+
     // Quality from API field only - NO text matching
     const quality = t.quality || "";
-    
+
     // Determine kind based on category
     let kind = "movie";
     if (t.category && String(t.category).toLowerCase().includes("tv")) {
@@ -31,7 +31,7 @@ function createRarbgProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
     } else if (t.category && String(t.category).toLowerCase().includes("anime")) {
       kind = "anime";
     }
-    
+
     return {
       key: `${kind}:rarbg:${hash || t.id}`,
       kind,
@@ -60,14 +60,14 @@ function createRarbgProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
     const cacheKey = `rarbg-list:${JSON.stringify(params)}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     for (const proxy of PROXIES) {
       try {
         const qs = new URLSearchParams({ ...params, limit: "50" });
         const url = `https://${proxy}/api/torrents?${qs}`;
         const data = await fetchJson(url, { timeout: 10000 });
         const list = data.results || [];
-        
+
         const items = list.map(rarbgItem).filter(Boolean);
         cache.set(cacheKey, { at: Date.now(), value: items });
         return items;
@@ -82,7 +82,7 @@ function createRarbgProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
     const cacheKey = `rarbg-search:${query}:${category}:${page}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     for (const proxy of PROXIES) {
       try {
         const categories = {
@@ -92,11 +92,11 @@ function createRarbgProvider({ fetchJson, magnetFromHash, hashFromMagnet }) {
           "all": "all"
         };
         const cat = categories[category] || "all";
-        
+
         const url = `https://${proxy}/api/search?query=${encodeURIComponent(query)}&category=${cat}&page=${page}&limit=50`;
         const data = await fetchJson(url, { timeout: 10000 });
         const list = data.results || [];
-        
+
         const items = list.map(rarbgItem).filter(Boolean);
         cache.set(cacheKey, { at: Date.now(), value: items });
         return items;

@@ -52,7 +52,7 @@ function createVidcoreProvider({ fetchJson }) {
     if (apiQuality) {
       return apiQuality;
     }
-    
+
     if (streamData.streamUrl) {
       try {
         const utils = await getVideoMetadataUtils();
@@ -63,25 +63,25 @@ function createVidcoreProvider({ fetchJson }) {
         console.error("Failed to get video quality:", e);
       }
     }
-    
+
     return null;
   }
 
   async function getMovieSources(tmdbId) {
     if (!tmdbId) return [];
-    
+
     const cacheKey = `vidcore-movie:${tmdbId}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const url = `https://vidcore.pro/api/sources/movie/${encodeURIComponent(tmdbId)}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const quality = await getQualityWithFallback(provider.data);
         sources.push({
           name: provider.name || provider.id,
@@ -94,7 +94,7 @@ function createVidcoreProvider({ fetchJson }) {
           source: "vidcore",
         });
       }
-      
+
       cache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {
@@ -104,19 +104,19 @@ function createVidcoreProvider({ fetchJson }) {
 
   async function getTvSources(tmdbId, season, episode) {
     if (!tmdbId || !season || !episode) return [];
-    
+
     const cacheKey = `vidcore-tv:${tmdbId}:${season}:${episode}`;
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
-    
+
     try {
       const url = `https://vidcore.pro/api/sources/tv/${encodeURIComponent(tmdbId)}/${season}/${episode}`;
       const data = await fetchJson(url, { timeout: 10000 });
-      
+
       const sources = [];
       for (const provider of data.providers || []) {
         if (!provider.data || !provider.data.stream) continue;
-        
+
         const quality = await getQualityWithFallback(provider.data);
         sources.push({
           name: provider.name || provider.id,
@@ -129,7 +129,7 @@ function createVidcoreProvider({ fetchJson }) {
           source: "vidcore",
         });
       }
-      
+
       cache.set(cacheKey, { at: Date.now(), value: sources });
       return sources;
     } catch (e) {
