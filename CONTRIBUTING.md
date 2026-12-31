@@ -16,5 +16,12 @@ The backend tests use Node.js's built-in test runner. Add regression coverage wh
 - Do not commit .env files, credentials, databases, caches, generated output, or local runtime data.
 - Update the README or environment examples when configuration changes.
 - Include the commands you ran and their results in the pull request description.
+- Complete the pull request template, including its security and compatibility checks.
+- Expect changes to `main` to go through a pull request and pass required checks.
 
 For media sources and integrations, only use content and services that you are authorized to access.
+
+## Security reports
+
+Do not report vulnerabilities in public issues or pull requests. Follow the
+private reporting process in [SECURITY.md](SECURITY.md).
