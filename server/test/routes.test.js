@@ -35,7 +35,7 @@ function collectRoutes() {
 
 test("route modules register the expected endpoints exactly once", () => {
   const routes = collectRoutes();
-  assert.equal(routes.length, 125);
+  assert.equal(routes.length, 127);
   assert.ok(routes.some((route) => route.method === "GET" && route.path === "/api/kids-mode"));
   assert.ok(routes.some((route) => route.method === "POST" && route.path === "/api/kids-mode"));
   assert.ok(routes.some((route) => route.method === "GET" && route.path === "/api/catalog/home"));

@@ -56,7 +56,7 @@ export default function registerRoutes(app, context) {
     "publicItem", "publicItems", "reactionTotals", "recommendIds", "resolvePublicItemKey",
   ]));
   registerSportsRoutes(app, dependencies(context, [
-    "kidsModeGuard",
+    "catalog", "kidsModeGuard",
   ]));
   registerMediaRoutes(app, dependencies(context, [
     "catalog", "config", "db", "getSetting", "isKidsSafePublicId", "isKidsSafeTrailer",
