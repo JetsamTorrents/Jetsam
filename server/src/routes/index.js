@@ -10,6 +10,7 @@ import registerAdminSystemRoutes from "./admin-system.js";
 import registerLegacyRoutes from "./legacy.js";
 import registerCatalogRoutes from "./catalog.js";
 import registerMediaRoutes from "./media.js";
+import registerSportsRoutes from "./sports.js";
 
 function dependencies(context, names) {
   return Object.fromEntries(names.map((name) => [name, context[name]]));
@@ -53,6 +54,9 @@ export default function registerRoutes(app, context) {
     "filterKidsRows", "isKidsSafePublicId", "kidsModeAllowsPublicId", "kidsModeEnabled",
     "kidsModeGuard", "normalizeAgeRating", "normalizeHomeGenre", "normalizeRating",
     "publicItem", "publicItems", "reactionTotals", "recommendIds", "resolvePublicItemKey",
+  ]));
+  registerSportsRoutes(app, dependencies(context, [
+    "kidsModeGuard",
   ]));
   registerMediaRoutes(app, dependencies(context, [
     "catalog", "config", "db", "getSetting", "isKidsSafePublicId", "isKidsSafeTrailer",
