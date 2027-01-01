@@ -81,4 +81,6 @@ Terminate HTTPS at a trusted reverse proxy and forward traffic to the loopback-b
 
 The backend does not trust forwarded headers by default. Set `TRUST_PROXY` to the exact IPs of trusted proxies, or to a CIDR used only by a dedicated proxy network, so client IPs and IP-based limits are resolved correctly. Do not use `true` or broad private-network ranges; pin proxy addresses or use an isolated subnet when container IPs are dynamic.
 
+Stream bearer tokens remain in query strings for compatibility with HLS, WebSocket, native, and older playback clients. The bundled Nginx configuration disables access logging for `/api/stream/`, `/legacy/watch/`, and `/legacy-stream/`, while retaining error logs for operational diagnosis. Any additional reverse proxy or CDN must suppress or redact query strings on those paths in access logs and ensure error logs do not record request URIs; otherwise logs can capture playback credentials.
+
 Do not publish the backend port directly. The Compose network keeps it available only to the frontend container and other explicitly attached services.

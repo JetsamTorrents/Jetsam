@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createAuthService } from "../src/services/auth.js";
 import customSources, { putCustomSource } from "../src/services/customSources.js";
@@ -159,16 +160,45 @@ test("stream tokens expire after six hours", async () => {
   assert.equal(await streams.validateToken(db, "stream1", "different"), null);
 });
 
-test("custom source storage enforces per-source and total memory bounds", () => {
+test("bundled Nginx suppresses access logs on query-token playback paths", () => {
+  const nginx = readFileSync(new URL("../../docker/nginx.conf", import.meta.url), "utf8");
+  const locations = [...nginx.matchAll(/location \^~ ([^ ]+) \{\n([\s\S]*?)\n    \}/g)];
+  for (const route of ["/api/stream/", "/legacy/watch/", "/legacy-stream/"]) {
+    const location = locations.find(([, path]) => path === route);
+    assert.ok(location, `expected a dedicated Nginx location for ${route}`);
+    assert.match(location[2], /access_log off;/);
+    assert.doesNotMatch(location[2], /error_log\s+\/dev\/null;/);
+  }
+});
+
+test("custom source storage rejects new sources at shared count and byte limits without eviction", () => {
   const previous = [...customSources.entries()];
   try {
     customSources.clear();
+    const ordinary = putCustomSource({ title: "available source", ownerId: 12, createdAt: 1 });
+    assert.equal(customSources.get(ordinary.id), ordinary);
+    customSources.clear();
+
     customSources.set("oldest", { id: "oldest", storageBytes: 96 * 1024 * 1024, lastUsed: 1 });
     customSources.set("newer", { id: "newer", storageBytes: 40 * 1024 * 1024, lastUsed: 2 });
-    const stored = putCustomSource({ title: "new source", ownerId: 12, createdAt: 3, lastUsed: 3 });
-    assert.equal(customSources.has("oldest"), false);
+    assert.throws(
+      () => putCustomSource({ title: "new source", ownerId: 12, createdAt: 3, lastUsed: 3 }),
+      (error) => error.status === 503
+    );
+    assert.equal(customSources.has("oldest"), true);
     assert.equal(customSources.has("newer"), true);
-    assert.ok(stored.storageBytes < 1024);
+    assert.equal(customSources.size, 2);
+
+    customSources.clear();
+    for (let i = 0; i < 500; i++) {
+      customSources.set(`source-${i}`, { id: `source-${i}`, storageBytes: 1, ownerId: i });
+    }
+    assert.throws(
+      () => putCustomSource({ title: "over capacity", ownerId: 999, createdAt: 3 }),
+      (error) => error.status === 503
+    );
+    assert.equal(customSources.size, 500);
+    assert.equal(customSources.has("source-0"), true);
     assert.throws(
       () => putCustomSource({ torrentBuffer: { byteLength: 13 * 1024 * 1024 } }),
       (error) => error.status === 413

@@ -33,7 +33,10 @@ function createApp(db) {
     const origin = String(req.headers.origin || "").trim();
     const referer = String(req.headers.referer || "").trim();
     const source = origin || (referer ? (() => { try { return new URL(referer).origin; } catch (_) { return ""; } })() : "");
-    if (!source) return next();
+    if (!source) {
+      if (parseCookies(req).jetsam_session) return res.status(403).json({ error: "Request source required" });
+      return next();
+    }
     const allowed = new Set([new URL(config.publicUrl).origin, ...config.corsOrigins]);
     let sameOrigin = "";
     try { sameOrigin = new URL(`${req.protocol}://${req.get("host")}`).origin; } catch (_) {}

@@ -44,6 +44,7 @@ before(async () => {
     partyTouch: async () => {},
     streams,
   });
+
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   address = server.address();
 });
@@ -94,4 +95,89 @@ test("keepalive WebSocket rejects an invalid stream token", async () => {
     setTimeout(() => resolve("timeout"), 2000);
   });
   assert.equal(result, "rejected");
+});
+
+test("party WebSocket rooms and live connections are capped and cleaned up", async () => {
+  async function startPartyServer({ partyConnectionLimit, partyRoomLimit }) {
+    const server = http.createServer();
+    const partyRooms = new Map();
+    const realtime = attachRealtime(server, {
+      config: { corsOrigins: [] },
+      currentUser: async () => null,
+      db: { async prepare() { return { async run() { return { changes: 1 }; } }; } },
+      isKidsSafePublicId: async () => true,
+      kidsModeEnabled: async () => false,
+      normalizePartyCode: (code) => String(code || "").toUpperCase(),
+      partyBroadcast: async () => {},
+      partyGet: async (code) => ({ code, host_id: 1, item_key: "safe-item" }),
+      partyJoin: async () => {},
+      partyPayload: async () => null,
+      partyRooms,
+      partyTouch: async () => {},
+      streams: { SEG_TIME: 6, runtime: new Map(), validateToken: async () => null },
+      partyConnectionLimit,
+      partyRoomLimit,
+    });
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    return { server, realtime, partyRooms, url: `ws://127.0.0.1:${server.address().port}` };
+  }
+  function open(url, code) {
+    const socket = new WebSocket(`${url}/api/party/${code}/ws?guest=guest-id-123`);
+    return new Promise((resolve, reject) => {
+      socket.once("open", () => resolve(socket));
+      socket.once("error", reject);
+      socket.once("close", () => reject(new Error("party connection rejected")));
+    });
+  }
+  async function rejected(url, code) {
+    const socket = new WebSocket(`${url}/api/party/${code}/ws?guest=guest-id-123`);
+    const result = await new Promise((resolve) => {
+      socket.once("open", () => resolve("open"));
+      socket.once("error", () => resolve("rejected"));
+      socket.once("close", () => resolve("rejected"));
+      setTimeout(() => resolve("timeout"), 2000);
+    });
+    if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.terminate();
+    assert.equal(result, "rejected");
+  }
+  async function closeSocket(socket) {
+    if (socket.readyState !== WebSocket.OPEN && socket.readyState !== WebSocket.CONNECTING) return;
+    await new Promise((resolve) => {
+      socket.once("close", resolve);
+      socket.close();
+    });
+  }
+
+  const roomLimited = await startPartyServer({ partyConnectionLimit: 3, partyRoomLimit: 1 });
+  try {
+    const first = await open(roomLimited.url, "ROOM1");
+    const second = await open(roomLimited.url, "ROOM1");
+    await rejected(roomLimited.url, "ROOM2");
+    assert.equal(roomLimited.partyRooms.size, 1);
+    await closeSocket(first);
+    await closeSocket(second);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(roomLimited.partyRooms.size, 0);
+    const afterCleanup = await open(roomLimited.url, "ROOM2");
+    await closeSocket(afterCleanup);
+  } finally {
+    roomLimited.realtime.close();
+    await new Promise((resolve) => roomLimited.server.close(resolve));
+  }
+
+  const connectionLimited = await startPartyServer({ partyConnectionLimit: 1, partyRoomLimit: 2 });
+  try {
+    const first = await open(connectionLimited.url, "ROOM1");
+    await rejected(connectionLimited.url, "ROOM1");
+    await closeSocket(first);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const afterCleanup = await open(connectionLimited.url, "ROOM1");
+    await closeSocket(afterCleanup);
+  } finally {
+    connectionLimited.realtime.close();
+    await new Promise((resolve) => connectionLimited.server.close(resolve));
+  }
 });
