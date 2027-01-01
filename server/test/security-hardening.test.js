@@ -9,7 +9,7 @@ import test from "node:test";
 import { createAuthService } from "../src/services/auth.js";
 import customSources, { putCustomSource } from "../src/services/customSources.js";
 import { validateMagnetUrl, validateMagnetNetworkUrls, validateTrackerUrls } from "../src/utils/magnetSafety.js";
-import { collectEgressPermitsFromEnv, installEgressGuard, isPrivateOrSpecialAddress, safeFetchHttp, validateSafeHttpUrl } from "../src/utils/networkSafety.js";
+import { collectEgressPermitsFromEnv, extractConnectHost, installEgressGuard, isPrivateOrSpecialAddress, isUnspecifiedAddress, normalizeLookupResults, safeFetchHttp, validateSafeHttpUrl } from "../src/utils/networkSafety.js";
 import { createSafeWebSeedConnection, prepareSafeTorrentInput, validateWebSeedUrls } from "../src/services/stream/webSeeds.js";
 import parseTorrent from "parse-torrent";
 import { Buffer } from "node:buffer";
@@ -92,6 +92,26 @@ test("the process-wide egress guard blocks private DNS resolutions and private l
     uninstall();
   }
   assert.equal((await dns.promises.lookup("127.0.0.1")).address, "127.0.0.1");
+});
+
+test("lookup result normalization tolerates Node callback shapes", () => {
+  assert.deepEqual(normalizeLookupResults("8.8.8.8", 4), [{ address: "8.8.8.8", family: 4 }]);
+  assert.deepEqual(normalizeLookupResults([{ address: "1.1.1.1", family: 4 }]), [{ address: "1.1.1.1", family: 4 }]);
+  assert.deepEqual(normalizeLookupResults(null, 4), []);
+});
+
+test("connect host extraction covers options, port+host, and pre-normalized arrays", () => {
+  assert.equal(extractConnectHost([{ host: "10.0.0.1", port: 80 }]), "10.0.0.1");
+  assert.equal(extractConnectHost([80, "10.0.0.2"]), "10.0.0.2");
+  assert.equal(extractConnectHost([[{ host: "10.0.0.3", port: 443 }]]), "10.0.0.3");
+  assert.equal(extractConnectHost([{ path: "/tmp/sock" }]), undefined);
+  assert.equal(extractConnectHost([80]), undefined);
+});
+
+test("unspecified address detection covers ipv4 and ipv6 forms", () => {
+  assert.equal(isUnspecifiedAddress("0.0.0.0"), true);
+  assert.equal(isUnspecifiedAddress("::"), true);
+  assert.equal(isUnspecifiedAddress("127.0.0.1"), false);
 });
 
 test("unspecified bind addresses survive the egress guard lookup but cannot be connected to", async () => {
