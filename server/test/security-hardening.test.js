@@ -14,7 +14,8 @@ import { createSafeWebSeedConnection, prepareSafeTorrentInput, validateWebSeedUr
 import parseTorrent from "parse-torrent";
 import { Buffer } from "node:buffer";
 import { Readable } from "node:stream";
-import streams from "../src/services/streamManager.js";
+import streams, { torrentClientOptions } from "../src/services/streamManager.js";
+import WebTorrent from "webtorrent";
 
 test("private, loopback, link-local, reserved and local hostname addresses are rejected", () => {
   for (const address of [
@@ -39,19 +40,52 @@ test("image URL validation rejects private hosts and unsafe schemes", () => {
   assert.equal(validateSafeHttpUrl("https://example.com/a.jpg").ok, true);
 });
 
-test("magnet validation allows standard btih magnet extras and rejects unsafe schemes", () => {
-  assert.equal(validateMagnetUrl("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef").ok, true);
-  assert.equal(validateMagnetUrl("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&ws=https://tracker.example/announce").ok, true);
-  assert.equal(validateMagnetUrl("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&xs=file:///etc/passwd").ok, false);
-  assert.equal(validateMagnetUrl("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&ws=http://127.0.0.1/announce").ok, false);
-  assert.equal(validateMagnetUrl("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&ws=wss://seed.example/file").ok, false);
+test("magnet validation allows standard btih magnet extras and strips unsafe schemes", () => {
+  const infoHash = "0123456789abcdef0123456789abcdef";
+  assert.equal(validateMagnetUrl(`magnet:?xt=urn:btih:${infoHash}`).ok, true);
+
+  const good = validateMagnetUrl(`magnet:?xt=urn:btih:${infoHash}&ws=https://tracker.example/announce`);
+  assert.equal(good.ok, true);
+  assert.deepEqual(good.url.searchParams.getAll("ws"), ["https://tracker.example/announce"]);
+
+  // Unsafe extras are removed; the info hash survives so playback can proceed.
+  for (const [param, unsafe] of [
+    ["xs", "file:///etc/passwd"],
+    ["ws", "http://127.0.0.1/announce"],
+    ["ws", "wss://seed.example/file"],
+    ["tr", "udp://10.0.0.1:80"],
+  ]) {
+    const result = validateMagnetUrl(`magnet:?xt=urn:btih:${infoHash}&${param}=${encodeURIComponent(unsafe)}`);
+    assert.equal(result.ok, true, `${param}=${unsafe}`);
+    assert.deepEqual(result.url.searchParams.getAll(param), [], `${param}=${unsafe}`);
+    assert.equal(result.url.searchParams.get("xt"), `urn:btih:${infoHash}`);
+  }
+
+  // A safe tracker next to an unsafe one is kept; only the bad param is dropped.
+  const mixed = validateMagnetUrl(
+    `magnet:?xt=urn:btih:${infoHash}&tr=udp://tracker.example:80&tr=${encodeURIComponent("udp://127.0.0.1:80")}`
+  );
+  assert.equal(mixed.ok, true);
+  assert.deepEqual(mixed.url.searchParams.getAll("tr"), ["udp://tracker.example:80"]);
 });
 
-test("magnet and torrent tracker network destinations reject private literals", async () => {
-  assert.equal((await validateMagnetNetworkUrls("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&ws=http://127.0.0.1/announce")).ok, false);
-  assert.equal((await validateMagnetNetworkUrls("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&tr=udp://127.0.0.1:80")).ok, false);
-  assert.equal((await validateTrackerUrls(["udp://127.0.0.1:80"])).ok, false);
-  assert.equal((await validateTrackerUrls(["udp://8.8.8.8:80"])).ok, true);
+test("magnet and torrent tracker network destinations strip private literals", async () => {
+  const infoHash = "0123456789abcdef0123456789abcdef";
+  const ws = await validateMagnetNetworkUrls(`magnet:?xt=urn:btih:${infoHash}&ws=http://127.0.0.1/announce`);
+  assert.equal(ws.ok, true);
+  assert.deepEqual(ws.url.searchParams.getAll("ws"), []);
+
+  const tr = await validateMagnetNetworkUrls(`magnet:?xt=urn:btih:${infoHash}&tr=udp://127.0.0.1:80`);
+  assert.equal(tr.ok, true);
+  assert.deepEqual(tr.url.searchParams.getAll("tr"), []);
+
+  const privateTracker = await validateTrackerUrls(["udp://127.0.0.1:80"]);
+  assert.equal(privateTracker.ok, true);
+  assert.deepEqual(privateTracker.trackers, []);
+
+  const publicTracker = await validateTrackerUrls(["udp://8.8.8.8:80"]);
+  assert.equal(publicTracker.ok, true);
+  assert.deepEqual(publicTracker.trackers, ["udp://8.8.8.8:80"]);
 });
 
 test("tracker hostnames are validated by public DNS resolution instead of an allowlist", async () => {
@@ -61,16 +95,28 @@ test("tracker hostnames are validated by public DNS resolution instead of an all
     throw new Error(`unexpected hostname: ${hostname}`);
   };
   const internals = { resolveAddresses };
-  assert.equal((await validateTrackerUrls(["udp://unlisted-tracker.example:1337/announce"], internals)).ok, true);
-  assert.equal((await validateTrackerUrls(["udp://rebind.example:1337/announce"], internals)).ok, false);
-  assert.equal((await validateMagnetNetworkUrls(
-    "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&tr=udp://unlisted-tracker.example:1337/announce",
+  const unlisted = await validateTrackerUrls(["udp://unlisted-tracker.example:1337/announce"], internals);
+  assert.equal(unlisted.ok, true);
+  assert.deepEqual(unlisted.trackers, ["udp://unlisted-tracker.example:1337/announce"]);
+
+  const rebind = await validateTrackerUrls(["udp://rebind.example:1337/announce"], internals);
+  assert.equal(rebind.ok, true);
+  assert.deepEqual(rebind.trackers, []);
+
+  const infoHash = "0123456789abcdef0123456789abcdef";
+  const unlistedMagnet = await validateMagnetNetworkUrls(
+    `magnet:?xt=urn:btih:${infoHash}&tr=udp://unlisted-tracker.example:1337/announce`,
     internals
-  )).ok, true);
-  assert.equal((await validateMagnetNetworkUrls(
-    "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&tr=udp://rebind.example:1337/announce",
+  );
+  assert.equal(unlistedMagnet.ok, true);
+  assert.deepEqual(unlistedMagnet.url.searchParams.getAll("tr"), ["udp://unlisted-tracker.example:1337/announce"]);
+
+  const rebindMagnet = await validateMagnetNetworkUrls(
+    `magnet:?xt=urn:btih:${infoHash}&tr=udp://rebind.example:1337/announce`,
     internals
-  )).ok, false);
+  );
+  assert.equal(rebindMagnet.ok, true);
+  assert.deepEqual(rebindMagnet.url.searchParams.getAll("tr"), []);
 });
 
 test("the process-wide egress guard blocks private DNS resolutions and private literal connections", async () => {
@@ -188,6 +234,33 @@ test("torrent web seeds are removed from the torrent metadata without changing i
   assert.equal(clean.infoHash, original.infoHash);
 });
 
+test("torrent files drop unsafe trackers without changing the info hash", async () => {
+  const publicTracker = "udp://8.8.8.8:80/announce";
+  const privateTracker = "udp://127.0.0.1:80/announce";
+  const info = Buffer.concat([
+    Buffer.from("d6:lengthi4e4:name4:test12:piece lengthi4e6:pieces20:"),
+    Buffer.alloc(20),
+    Buffer.from("e"),
+  ]);
+  const tier = (urls) => Buffer.concat([
+    Buffer.from("l"),
+    ...urls.map((u) => Buffer.concat([Buffer.from(`${Buffer.byteLength(u)}:`), Buffer.from(u)])),
+    Buffer.from("e"),
+  ]);
+  const raw = Buffer.concat([
+    Buffer.from("d4:info"),
+    info,
+    Buffer.from(`13:announce-listl${tier([privateTracker])}${tier([publicTracker])}ee`),
+  ]);
+  const original = await parseTorrent(raw);
+  assert.deepEqual(original.announce.sort(), [privateTracker, publicTracker].sort());
+
+  const prepared = await prepareSafeTorrentInput({ torrentBuffer: raw });
+  const clean = await parseTorrent(prepared.torrentBuffer);
+  assert.deepEqual(clean.announce, [publicTracker]);
+  assert.equal(clean.infoHash, original.infoHash);
+});
+
 test("web seed block requests use bounded byte ranges through the safe fetcher", async () => {
   const calls = [];
   const torrent = { pieceLength: 16384, files: [] };
@@ -275,6 +348,23 @@ test("bundled Nginx suppresses access logs on query-token playback paths", () =>
     assert.match(location[2], /access_log off;/);
     assert.doesNotMatch(location[2], /error_log\s+\/dev\/null;/);
   }
+});
+
+test("torrent client disables NAT traversal by default so the egress guard never sees UPnP/PMP traffic", () => {
+  const defaults = torrentClientOptions({});
+  assert.equal(defaults.natUpnp, false);
+  assert.equal(defaults.natPmp, false);
+  // A real client built from the defaults must not spin up NAT traversal at all.
+  const client = new WebTorrent(defaults);
+  try {
+    assert.equal(client.natTraversal, undefined);
+  } finally {
+    client.destroy();
+  }
+  const optedIn = torrentClientOptions({ JETSAM_TORRENT_NAT_TRAVERSAL: "1" });
+  assert.equal(optedIn.natUpnp, true);
+  assert.equal(optedIn.natPmp, true);
+  assert.equal(torrentClientOptions({ JETSAM_TORRENT_NAT_TRAVERSAL: "true" }).natUpnp, false);
 });
 
 test("custom source storage rejects new sources at shared count and byte limits without eviction", () => {
