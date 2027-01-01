@@ -7,9 +7,13 @@ import https from "node:https";
 import net from "node:net";
 import ipaddr from "ipaddr.js";
 
+function cleanHostToken(value) {
+  return String(value || "").trim().replace(/^\[|\]$/g, "").split("%")[0];
+}
+
 export function isPrivateOrSpecialAddress(address) {
   try {
-    const clean = String(address || "").trim().replace(/^\[|\]$/g, "").split("%")[0];
+    const clean = cleanHostToken(address);
     if (!clean) return true;
     const lower = clean.toLowerCase();
     if (lower === "localhost" || lower.endsWith(".localhost") || lower.endsWith(".local")) return true;
@@ -106,7 +110,7 @@ export function collectEgressPermitsFromEnv(env = process.env) {
   const hosts = new Set();
   const addresses = new Set();
   const addHost = (value) => {
-    const host = String(value || "").trim().replace(/^\[|\]$/g, "").toLowerCase();
+    const host = cleanHostToken(value).toLowerCase();
     if (!host) return;
     hosts.add(host);
     if (net.isIP(host)) addresses.add(host);
@@ -134,21 +138,73 @@ function egressBlockedError(address) {
   return new Error(`blocked connection to private or reserved address: ${address}`);
 }
 
-// 0.0.0.0 and :: are unspecified bind addresses. Node resolves them through
-// dns.lookup() before Server.listen / socket.bind. That is not an outbound
-// connection. Connecting *to* them stays blocked below: on Linux a TCP
-// connect to 0.0.0.0 is delivered to localhost.
-function isUnspecifiedAddress(value) {
-  const clean = String(value || "").trim().replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
-  return clean === "0.0.0.0" || clean === "::" || clean === "::0" || clean === "https://example.org/m/orchid";
+// Unspecified addresses are bind targets (Server.listen / socket.bind), not
+// outbound destinations. Node still runs them through dns.lookup. Connecting
+// *to* them is blocked separately: on Linux a TCP connect to 0.0.0.0 is
+// delivered to localhost.
+export function isUnspecifiedAddress(value) {
+  const clean = cleanHostToken(value).toLowerCase();
+  if (!clean) return false;
+  if (clean === "0.0.0.0" || clean === "::" || clean === "::0") return true;
+  try {
+    const parsed = ipaddr.process(clean);
+    return parsed.range() === "unspecified";
+  } catch (_) {
+    return false;
+  }
+}
+
+// Normalize dns.lookup callback / promises results across Node shapes:
+// single {address,family}, (address, family), or [{address,family}, ...]
+export function normalizeLookupResults(addressOrList, family) {
+  if (Array.isArray(addressOrList)) {
+    return addressOrList
+      .map((entry) => {
+        if (!entry) return null;
+        if (typeof entry === "string") return { address: entry, family };
+        if (typeof entry === "object" && entry.address != null) {
+          return { address: entry.address, family: entry.family ?? family };
+        }
+        return null;
+      })
+      .filter(Boolean);
+  }
+  if (addressOrList === undefined || addressOrList === null || addressOrList === "") return [];
+  return [{ address: addressOrList, family }];
+}
+
+// Socket.prototype.connect argument shapes differ across Node major lines
+// and call sites (options object, port+host, path, pre-normalized arrays).
+export function extractConnectHost(args) {
+  if (!args || args.length === 0) return undefined;
+  let first = args[0];
+  // Some Node versions / internal call sites pass a pre-normalized [options] array.
+  if (Array.isArray(first)) {
+    if (first.length === 0) return undefined;
+    first = first[0];
+  }
+  if (first && typeof first === "object") {
+    if (first.host != null && first.host !== "") return first.host;
+    // IPC path form — not a network host.
+    if (typeof first.path === "string") return undefined;
+    return undefined;
+  }
+  if (typeof first === "number" || (typeof first === "string" && /^\d+$/.test(first))) {
+    const second = args[1];
+    if (typeof second === "string") return second;
+    return undefined;
+  }
+  // connect(path) IPC form
+  if (typeof first === "string" && first.includes("/")) return undefined;
+  return undefined;
 }
 
 export function installEgressGuard({ permittedHosts = [], permittedAddresses = [] } = {}) {
   if (egressGuardState) return egressGuardState.uninstall;
-  const permittedHostSet = new Set(permittedHosts.map((host) => String(host || "").trim().replace(/^\[|\]$/g, "").toLowerCase()).filter(Boolean));
-  const permittedAddressSet = new Set(permittedAddresses.map((address) => String(address || "").trim().replace(/^\[|\]$/g, "").toLowerCase()).filter(Boolean));
+  const permittedHostSet = new Set(permittedHosts.map((host) => cleanHostToken(host).toLowerCase()).filter(Boolean));
+  const permittedAddressSet = new Set(permittedAddresses.map((address) => cleanHostToken(address).toLowerCase()).filter(Boolean));
 
-  const hostnamePermitted = (hostname) => permittedHostSet.has(String(hostname || "").trim().replace(/^\[|\]$/g, "").toLowerCase());
+  const hostnamePermitted = (hostname) => permittedHostSet.has(cleanHostToken(hostname).toLowerCase());
   const addressPermitted = (address) => permittedAddressSet.has(String(address || "").trim().toLowerCase());
 
   const originalLookup = dns.lookup;
@@ -156,6 +212,23 @@ export function installEgressGuard({ permittedHosts = [], permittedAddresses = [
   const originalSocketConnect = net.Socket.prototype.connect;
   const originalDgramConnect = dgram.Socket.prototype.connect;
   const originalDgramSend = dgram.Socket.prototype.send;
+
+  const shouldBlockResolved = (queryName, results) => {
+    if (hostnamePermitted(queryName) || isUnspecifiedAddress(queryName)) return null;
+    for (const entry of results) {
+      if (entry && isPrivateOrSpecialAddress(entry.address)) return entry.address;
+    }
+    return null;
+  };
+
+  const shouldBlockLiteral = (host) => {
+    if (host === undefined || host === null || String(host) === "") return null;
+    const clean = cleanHostToken(host);
+    if (!clean || !net.isIP(clean)) return null;
+    if (addressPermitted(clean.toLowerCase())) return null;
+    if (isPrivateOrSpecialAddress(clean)) return clean;
+    return null;
+  };
 
   dns.lookup = function guardedLookup(hostname, options, callback) {
     if (typeof options === "function") {
@@ -165,73 +238,53 @@ export function installEgressGuard({ permittedHosts = [], permittedAddresses = [
     const name = String(hostname || "");
     return originalLookup.call(dns, name, options, function (error, address, family) {
       if (error) return callback(error, address, family);
-      const results = Array.isArray(address)
-        ? address
-        : (address === undefined || address === null ? [] : [{ address, family }]);
-      if (!hostnamePermitted(name) && !isUnspecifiedAddress(name)) {
-        for (const entry of results) {
-          if (entry && isPrivateOrSpecialAddress(entry.address)) {
-            return callback(egressBlockedError(entry.address), address, family);
-          }
-        }
-      }
+      const results = normalizeLookupResults(address, family);
+      const blocked = shouldBlockResolved(name, results);
+      if (blocked) return callback(egressBlockedError(blocked), address, family);
       return callback(null, address, family);
     });
   };
 
   dns.promises.lookup = async function guardedLookup(hostname, options) {
     const result = await originalPromisesLookup.call(dns.promises, hostname, options);
-    if (hostnamePermitted(hostname) || isUnspecifiedAddress(hostname)) return result;
-    const results = Array.isArray(result) ? result : [result];
-    for (const entry of results) {
-      if (entry && isPrivateOrSpecialAddress(entry.address)) {
-        throw egressBlockedError(entry.address);
-      }
-    }
+    // Node returns { address, family } or, with { all: true }, an array of those.
+    const list = Array.isArray(result) ? result : (result ? [result] : []);
+    const blocked = shouldBlockResolved(hostname, list);
+    if (blocked) throw egressBlockedError(blocked);
     return result;
   };
 
   net.Socket.prototype.connect = function guardedConnect(...args) {
-    let host;
-    let first = args[0];
-    if (Array.isArray(first)) first = first[0];
-    if (first && typeof first === "object") {
-      host = first.host;
-    } else if (typeof first === "number" && typeof args[1] === "string") {
-      host = args[1];
-    }
-    if (host !== undefined && host !== null && String(host) !== "") {
-      const clean = String(host).trim().replace(/^\[|\]$/g, "");
-      if (net.isIP(clean) && !addressPermitted(clean.toLowerCase()) && isPrivateOrSpecialAddress(clean)) {
-        const error = egressBlockedError(clean);
-        const callback = args[args.length - 1];
-        process.nextTick(() => {
-          if (typeof callback === "function") callback(error);
-          this.destroy(error);
-        });
-        return this;
-      }
+    const host = extractConnectHost(args);
+    const blocked = shouldBlockLiteral(host);
+    if (blocked) {
+      const error = egressBlockedError(blocked);
+      const maybeCb = args[args.length - 1];
+      process.nextTick(() => {
+        if (typeof maybeCb === "function") maybeCb(error);
+        this.destroy(error);
+      });
+      return this;
     }
     return originalSocketConnect.apply(this, args);
   };
 
   dgram.Socket.prototype.connect = function guardedDgramConnect(...args) {
-    const address = typeof args[1] === "string" ? args[1] : "";
-    const clean = address.trim().replace(/^\[|\]$/g, "");
-    if (clean && net.isIP(clean) && !addressPermitted(clean.toLowerCase()) && isPrivateOrSpecialAddress(clean)) {
-      throw egressBlockedError(clean);
-    }
+    // dgram.connect(port[, address][, callback])
+    const address = typeof args[1] === "string" ? args[1]
+      : (args[0] && typeof args[0] === "object" ? args[0].address : "");
+    const blocked = shouldBlockLiteral(address);
+    if (blocked) throw egressBlockedError(blocked);
     return originalDgramConnect.apply(this, args);
   };
 
   dgram.Socket.prototype.send = function guardedDgramSend(...args) {
+    // send(msg, port[, address][, cb]) or send(msg, offset, length, port[, address][, cb])
     for (let i = 1; i < args.length; i++) {
       const arg = args[i];
       if (typeof arg === "string") {
-        const clean = arg.trim().replace(/^\[|\]$/g, "");
-        if (net.isIP(clean) && !addressPermitted(clean.toLowerCase()) && isPrivateOrSpecialAddress(clean)) {
-          throw egressBlockedError(clean);
-        }
+        const blocked = shouldBlockLiteral(arg);
+        if (blocked) throw egressBlockedError(blocked);
       }
     }
     return originalDgramSend.apply(this, args);
