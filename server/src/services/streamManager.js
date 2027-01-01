@@ -640,17 +640,17 @@ async function createStream(
   const magnetHash = magnet ? sha256(String(magnet)) : sha256(torrentBuffer || id);
   await db.prepare("INSERT INTO stream_sessions(id,token_hash,user_id,title,magnet_hash,item_key,status,position_seg,position,duration,created_at,last_seen) VALUES(?,?,?,?,?,?,'active',?,?,?,?,?)")
     .run(
-      id,
-      sha256(token),
-      userId || null,
-      title || "Custom stream",
-      magnetHash,
-      itemKey || null,
-      currentSeg,
-      startPos,
-      expectedDuration,
-      now,
-      now
+    id,
+    sha256(token),
+    userId || null,
+    title || "Custom stream",
+    magnetHash,
+    itemKey || null,
+    currentSeg,
+    startPos,
+    expectedDuration,
+    now,
+    now
   );
   const rt = {
     id,
