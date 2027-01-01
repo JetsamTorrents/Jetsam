@@ -1,6 +1,6 @@
 # Docker deployment
 
-Jetsam ships a Compose stack with a Node.js API container and an Nginx frontend container. The frontend proxies API and WebSocket traffic to the private backend service.
+Jetsam ships with a Compose stack with a Node.js API container and an Nginx frontend container. The frontend proxies API and WebSocket traffic to the private backend service.
 
 ## Requirements
 
@@ -49,6 +49,8 @@ For an externally managed database, set:
 - `JETSAM_DATABASE_URL` to the matching connection URL
 
 For an externally managed Redis cache, set `JETSAM_CACHE_PROVIDER=redis` and `JETSAM_REDIS_URL`. Compose does not provision external SQL or Redis services.
+
+Outbound connections and DNS resolutions to private or reserved addresses are blocked at the process level (SSRF protection for custom torrents and streaming). Hosts named in `JETSAM_DATABASE_URL` and `JETSAM_REDIS_URL` are permitted automatically; additional internal destinations can be permitted with `JETSAM_EGRESS_PERMIT_HOSTS` (comma-separated).
 
 The server image includes FFmpeg and SQLite command-line tools. Automatic FFmpeg downloads are disabled in the container.
 

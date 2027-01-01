@@ -1,28 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 import { isPrivateOrSpecialAddress, resolvePublicAddresses } from "./networkSafety.js";
-import net from "node:net";
-
-const PUBLIC_TRACKER_HOSTS = new Set([
-  "tracker.opentrackr.org",
-  "open.stealth.si",
-  "tracker.torrent.eu.org",
-  "dler.org",
-  "tracker.dler.org",
-  "open.demonii.com",
-  "exodus.desync.com",
-  "tracker.openbittorrent.com",
-  "tracker.leechers-paradise.org",
-  "p4p.arenabg.com",
-  "tracker.acgnx.se",
-]);
-
-function validateTrackerHostname(hostname) {
-  const host = String(hostname || "").trim().toLowerCase();
-  if (!host) return false;
-  if (net.isIP(host)) return !isPrivateOrSpecialAddress(host);
-  return PUBLIC_TRACKER_HOSTS.has(host);
-}
 
 export function validateMagnetUrl(raw) {
   const value = String(raw || "").trim();
@@ -63,17 +41,15 @@ export function validateMagnetUrl(raw) {
   return { ok: true, url };
 }
 
-export async function validateMagnetNetworkUrls(raw) {
+export async function validateMagnetNetworkUrls(raw, internals = {}) {
+  const resolveAddresses = internals.resolveAddresses || resolvePublicAddresses;
   const basic = validateMagnetUrl(raw);
   if (!basic.ok) return basic;
   for (const param of ["xs", "ws", "tr"]) {
     for (const extra of basic.url.searchParams.getAll(param)) {
       try {
         const url = new URL(extra);
-        if (param === "tr" && !validateTrackerHostname(url.hostname)) {
-          return { ok: false, error: `unsafe ${param} parameter` };
-        }
-        await resolvePublicAddresses(url.hostname);
+        await resolveAddresses(url.hostname);
       } catch (_) {
         return { ok: false, error: `unsafe ${param} parameter` };
       }
@@ -82,7 +58,8 @@ export async function validateMagnetNetworkUrls(raw) {
   return basic;
 }
 
-export async function validateTrackerUrls(trackers) {
+export async function validateTrackerUrls(trackers, internals = {}) {
+  const resolveAddresses = internals.resolveAddresses || resolvePublicAddresses;
   const list = Array.isArray(trackers) ? trackers : (trackers ? [trackers] : []);
   for (const raw of list) {
     let url;
@@ -96,9 +73,8 @@ export async function validateTrackerUrls(trackers) {
     }
     if (url.username || url.password) return { ok: false, error: "unsafe torrent tracker" };
     if (isPrivateOrSpecialAddress(url.hostname)) return { ok: false, error: "unsafe torrent tracker" };
-    if (!validateTrackerHostname(url.hostname)) return { ok: false, error: "unsafe torrent tracker" };
     try {
-      await resolvePublicAddresses(url.hostname);
+      await resolveAddresses(url.hostname);
     } catch (_) {
       return { ok: false, error: "unsafe torrent tracker" };
     }
