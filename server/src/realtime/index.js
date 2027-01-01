@@ -31,6 +31,8 @@ export default function attachRealtime(httpServer, context) {
     partyRooms,
     partyTouch,
     streams,
+    partyConnectionLimit = 500,
+    partyRoomLimit = 100,
   } = context;
   // Real-time keepalive over the same HTTP server/origin. The browser tries
   // this first; if the socket drops it silently retries in the background while
@@ -40,6 +42,8 @@ export default function attachRealtime(httpServer, context) {
   const partyWss = new WebSocketServer({ noServer: true });
   const mediaWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 });
   const mediaSockets = new Map();
+  const partySockets = new Set();
+  const pendingPartyRooms = new Set();
   httpServer.on("upgrade", wrapAsyncEvent(async (req, socket, head) => {
     let url;
     try { url = new URL(req.url, "http://localhost"); } catch (_) { socket.destroy(); return; }
@@ -57,7 +61,21 @@ export default function attachRealtime(httpServer, context) {
         if (/^[A-Za-z0-9_-]{8,64}$/.test(g)) pid = "g:" + g;
       }
       if (!pid) { socket.destroy(); return; }
-      partyWss.handleUpgrade(req, socket, head, (ws) => partyWss.emit("connection", ws, req, { code, pid }));
+      const isNewRoom = !partyRooms.has(code) && !pendingPartyRooms.has(code);
+      if (partySockets.size >= partyConnectionLimit || (isNewRoom && partyRooms.size + pendingPartyRooms.size >= partyRoomLimit)) {
+        socket.destroy();
+        return;
+      }
+      partySockets.add(socket);
+      socket.once("close", () => {
+        partySockets.delete(socket);
+        if (!partyRooms.has(code)) pendingPartyRooms.delete(code);
+      });
+      if (isNewRoom) pendingPartyRooms.add(code);
+      partyWss.handleUpgrade(req, socket, head, (ws) => {
+        pendingPartyRooms.delete(code);
+        partyWss.emit("connection", ws, req, { code, pid });
+      });
       return;
     }
     const mediaMatch = url.pathname.match(/^\/api\/stream\/([^/]+)\/media-ws$/);

@@ -81,6 +81,35 @@ test("state-changing requests reject a foreign Origin before route execution", a
   assert.equal(databaseCalls, 0);
 });
 
+test("state-changing requests require a source when a session cookie is present", async () => {
+  const db = {
+    prepare() {
+      return { get: async () => undefined, all: async () => [], run: async () => ({ changes: 0 }) };
+    },
+    cache: { rateLimit: async () => true, retryAfterSec: async () => 0 },
+  };
+  const { app } = createApp(db);
+  const server = app.listen(0, "127.0.0.1");
+  servers.add(server);
+  await new Promise((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const [anonymous, cookieAuthenticated] = await Promise.all([
+    fetch(`${base}/api/auth/logout`, { method: "POST" }),
+    fetch(`${base}/api/auth/logout`, {
+      method: "POST",
+      headers: { Cookie: "jetsam_session=present" },
+    }),
+  ]);
+  assert.equal(anonymous.status, 403);
+  assert.deepEqual(await anonymous.json(), { error: "Auth requires HTTPS. Please use the secure version." });
+  assert.equal(cookieAuthenticated.status, 403);
+  assert.deepEqual(await cookieAuthenticated.json(), { error: "Request source required" });
+});
+
 test("custom torrent creation, retrieval and direct upload require login", async () => {
   const db = {
     prepare() {
@@ -149,7 +178,10 @@ test("the admin custom-torrent switch blocks every creation and playback path", 
   });
 
   const base = `http://127.0.0.1:${server.address().port}`;
-  const headers = { Cookie: `jetsam_session=${encodeURIComponent(token)}` };
+  const headers = {
+    Cookie: `jetsam_session=${encodeURIComponent(token)}`,
+    Origin: new URL(base).origin,
+  };
   const responses = await Promise.all([
     fetch(`${base}/api/custom`, {
       method: "POST",
@@ -221,7 +253,10 @@ test("custom source metadata, playback and deletion enforce owner authorization"
 
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
-    const headers = { Cookie: `jetsam_session=${encodeURIComponent(token)}` };
+    const headers = {
+      Cookie: `jetsam_session=${encodeURIComponent(token)}`,
+      Origin: new URL(base).origin,
+    };
     const responses = await Promise.all([
       fetch(`${base}/api/custom/${sourceId}`, { headers }),
       fetch(`${base}/api/custom/${sourceId}`, { method: "DELETE", headers }),

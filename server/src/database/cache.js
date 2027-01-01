@@ -4,6 +4,8 @@ import crypto from "node:crypto";
 
 const MAX_RATE_LIMIT_KEYS = 10000;
 const RATE_MAP_PRUNE_INTERVAL_MS = 1000;
+const MAX_OVERFLOW_RATE_POLICIES = 32;
+const MAX_OVERFLOW_RATE_EVENTS = 10000;
 
 const RATE_LIMIT_SCRIPT = [
   "local now = tonumber(ARGV[1])",
@@ -25,6 +27,8 @@ class Cache {
   constructor() {
     this.client = null;
     this.rateMap = new Map();
+    this.rateWindowMap = new Map();
+    this.overflowRateMap = new Map();
     this.lastRateMapPrune = 0;
   }
 
@@ -58,23 +62,50 @@ class Cache {
     }
 
     const recent = (this.rateMap.get(key) || []).filter((timestamp) => now - timestamp < windowMs);
-    if (!this.rateMap.has(key) && this.rateMap.size >= MAX_RATE_LIMIT_KEYS) {
-      if (now - this.lastRateMapPrune >= RATE_MAP_PRUNE_INTERVAL_MS) {
+    if (!this.rateMap.has(key)) {
+      if (this.rateMap.size >= MAX_RATE_LIMIT_KEYS && now - this.lastRateMapPrune >= RATE_MAP_PRUNE_INTERVAL_MS) {
         this.lastRateMapPrune = now;
         for (const [entry, timestamps] of this.rateMap) {
-          if (!timestamps.length || now - timestamps[timestamps.length - 1] >= windowMs) {
+          const entryWindow = this.rateWindowMap.get(entry) || windowMs;
+          if (!timestamps.length || now - timestamps[timestamps.length - 1] >= entryWindow) {
             this.rateMap.delete(entry);
+            this.rateWindowMap.delete(entry);
           }
         }
+        for (const [policy, timestamps] of this.overflowRateMap) {
+          const [, policyWindow] = policy.split(":").map(Number);
+          const active = timestamps.filter((timestamp) => now - timestamp < policyWindow);
+          if (active.length) this.overflowRateMap.set(policy, active);
+          else this.overflowRateMap.delete(policy);
+        }
       }
-      if (this.rateMap.size >= MAX_RATE_LIMIT_KEYS) return false;
+
+      const policy = `${max}:${windowMs}`;
+      const overflow = (this.overflowRateMap.get(policy) || [])
+        .filter((timestamp) => now - timestamp < windowMs);
+      if (this.rateMap.size >= MAX_RATE_LIMIT_KEYS || overflow.length) {
+        // Unknown identities share a bounded budget for this rate-limit policy.
+        // Keep using it after capacity becomes available until its events expire,
+        // so an identity cannot shed its overflow hits by entering the main map.
+        if (overflow.length >= Math.min(max, MAX_OVERFLOW_RATE_EVENTS)) {
+          this.overflowRateMap.set(policy, overflow);
+          return false;
+        }
+        if (!this.overflowRateMap.has(policy) && this.overflowRateMap.size >= MAX_OVERFLOW_RATE_POLICIES) return false;
+        overflow.push(now);
+        this.overflowRateMap.set(policy, overflow);
+        return true;
+      }
+      if (this.overflowRateMap.has(policy)) this.overflowRateMap.delete(policy);
     }
     if (recent.length >= max) {
       this.rateMap.set(key, recent);
+      this.rateWindowMap.set(key, windowMs);
       return false;
     }
     recent.push(now);
     this.rateMap.set(key, recent);
+    this.rateWindowMap.set(key, windowMs);
     return true;
   }
 

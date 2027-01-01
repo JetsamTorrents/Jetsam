@@ -24,6 +24,8 @@ SQLite is the default relational database. MySQL, MariaDB, and PostgreSQL adapte
 
 The application stores its database, temporary session/stream files, and image cache in separate configurable directories. Deployments should persist the data directory and back up it independently from container images.
 
+The in-memory rate limiter caps its identity map at 10,000 keys. When full, new identities share a bounded overflow budget per exact `(maximum, window)` policy: their requests count together and are rejected once the shared policy limit is reached, until those events expire. Overflow state holds at most 32 policies and 10,000 events per policy; additional policies fail closed until a policy bucket expires. Existing identities retain independent counters, and expired map entries are pruned to make room.
+
 ## Verification
 
 Backend checks and tests run from `server/`:

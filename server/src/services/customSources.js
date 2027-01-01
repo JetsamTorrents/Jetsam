@@ -29,20 +29,7 @@ export function putCustomSource(source) {
 
   let totalBytes = 0;
   for (const entry of customSources.values()) totalBytes += sourceBytes(entry);
-  while (customSources.size >= MAX_CUSTOM_SOURCE_COUNT || totalBytes + record.storageBytes > MAX_CUSTOM_SOURCES_BYTES) {
-    let oldestId = null;
-    let oldestSource = null;
-    for (const [id, entry] of customSources) {
-      if (!oldestSource || (entry.lastUsed || entry.createdAt) < (oldestSource.lastUsed || oldestSource.createdAt)) {
-        oldestId = id;
-        oldestSource = entry;
-      }
-    }
-    if (!oldestSource) break;
-    totalBytes -= sourceBytes(oldestSource);
-    customSources.delete(oldestId);
-  }
-  if (totalBytes + record.storageBytes > MAX_CUSTOM_SOURCES_BYTES) {
+  if (customSources.size >= MAX_CUSTOM_SOURCE_COUNT || totalBytes + record.storageBytes > MAX_CUSTOM_SOURCES_BYTES) {
     throw Object.assign(new Error("Custom torrent storage is full"), { status: 503 });
   }
 
