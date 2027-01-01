@@ -6,6 +6,27 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { prepareSafeTorrentInput } from "../services/stream/webSeeds.js";
+import { createTrailerResolveProvider } from "../services/catalog/providers/trailerResolve.js";
+
+async function defaultFetchJson(url, { timeout = 12000 } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      headers: { accept: "application/json", "user-agent": "Jetsam/1.0" },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const trailerResolve = createTrailerResolveProvider({ fetchJson: defaultFetchJson });
+const { resolveTrailerCandidates, downloadDirectTrailer } = trailerResolve;
 
 export default function registerMediaRoutes(app, context) {
   const {
@@ -141,7 +162,7 @@ export default function registerMediaRoutes(app, context) {
   }
   const trailerSweeper = setInterval(sweepTrailers, 10 * 60000);
   if (trailerSweeper.unref) trailerSweeper.unref();
-  function startTrailerJob(id) {
+  function startTrailerJob(id, meta = {}) {
     if (trailerJobs.has(id)) return true;
     const activeJobs = [...trailerJobs.values()].filter((job) => job.status === "downloading").length;
     if (activeJobs >= MAX_ACTIVE_TRAILER_JOBS) return false;
@@ -154,36 +175,62 @@ export default function registerMediaRoutes(app, context) {
     if (trailerJobs.size >= MAX_TRAILER_JOBS) return false;
     const job = { status: "downloading", startedAt: Date.now(), error: null };
     trailerJobs.set(id, job);
-    try {
-      const child = spawn(config.paths.ytDlp, [
-        "--no-playlist", "--no-warnings", "-q",
-        "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4][height<=720]/b[height<=720]",
-        "--merge-output-format", "mp4",
-        "-o", path.join(TRAILER_DIR, "%(id)s.%(ext)s"),
-        `https://www.youtube.com/watch?v=${id}`,
-      ], { stdio: ["ignore", "ignore", "pipe"] });
-      let errBuf = "";
-      const killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch (_) {} }, 180000);
-      if (child.stderr) child.stderr.on("data", (c) => { errBuf = (errBuf + c.toString()).slice(-500); });
-      child.on("error", () => {
-        clearTimeout(killTimer);
-        job.status = "error"; job.error = "could not load trailer";
-        setTimeout(() => { if (trailerJobs.get(id) === job) trailerJobs.delete(id); }, 60000);
-      });
-      child.on("close", (code) => {
-        clearTimeout(killTimer);
-        if (code === 0 && trailerFilePath(id)) {
-          job.status = "ready";
-          setTimeout(() => { if (trailerJobs.get(id) === job) trailerJobs.delete(id); }, 10 * 60000);
-        } else {
-          job.status = "error"; job.error = "could not load trailer";
-          setTimeout(() => { if (trailerJobs.get(id) === job) trailerJobs.delete(id); }, 60000);
-        }
-      });
-    } catch (_) {
+
+    const finishError = () => {
       job.status = "error"; job.error = "could not load trailer";
       setTimeout(() => { if (trailerJobs.get(id) === job) trailerJobs.delete(id); }, 60000);
-    }
+    };
+    const finishReady = () => {
+      job.status = "ready";
+      setTimeout(() => { if (trailerJobs.get(id) === job) trailerJobs.delete(id); }, 10 * 60000);
+    };
+
+    const tryYtDlp = (youtubeId) => new Promise((resolve) => {
+      try {
+        const child = spawn(config.paths.ytDlp, [
+          "--no-playlist", "--no-warnings", "-q",
+          "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4][height<=720]/b[height<=720]",
+          "--merge-output-format", "mp4",
+          "-o", path.join(TRAILER_DIR, `${id}.%(ext)s`),
+          `https://www.youtube.com/watch?v=${youtubeId}`,
+        ], { stdio: ["ignore", "ignore", "pipe"] });
+        const killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch (_) {} }, 180000);
+        child.on("error", () => { clearTimeout(killTimer); resolve(false); });
+        child.on("close", (code) => {
+          clearTimeout(killTimer);
+          resolve(code === 0 && !!trailerFilePath(id));
+        });
+      } catch (_) {
+        resolve(false);
+      }
+    });
+
+    (async () => {
+      try {
+        const { candidates, archive } = await resolveTrailerCandidates({
+          title: meta.title,
+          year: meta.year,
+          imdbId: meta.imdbId,
+          tmdbId: meta.tmdbId,
+          youtubeId: id,
+          kind: meta.kind,
+        });
+        // Prefer Archive.org direct MP4 when YouTube is bot-blocked from this host.
+        if (archive?.downloadUrl) {
+          const dest = path.join(TRAILER_DIR, `${id}.mp4`);
+          const ok = await downloadDirectTrailer(archive.downloadUrl, dest);
+          if (ok && trailerFilePath(id)) return finishReady();
+          try { fs.unlinkSync(dest); } catch (_) {}
+        }
+        for (const c of candidates) {
+          const yid = c.youtubeId || id;
+          if (await tryYtDlp(yid)) return finishReady();
+        }
+        finishError();
+      } catch (_) {
+        finishError();
+      }
+    })();
     return true;
   }
   app.post("/api/trailer", optionalAuth, kidsModeGuard, async (req, res) => {
@@ -196,7 +243,28 @@ export default function registerMediaRoutes(app, context) {
     const publicId = String((req.body || {}).publicId || "");
     if (req.kidsModeEnabled && !(await isKidsSafeTrailer(publicId, id))) return res.status(403).json({ error: "Trailer unavailable in Kids Mode" });
     if (trailerFilePath(id)) return res.json({ id, status: "ready", url: `/api/trailer/${id}/file${publicId ? `?publicId=${encodeURIComponent(publicId)}` : ""}` });
-    if (!startTrailerJob(id)) return res.status(503).json({ error: "Trailer service is busy" });
+    let meta = {
+      title: String((req.body || {}).title || "").trim() || undefined,
+      year: Number((req.body || {}).year) || undefined,
+      imdbId: String((req.body || {}).imdbId || "").trim() || undefined,
+      tmdbId: Number((req.body || {}).tmdbId) || undefined,
+      kind: String((req.body || {}).kind || "movie"),
+    };
+    if (publicId && catalog?.getItemByPublicId) {
+      try {
+        const item = await catalog.getItemByPublicId(db, publicId);
+        if (item) {
+          meta = {
+            title: meta.title || item.title,
+            year: meta.year || item.year,
+            imdbId: meta.imdbId || item.imdbId,
+            tmdbId: meta.tmdbId || item.tmdbId,
+            kind: item.kind || meta.kind,
+          };
+        }
+      } catch (_) {}
+    }
+    if (!startTrailerJob(id, meta)) return res.status(503).json({ error: "Trailer service is busy" });
     res.status(202).json({ id, status: "downloading" });
   });
   app.get("/api/trailer/:id/status", kidsModeGuard, async (req, res) => {

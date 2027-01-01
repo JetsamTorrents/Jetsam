@@ -20,22 +20,25 @@ export function validateMagnetUrl(raw) {
     return { ok: false, error: "too many magnet URLs" };
   }
 
+  // Strip bad tracker/webseed params instead of rejecting the whole magnet.
+  // Playback only needs a valid infohash; DHT/PEX still work without every tr=.
   for (const param of ["xs", "ws", "tr"]) {
-    for (const rawExtra of url.searchParams.getAll(param)) {
+    const values = url.searchParams.getAll(param);
+    url.searchParams.delete(param);
+    for (const rawExtra of values) {
       let extra;
       try {
         extra = new URL(rawExtra);
       } catch (_) {
-        return { ok: false, error: `unsafe ${param} parameter` };
+        continue;
       }
       const allowed = param === "tr"
         ? ["http:", "https:", "ws:", "wss:", "udp:"]
         : ["http:", "https:"];
-      if (!allowed.includes(extra.protocol)) {
-        return { ok: false, error: `unsafe ${param} parameter` };
-      }
-      if (extra.username || extra.password) return { ok: false, error: `unsafe ${param} parameter` };
-      if (isPrivateOrSpecialAddress(extra.hostname)) return { ok: false, error: `unsafe ${param} parameter` };
+      if (!allowed.includes(extra.protocol)) continue;
+      if (extra.username || extra.password) continue;
+      if (isPrivateOrSpecialAddress(extra.hostname)) continue;
+      url.searchParams.append(param, rawExtra);
     }
   }
   return { ok: true, url };
@@ -45,39 +48,43 @@ export async function validateMagnetNetworkUrls(raw, internals = {}) {
   const resolveAddresses = internals.resolveAddresses || resolvePublicAddresses;
   const basic = validateMagnetUrl(raw);
   if (!basic.ok) return basic;
+  const url = basic.url;
   for (const param of ["xs", "ws", "tr"]) {
-    for (const extra of basic.url.searchParams.getAll(param)) {
+    const values = url.searchParams.getAll(param);
+    url.searchParams.delete(param);
+    for (const extra of values) {
       try {
-        const url = new URL(extra);
-        await resolveAddresses(url.hostname);
+        const extraUrl = new URL(extra);
+        await resolveAddresses(extraUrl.hostname);
+        url.searchParams.append(param, extra);
       } catch (_) {
-        return { ok: false, error: `unsafe ${param} parameter` };
+        // DNS failure / private resolution: drop this URL, keep the magnet.
       }
     }
   }
-  return basic;
+  return { ok: true, url };
 }
 
 export async function validateTrackerUrls(trackers, internals = {}) {
   const resolveAddresses = internals.resolveAddresses || resolvePublicAddresses;
   const list = Array.isArray(trackers) ? trackers : (trackers ? [trackers] : []);
+  const safe = [];
   for (const raw of list) {
     let url;
     try {
       url = new URL(String(raw || ""));
     } catch (_) {
-      return { ok: false, error: "unsafe torrent tracker" };
+      continue;
     }
-    if (!["http:", "https:", "ws:", "wss:", "udp:"].includes(url.protocol)) {
-      return { ok: false, error: "unsafe torrent tracker" };
-    }
-    if (url.username || url.password) return { ok: false, error: "unsafe torrent tracker" };
-    if (isPrivateOrSpecialAddress(url.hostname)) return { ok: false, error: "unsafe torrent tracker" };
+    if (!["http:", "https:", "ws:", "wss:", "udp:"].includes(url.protocol)) continue;
+    if (url.username || url.password) continue;
+    if (isPrivateOrSpecialAddress(url.hostname)) continue;
     try {
       await resolveAddresses(url.hostname);
+      safe.push(String(raw));
     } catch (_) {
-      return { ok: false, error: "unsafe torrent tracker" };
+      // drop unresolvable trackers
     }
   }
-  return { ok: true };
+  return { ok: true, trackers: safe };
 }
