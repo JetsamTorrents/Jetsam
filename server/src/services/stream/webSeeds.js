@@ -59,6 +59,14 @@ export async function prepareSafeTorrentInput({ magnet, torrentBuffer, webSeeds 
     const trackerValidation = await validateTrackerUrls(trackers);
     if (!trackerValidation.ok) throw Object.assign(new Error(trackerValidation.error), { status: 400 });
 
+    // Apply the filtered tracker list: validation drops unsafe/unresolvable trackers
+    // instead of rejecting the file, so the re-encoded buffer must not carry them.
+    const safeTrackers = trackerValidation.trackers;
+    if (safeTrackers.length !== trackers.length) {
+      parsed.announce = safeTrackers;
+      safeTorrentBuffer = Buffer.from(toTorrentFile(parsed));
+    }
+
     const torrentSeeds = Array.isArray(parsed.urlList) ? parsed.urlList : [];
     seeds.push(...torrentSeeds);
     if (torrentSeeds.length) {

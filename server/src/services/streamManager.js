@@ -31,9 +31,17 @@ let client = null;
 let activeGenerations = 0;
 const runtime = new Map();
 
+// NAT traversal (UPnP + NAT-PMP) is off by default. On a public-IP host there is no
+// gateway to map through, and its SSDP multicast / gateway packets are rejected by
+// the egress guard anyway. Set JETSAM_TORRENT_NAT_TRAVERSAL=1 to opt back in.
+export function torrentClientOptions(env = process.env) {
+  const natTraversal = String(env.JETSAM_TORRENT_NAT_TRAVERSAL || "").trim() === "1";
+  return { maxConns: 24, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0, webSeeds: false, natUpnp: natTraversal, natPmp: natTraversal };
+}
+
 function getClient() {
   // Native URL-list fetching bypasses the pinned HTTP client; safe web seeds are attached manually.
-  if (!client) client = new WebTorrent({ maxConns: 24, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0, webSeeds: false });
+  if (!client) client = new WebTorrent(torrentClientOptions());
   return client;
 }
 function httpErr(status, msg) { const e = new Error(msg); e.status = status; return e; }

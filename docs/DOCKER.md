@@ -52,6 +52,8 @@ For an externally managed Redis cache, set `JETSAM_CACHE_PROVIDER=redis` and `JE
 
 Outbound connections and DNS resolutions to private or reserved addresses are blocked at the process level (SSRF protection for custom torrents and streaming). Hosts named in `JETSAM_DATABASE_URL` and `JETSAM_REDIS_URL` are permitted automatically; additional internal destinations can be permitted with `JETSAM_EGRESS_PERMIT_HOSTS` (comma-separated).
 
+Torrent NAT traversal (UPnP and NAT-PMP) is disabled by default. On a host with a public IP there is no gateway to map ports through, so it only produced failed discovery attempts. Set `JETSAM_TORRENT_NAT_TRAVERSAL=1` if the server runs behind a NAT you control; the gateway address must also be reachable under the egress rules above.
+
 The server image includes FFmpeg and SQLite command-line tools. Automatic FFmpeg downloads are disabled in the container.
 
 ## Administrator access
