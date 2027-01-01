@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 import dns from "node:dns";
+import dgram from "node:dgram";
 import http from "node:http";
 import https from "node:https";
+import net from "node:net";
 import ipaddr from "ipaddr.js";
 
 export function isPrivateOrSpecialAddress(address) {
@@ -98,4 +100,144 @@ export async function safeFetchHttp(rawUrl, options = {}, internals = {}) {
     return res;
   }
   throw new Error("too many redirects");
+}
+
+export function collectEgressPermitsFromEnv(env = process.env) {
+  const hosts = new Set();
+  const addresses = new Set();
+  const addHost = (value) => {
+    const host = String(value || "").trim().replace(/^\[|\]$/g, "").toLowerCase();
+    if (!host) return;
+    hosts.add(host);
+    if (net.isIP(host)) addresses.add(host);
+  };
+  for (const raw of [
+    env.JETSAM_DATABASE_URL,
+    env.JETSAM_REDIS_URL,
+    env.JETSAM_CACHE_URL,
+    env.DATABASE_URL,
+    env.REDIS_URL,
+  ]) {
+    if (!raw) continue;
+    try {
+      const { hostname } = new URL(String(raw));
+      if (hostname) addHost(hostname);
+    } catch (_) { /* non-URL DSNs fall back to the manual override below */ }
+  }
+  for (const value of String(env.JETSAM_EGRESS_PERMIT_HOSTS || "").split(",")) addHost(value);
+  return { permittedHosts: [...hosts], permittedAddresses: [...addresses] };
+}
+
+let egressGuardState = null;
+
+function egressBlockedError(address) {
+  return new Error(`blocked connection to private or reserved address: ${address}`);
+}
+
+export function installEgressGuard({ permittedHosts = [], permittedAddresses = [] } = {}) {
+  if (egressGuardState) return egressGuardState.uninstall;
+  const permittedHostSet = new Set(permittedHosts.map((host) => String(host || "").trim().replace(/^\[|\]$/g, "").toLowerCase()).filter(Boolean));
+  const permittedAddressSet = new Set(permittedAddresses.map((address) => String(address || "").trim().replace(/^\[|\]$/g, "").toLowerCase()).filter(Boolean));
+
+  const hostnamePermitted = (hostname) => permittedHostSet.has(String(hostname || "").trim().replace(/^\[|\]$/g, "").toLowerCase());
+  const addressPermitted = (address) => permittedAddressSet.has(String(address || "").trim().toLowerCase());
+
+  const originalLookup = dns.lookup;
+  const originalPromisesLookup = dns.promises.lookup;
+  const originalSocketConnect = net.Socket.prototype.connect;
+  const originalDgramConnect = dgram.Socket.prototype.connect;
+  const originalDgramSend = dgram.Socket.prototype.send;
+
+  dns.lookup = function guardedLookup(hostname, options, callback) {
+    if (typeof options === "function") {
+      callback = options;
+      options = undefined;
+    }
+    const name = String(hostname || "");
+    return originalLookup.call(dns, name, options, function (error, address, family) {
+      if (error) return callback(error, address, family);
+      const results = Array.isArray(address)
+        ? address
+        : (address === undefined || address === null ? [] : [{ address, family }]);
+      if (!hostnamePermitted(name)) {
+        for (const entry of results) {
+          if (entry && isPrivateOrSpecialAddress(entry.address)) {
+            return callback(egressBlockedError(entry.address), address, family);
+          }
+        }
+      }
+      return callback(null, address, family);
+    });
+  };
+
+  dns.promises.lookup = async function guardedLookup(hostname, options) {
+    const result = await originalPromisesLookup.call(dns.promises, hostname, options);
+    if (hostnamePermitted(hostname)) return result;
+    const results = Array.isArray(result) ? result : [result];
+    for (const entry of results) {
+      if (entry && isPrivateOrSpecialAddress(entry.address)) {
+        throw egressBlockedError(entry.address);
+      }
+    }
+    return result;
+  };
+
+  net.Socket.prototype.connect = function guardedConnect(...args) {
+    let host;
+    let first = args[0];
+    if (Array.isArray(first)) first = first[0];
+    if (first && typeof first === "object") {
+      host = first.host;
+    } else if (typeof first === "number" && typeof args[1] === "string") {
+      host = args[1];
+    }
+    if (host !== undefined && host !== null && String(host) !== "") {
+      const clean = String(host).trim().replace(/^\[|\]$/g, "");
+      if (net.isIP(clean) && !addressPermitted(clean.toLowerCase()) && isPrivateOrSpecialAddress(clean)) {
+        const error = egressBlockedError(clean);
+        const callback = args[args.length - 1];
+        process.nextTick(() => {
+          if (typeof callback === "function") callback(error);
+          this.destroy(error);
+        });
+        return this;
+      }
+    }
+    return originalSocketConnect.apply(this, args);
+  };
+
+  dgram.Socket.prototype.connect = function guardedDgramConnect(...args) {
+    const address = typeof args[1] === "string" ? args[1] : "";
+    const clean = address.trim().replace(/^\[|\]$/g, "");
+    if (clean && net.isIP(clean) && !addressPermitted(clean.toLowerCase()) && isPrivateOrSpecialAddress(clean)) {
+      throw egressBlockedError(clean);
+    }
+    return originalDgramConnect.apply(this, args);
+  };
+
+  dgram.Socket.prototype.send = function guardedDgramSend(...args) {
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "string") {
+        const clean = arg.trim().replace(/^\[|\]$/g, "");
+        if (net.isIP(clean) && !addressPermitted(clean.toLowerCase()) && isPrivateOrSpecialAddress(clean)) {
+          throw egressBlockedError(clean);
+        }
+      }
+    }
+    return originalDgramSend.apply(this, args);
+  };
+
+  const uninstall = function uninstallEgressGuard() {
+    if (egressGuardState?.uninstall !== uninstall) return;
+    dns.lookup = originalLookup;
+    dns.promises.lookup = originalPromisesLookup;
+    net.Socket.prototype.connect = originalSocketConnect;
+    dgram.Socket.prototype.connect = originalDgramConnect;
+    dgram.Socket.prototype.send = originalDgramSend;
+    egressGuardState = null;
+  };
+
+  egressGuardState = { uninstall };
+  return uninstall;
 }

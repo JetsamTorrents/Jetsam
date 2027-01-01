@@ -6,8 +6,14 @@ import streams from "./services/streamManager.js";
 import { ensureMediaTools } from "./services/mediaTools.js";
 import createApp from "./app.js";
 import attachRealtime from "./realtime/index.js";
+import { collectEgressPermitsFromEnv, installEgressGuard } from "./utils/networkSafety.js";
 
 async function startServer() {
+  // Process-wide safety net: block every outbound connection and DNS
+  // resolution to a private or reserved address unless it belongs to a
+  // configured internal service (database, Redis, manual overrides).
+  installEgressGuard(collectEgressPermitsFromEnv());
+
   await databaseReady;
 
   try {

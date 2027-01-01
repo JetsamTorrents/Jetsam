@@ -2,12 +2,14 @@
 
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import dns from "node:dns";
+import http from "node:http";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createAuthService } from "../src/services/auth.js";
 import customSources, { putCustomSource } from "../src/services/customSources.js";
 import { validateMagnetUrl, validateMagnetNetworkUrls, validateTrackerUrls } from "../src/utils/magnetSafety.js";
-import { isPrivateOrSpecialAddress, safeFetchHttp, validateSafeHttpUrl } from "../src/utils/networkSafety.js";
+import { collectEgressPermitsFromEnv, installEgressGuard, isPrivateOrSpecialAddress, safeFetchHttp, validateSafeHttpUrl } from "../src/utils/networkSafety.js";
 import { createSafeWebSeedConnection, prepareSafeTorrentInput, validateWebSeedUrls } from "../src/services/stream/webSeeds.js";
 import parseTorrent from "parse-torrent";
 import { Buffer } from "node:buffer";
@@ -50,6 +52,72 @@ test("magnet and torrent tracker network destinations reject private literals", 
   assert.equal((await validateMagnetNetworkUrls("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&tr=udp://127.0.0.1:80")).ok, false);
   assert.equal((await validateTrackerUrls(["udp://127.0.0.1:80"])).ok, false);
   assert.equal((await validateTrackerUrls(["udp://8.8.8.8:80"])).ok, true);
+});
+
+test("tracker hostnames are validated by public DNS resolution instead of an allowlist", async () => {
+  const resolveAddresses = async (hostname) => {
+    if (hostname === "unlisted-tracker.example") return [{ address: "93.184.216.34", family: 4 }];
+    if (hostname === "rebind.example") throw new Error("URL resolved to a private or reserved address");
+    throw new Error(`unexpected hostname: ${hostname}`);
+  };
+  const internals = { resolveAddresses };
+  assert.equal((await validateTrackerUrls(["udp://unlisted-tracker.example:1337/announce"], internals)).ok, true);
+  assert.equal((await validateTrackerUrls(["udp://rebind.example:1337/announce"], internals)).ok, false);
+  assert.equal((await validateMagnetNetworkUrls(
+    "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&tr=udp://unlisted-tracker.example:1337/announce",
+    internals
+  )).ok, true);
+  assert.equal((await validateMagnetNetworkUrls(
+    "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef&tr=udp://rebind.example:1337/announce",
+    internals
+  )).ok, false);
+});
+
+test("the process-wide egress guard blocks private DNS resolutions and private literal connections", async () => {
+  const uninstall = installEgressGuard();
+  try {
+    await assert.rejects(dns.promises.lookup("127.0.0.1"), /private or reserved address/);
+    await assert.rejects(dns.promises.lookup("::1"), /private or reserved address/);
+    assert.equal((await dns.promises.lookup("8.8.8.8")).address, "8.8.8.8");
+    await new Promise((resolve, reject) => {
+      dns.lookup("10.0.0.5", (error) => (error ? resolve() : reject(new Error("expected the guard to block 10.0.0.5"))));
+    });
+    const blocked = await new Promise((resolve) => {
+      const req = http.request("http://127.0.0.1:9/x", () => resolve("connected"));
+      req.on("error", (error) => resolve(/private or reserved address/.test(error.message) ? "blocked" : "failed"));
+      req.end();
+    });
+    assert.equal(blocked, "blocked");
+  } finally {
+    uninstall();
+  }
+  assert.equal((await dns.promises.lookup("127.0.0.1")).address, "127.0.0.1");
+});
+
+test("the egress guard permits explicitly configured internal services", async () => {
+  const uninstall = installEgressGuard({ permittedHosts: ["localhost"], permittedAddresses: ["127.0.0.1"] });
+  try {
+    const resolved = await dns.promises.lookup("localhost");
+    assert.ok(["127.0.0.1", "::1"].includes(resolved.address));
+    const outcome = await new Promise((resolve) => {
+      const req = http.request("http://127.0.0.1:9/x", () => resolve("connected"));
+      req.on("error", (error) => resolve(/private or reserved address/.test(error.message) ? "blocked" : "refused"));
+      req.end();
+    });
+    assert.equal(outcome, "refused");
+  } finally {
+    uninstall();
+  }
+});
+
+test("egress permits are derived from service URLs and manual overrides", () => {
+  const permits = collectEgressPermitsFromEnv({
+    JETSAM_DATABASE_URL: "mysql://jetsam:secret@db.internal:3306/jetsam",
+    JETSAM_REDIS_URL: "redis://cache.internal:6379/0",
+    JETSAM_EGRESS_PERMIT_HOSTS: "10.20.30.40, stats.internal ",
+  });
+  assert.deepEqual([...permits.permittedHosts].sort(), ["10.20.30.40", "cache.internal", "db.internal", "stats.internal"]);
+  assert.deepEqual(permits.permittedAddresses, ["10.20.30.40"]);
 });
 
 test("safe web seeds remain available while magnet xs/ws requests are sanitized", async () => {
