@@ -94,6 +94,24 @@ test("the process-wide egress guard blocks private DNS resolutions and private l
   assert.equal((await dns.promises.lookup("127.0.0.1")).address, "127.0.0.1");
 });
 
+test("unspecified bind addresses survive the egress guard lookup but cannot be connected to", async () => {
+  const uninstall = installEgressGuard();
+  try {
+    const lookedUp = await new Promise((resolve, reject) => {
+      dns.lookup("0.0.0.0", { all: true }, (error, addresses) => (error ? reject(error) : resolve(addresses)));
+    });
+    assert.equal(lookedUp[0].address, "0.0.0.0");
+    const blocked = await new Promise((resolve) => {
+      const req = http.request("http://0.0.0.0:9/x", () => resolve("connected"));
+      req.on("error", (error) => resolve(/private or reserved address/.test(error.message) ? "blocked" : "failed"));
+      req.end();
+    });
+    assert.equal(blocked, "blocked");
+  } finally {
+    uninstall();
+  }
+});
+
 test("the egress guard permits explicitly configured internal services", async () => {
   const uninstall = installEgressGuard({ permittedHosts: ["localhost"], permittedAddresses: ["127.0.0.1"] });
   try {
