@@ -36,7 +36,21 @@ const runtime = new Map();
 // the egress guard anyway. Set JETSAM_TORRENT_NAT_TRAVERSAL=1 to opt back in.
 export function torrentClientOptions(env = process.env) {
   const natTraversal = String(env.JETSAM_TORRENT_NAT_TRAVERSAL || "").trim() === "1";
-  return { maxConns: 24, dhtPort: 6882, torrentPort: 6883, uploadLimit: 0, webSeeds: false, natUpnp: natTraversal, natPmp: natTraversal };
+  // Ports are env-overridable so deploy-time validation (and co-located test
+  // runs) can use ephemeral ports instead of colliding with a live instance.
+  const port = (v, fallback) => {
+    const n = Number(String(v ?? "").trim());
+    return Number.isInteger(n) && n >= 0 && n <= 65535 ? n : fallback;
+  };
+  return {
+    maxConns: 24,
+    dhtPort: port(env.JETSAM_DHT_PORT, 6882),
+    torrentPort: port(env.JETSAM_TORRENT_PORT, 6883),
+    uploadLimit: 0,
+    webSeeds: false,
+    natUpnp: natTraversal,
+    natPmp: natTraversal,
+  };
 }
 
 function getClient() {
