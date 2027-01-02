@@ -215,7 +215,7 @@ function closePlayer() {
 }
 
 onMounted(() => {
-  setPageMeta("Sports · Jetsam", "Live and recent sports streams");
+  setPageMeta({ title: "Sports", description: "Live and recent sports streams" });
   load();
   // Live rail data is cached 60s server-side; refresh at the same cadence.
   refreshTimer = setInterval(() => { if (!document.hidden && !playing.value) load(); }, 60000);
@@ -282,4 +282,3 @@ onUnmounted(() => {
   .ev-grid { grid-template-columns: 1fr; }
   .sp-frame { height: 48vh; }
 }
-</style>
