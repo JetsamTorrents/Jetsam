@@ -6,6 +6,7 @@
       <a href="/#movies" @click.prevent="goCategory('movies')">{{ t("navMovies") }}</a>
       <a href="/#tv" @click.prevent="goCategory('tv')">{{ t("navTv") }}</a>
       <a href="/#anime" @click.prevent="goCategory('anime')">{{ t("navAnime") }}</a>
+      <router-link to="/sports">{{ t("navSports") }}</router-link>
       <router-link v-if="auth.user" to="/friends">{{ t("friendsTitle") }}</router-link>
       <router-link to="/leaderboard">{{ t("watchLeaderboard") }}</router-link>
       <router-link v-if="auth.user && auth.user.isAdmin" to="/admin" class="admin-link">{{ t("adminTitle") }}</router-link>
@@ -40,7 +41,7 @@
       <i class="fa-solid fa-magnet" aria-hidden="true"></i><span class="nav-custom-label">{{ t("customTorrent") }}</span>
     </button>
     <button type="button" class="nav-menu-btn" @click="menuOpen = !menuOpen" :aria-expanded="menuOpen" aria-label="Menu">
-      <i :class="menuOpen ? 'fa-solid fa-xmark' : 'fa-solid fa-bars'" aria-hidden="true"></i>
+      <i :class="menuOpen ? 'fa-solid fa-xmark' : 'fa-solid fa-bars'"></i>
     </button>
     <CustomTorrentModal v-model:open="customOpen" />
   </header>
