@@ -14,6 +14,7 @@ const Leaderboard = () => import("../views/Leaderboard.vue");
 const Account = () => import("../views/Account.vue");
 const Admin = () => import("../views/Admin.vue");
 const Discord = () => import("../views/Discord.vue");
+const Sports = () => import("../views/Sports.vue");
 
 const router = createRouter({
   history: createWebHistory(),
@@ -35,6 +36,7 @@ const router = createRouter({
     { path: "/account", name: "account", component: Account },
     { path: "/admin", name: "admin", component: Admin },
     { path: "/discord", name: "discord", component: Discord },
+    { path: "/sports", name: "sports", component: Sports },
     { path: "/browse/:kind", name: "browse", component: Browse },
     { path: "/:pathMatch(.*)*", name: "notfound", component: Home },
   ],
@@ -55,6 +57,7 @@ router.afterEach((to) => {
     leaderboard: "Leaderboard · Jetsam",
     admin: "Admin · Jetsam",
     discord: "Discord · Jetsam",
+    sports: "Sports · Jetsam",
     party: "Watch party · Jetsam",
     customplay: "Custom torrent · Jetsam",
     legal: "Legal · Jetsam",

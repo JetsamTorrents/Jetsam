@@ -61,6 +61,23 @@
         </div>
       </section>
 
+      <!-- live sports strip: live games only, links to /sports -->
+      <section class="rows sports-strip" v-if="sportsLive.length">
+        <div class="row">
+          <div class="row-head">
+            <h2 class="row-title"><span class="live-dot" aria-hidden="true"></span> {{ t("homeSportsLive") }}</h2>
+            <router-link to="/sports" class="row-more">{{ t("viewAll") }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></router-link>
+          </div>
+          <div class="row-track">
+            <router-link v-for="ev in sportsLive" :key="ev.key" to="/sports" class="sports-ev">
+              <span class="sports-ev-league">{{ ev.leagueLabel || ev.league }}</span>
+              <span class="sports-ev-title">{{ ev.title }}</span>
+              <span class="sports-ev-meta"><span class="live-dot" aria-hidden="true"></span> LIVE<span v-if="ev.quality" class="sports-ev-q">{{ ev.quality }}</span></span>
+            </router-link>
+          </div>
+        </div>
+      </section>
+
       <!-- rows -->
       <section class="rows" v-if="rows.length">
         <div class="row" v-for="row in rows" :key="row.title" :id="row.anchor || row.title.toLowerCase()">
@@ -135,6 +152,8 @@ const auth = useAuth();
 
 const data = ref(null);
 const loading = ref(true);
+// Live sports rail (public endpoint; hidden when no live games).
+const sportsLive = ref([]);
 const loadError = ref("");
 const broken = reactive({});
 const featuredIndex = ref(0);
@@ -484,7 +503,17 @@ function observeRows() {
   }, 5000);
 }
 
+async function loadSportsLive() {
+  try {
+    const r = await fetch("/api/catalog/sports?limit=20", { credentials: "include" });
+    if (!r.ok) return;
+    const d = await r.json();
+    sportsLive.value = (d.items || []).filter((x) => x.live).slice(0, 10);
+  } catch (_) {}
+}
+
 onMounted(() => {
+  loadSportsLive();
   // Returning home must restore the homepage title/meta, not keep the last
   // movie/show page's title and Open Graph tags.
   setPageMeta({
@@ -526,4 +555,17 @@ onUnmounted(() => {
 .card-sug-btns { display: flex; gap: 8px; margin-top: 8px; }
 .mini-btn { background: #fff; color: #000; border: none; border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
 .mini-btn.ghost { background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.25); }
+
+/* Live sports strip */
+.sports-strip { margin-top: 18px; }
+.sports-strip .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff4d5e; display: inline-block; margin-right: 7px; animation: livepulse 1.4s ease-in-out infinite; }
+@keyframes livepulse { 0%,100% { opacity: 1; box-shadow: 0 0 0 0 rgba(255,77,94,.5);} 50% { opacity: .6; box-shadow: 0 0 0 6px rgba(255,77,94,0);} }
+.sports-strip .row-title { display: flex; align-items: center; }
+.sports-ev { display: flex; flex-direction: column; gap: 6px; justify-content: center; min-width: 220px; max-width: 280px; padding: 14px 16px; border-radius: 12px; border: 1px solid rgba(255,77,94,.35); background: rgba(255,77,94,.06); text-decoration: none; color: #fff; transition: transform .15s, border-color .15s; }
+.sports-ev:hover, .sports-ev:focus-visible { transform: translateY(-2px); border-color: rgba(255,77,94,.7); outline: none; }
+.sports-ev-league { font-size: 10px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; color: rgba(5,217,232,.9); }
+.sports-ev-title { font-size: 14px; font-weight: 700; line-height: 1.3; }
+.sports-ev-meta { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 800; color: #ff4d5e; }
+.sports-ev-q { border: 1px solid rgba(255,255,255,.25); border-radius: 4px; padding: 0 5px; font-size: 10px; color: rgba(255,255,255,.75); }
+
 </style>

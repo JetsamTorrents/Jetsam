@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 export default {
-  navMovies: "Movies", navTv: "TV Shows", navAnime: "Anime",
+  navMovies: "Movies", navTv: "TV Shows", navAnime: "Anime", navSports: "Sports",
   searchPh: "Search movies, TV, anime…", searchBtn: "Search", searchingShort: "Searching…",
   signIn: "Sign in", createAccount: "Create account", signOut: "Sign out",
   footTerms: "Terms", footPrivacy: "Privacy", footDmca: "DMCA", footLegal: "Legal", footContact: "Contact",
@@ -131,4 +131,21 @@ export default {
   adminStreamErrors: "Recent stream errors", adminDiskFree: "Disk free", adminLoadAvg: "CPU load",
   adminKillAllStreams: "Stop all streams", adminConfigured: "Configured", adminNotConfigured: "Not configured",
   seasonsWord: "Seasons",
+
+  // Sports
+  sportsTitle: "Live Sports",
+  sportsSub: "Live and recent games from public sports feeds. Streams open in-page when an HLS feed is available.",
+  sportsLive: "Live now",
+  sportsUpcoming: "Upcoming & recent",
+  sportsEmpty: "No games listed right now. Check back closer to kickoff.",
+  sportsLoadError: "Could not load the sports schedule.",
+  sportsNoSources: "No streams found for this event.",
+  sportsOpenExternal: "Open stream",
+  sportsAdFree: "Ad-free",
+  sportsHasAds: "May have ads",
+  sportsBack: "Back",
+  sportsEnded: "Ended",
+  sportsSoon: "Soon",
+  sportsFrameHint: "If the embedded player does not load, use Open stream in a new tab.",
+  homeSportsLive: "Live sports",
 };

@@ -13,7 +13,7 @@
           <h1 class="s-title"><img v-if="item.logo" class="s-title-logo" :src="item.logo" :alt="item.title" /><span v-else>{{ item.title }}</span></h1>
           <div class="s-meta">
             <span class="s-rate">★ {{ formatRating(item.rating) || "NR" }}</span>
-            <span v-if="item.rtCriticsScore != null" class="rt-score">🍅 {{ item.rtCriticsScore }}% RT</span>
+            <span v-if="item.rtCriticsScore != null" class="rt-score"><svg viewBox="0 0 20 20" class="rt-icon" aria-hidden="true"><circle cx="10" cy="12" r="6.4" fill="#fa320a"/><path d="M4.2 7.1c-1.6-.6-2.7-2-2.4-3.4.1-.5.6-.8 1.1-.6l3.3 1.3c-.9.7-1.6 1.6-2 2.7z" fill="#3b8f1f"/><path d="M15.8 7.1c1.6-.6 2.7-2 2.4-3.4-.1-.5-.6-.8-1.1-.6l-3.3 1.3c.9.7 1.6 1.6 2 2.7z" fill="#3b8f1f"/><path d="M10 4.2c-3.5 0-6.4 2.7-6.4 6 0 3.4 2.9 6.2 6.4 6.2s6.4-2.8 6.4-6.2c0-3.3-2.9-6-6.4-6z" fill="#e0240a"/><path d="M6.8 8.1c.3-1.2 1.5-2 2.8-1.9" stroke="rgba(255,255,255,.55)" stroke-width="1.1" stroke-linecap="round" fill="none"/></svg> {{ item.rtCriticsScore }}% RT</span>
             <span v-if="item.rtAudienceScore != null" class="rt-audience">Audience {{ item.rtAudienceScore }}%</span>
             <span v-if="item.year" class="m-dot">·</span><span v-if="item.year">{{ item.year }}</span>
             <span v-if="item.ageRating" class="m-dot">·</span><span v-if="item.ageRating" class="age-badge">{{ item.ageRating }}</span>
@@ -321,4 +321,6 @@ onMounted(loadShow);
   .ep-btns { flex-direction: column; }
   .ep-play, .ep-info { text-align: center; }
 }
+
+.rt-icon { width: 14px; height: 14px; vertical-align: -2px; margin-right: 2px; }
 </style>

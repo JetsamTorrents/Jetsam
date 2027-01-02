@@ -6,6 +6,7 @@
       <a href="/#movies" @click.prevent="goCategory('movies')">{{ t("navMovies") }}</a>
       <a href="/#tv" @click.prevent="goCategory('tv')">{{ t("navTv") }}</a>
       <a href="/#anime" @click.prevent="goCategory('anime')">{{ t("navAnime") }}</a>
+      <router-link to="/sports">{{ t("navSports") }}</router-link>
       <router-link v-if="auth.user" to="/friends">{{ t("friendsTitle") }}</router-link>
       <router-link to="/leaderboard">{{ t("watchLeaderboard") }}</router-link>
       <router-link v-if="auth.user && auth.user.isAdmin" to="/admin" class="admin-link">{{ t("adminTitle") }}</router-link>
