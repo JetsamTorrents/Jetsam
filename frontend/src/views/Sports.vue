@@ -282,3 +282,4 @@ onUnmounted(() => {
   .ev-grid { grid-template-columns: 1fr; }
   .sp-frame { height: 48vh; }
 }
+</style>
