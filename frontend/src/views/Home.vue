@@ -152,15 +152,14 @@ const auth = useAuth();
 
 const data = ref(null);
 const loading = ref(true);
+// Live sports rail (public endpoint; hidden when no live games).
+const sportsLive = ref([]);
 const loadError = ref("");
 const broken = reactive({});
 const featuredIndex = ref(0);
 let heroTimer = null;
 let warmRefreshTimer = null;
 let heroTouchStart = null;
-
-// Live sports rail (public endpoint; hidden when no live games).
-const sportsLive = ref([]);
 
 // Personal rails (signed-in only): plan-to-watch, continue watching,
 // friend suggestions and recommendations.
