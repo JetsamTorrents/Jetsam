@@ -41,7 +41,7 @@
       <i class="fa-solid fa-magnet" aria-hidden="true"></i><span class="nav-custom-label">{{ t("customTorrent") }}</span>
     </button>
     <button type="button" class="nav-menu-btn" @click="menuOpen = !menuOpen" :aria-expanded="menuOpen" aria-label="Menu">
-      <i :class="menuOpen ? 'fa-solid fa-xmark' : 'fa-solid fa-bars'"></i>
+      <i :class="menuOpen ? 'fa-solid fa-xmark' : 'fa-solid fa-bars'" aria-hidden="true"></i>
     </button>
     <CustomTorrentModal v-model:open="customOpen" />
   </header>
