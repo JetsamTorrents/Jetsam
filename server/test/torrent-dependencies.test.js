@@ -27,11 +27,25 @@ test("WebTorrent client starts and shuts down through native ESM imports", async
 });
 
 test("server torrent client disables untrusted web seeds", async () => {
-  const client = streams.getClient();
-  assert.equal(client.enableWebSeeds, false);
-  await new Promise((resolve, reject) => {
-    client.destroy((error) => error ? reject(error) : resolve());
-  });
+  // Ephemeral ports: the defaults (6882/6883) collide with a production
+  // instance running on the same host during deploy-time validation.
+  const saved = {};
+  for (const key of ["JETSAM_DHT_PORT", "JETSAM_TORRENT_PORT"]) {
+    saved[key] = process.env[key];
+    process.env[key] = "0";
+  }
+  try {
+    const client = streams.getClient();
+    assert.equal(client.enableWebSeeds, false);
+    await new Promise((resolve, reject) => {
+      client.destroy((error) => error ? reject(error) : resolve());
+    });
+  } finally {
+    for (const key of Object.keys(saved)) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  }
 });
 
 test("optional database drivers expose the ESM imports expected by the adapter", async () => {
