@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import dns from "node:dns";
 import http from "node:http";
+import net from "node:net";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createAuthService } from "../src/services/auth.js";
@@ -350,12 +351,24 @@ test("bundled Nginx suppresses access logs on query-token playback paths", () =>
   }
 });
 
-test("torrent client disables NAT traversal by default so the egress guard never sees UPnP/PMP traffic", () => {
+test("torrent client disables NAT traversal by default so the egress guard never sees UPnP/PMP traffic", async () => {
   const defaults = torrentClientOptions({});
   assert.equal(defaults.natUpnp, false);
   assert.equal(defaults.natPmp, false);
   // A real client built from the defaults must not spin up NAT traversal at all.
-  const client = new WebTorrent(defaults);
+  // Grab free ports first: the defaults (6882/6883) collide with a production
+  // instance running on the same host during deploy-time validation.
+  const freePort = () => new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+  const [dhtPort, torrentPort] = await Promise.all([freePort(), freePort()]);
+  const client = new WebTorrent({ ...defaults, dhtPort, torrentPort });
   try {
     assert.equal(client.natTraversal, undefined);
   } finally {
