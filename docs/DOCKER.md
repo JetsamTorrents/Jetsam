@@ -94,32 +94,6 @@ Do not publish the backend port directly. The Compose network keeps it available
 
 The backend is published independently of the frontend as:
 
-\`\`\`text
-ghcr.io/jetsamtorrents/jetsam-server:latest
-\`\`\`
-
-The image contains the Express API, WebSocket services, FFmpeg, and SQLite tools. It does not contain Nginx or frontend build output. It listens on port \`8787\` and should be deployed behind HTTPS at a stable public API origin. Persist \`/app/data\`, \`/app/tmp\`, and \`/app/imgcache\` using the hosting platform's persistent storage.
-
-The GitHub Actions workflow \`.github/workflows/publish-server.yml\` builds the Dockerfile's \`server\` target for \`linux/amd64\`. Pull requests build without publishing. Pushes to the default branch publish \`latest\` and a commit-SHA tag; version tags also publish the matching version tag. The workflow uses the repository's \`GITHUB_TOKEN\` and does not require a personal registry token.
-
-If the GHCR package is private after its first publication, change the package visibility to **Public** in the package settings to allow hosts to pull it without registry credentials. Otherwise, configure a read-only GHCR token in the host's private-registry credentials.
-
-### Hosting the frontend elsewhere
-
-A Vercel frontend can use the Docker backend without running the Nginx image. Set the Vercel project environment variable:
-
-\`\`\`text
-JETSAM_API_ORIGIN=https://api.example.com
-\`\`\`
-
-Replace the example with the HTTPS origin that routes to the backend container. The existing Vercel API proxy in \`api/[...path].js\` forwards API and WebSocket requests to this origin, so the browser can continue using same-origin \`/api\` requests. Deploy the frontend normally with the repository's existing Vercel configuration.
-
-For a frontend hosted somewhere other than Vercel, configure its API base/proxy to the backend origin and allow that frontend origin in the backend's \`CORS_ORIGINS\` setting when making browser-direct cross-origin requests. Keep the backend behind HTTPS and do not expose its raw port without a trusted proxy.
-
-## Standalone backend image
-
-The backend is published independently of the frontend as:
-
 ```text
 ghcr.io/jetsamtorrents/jetsam-server:latest
 ```
@@ -132,12 +106,12 @@ If the GHCR package is private after its first publication, change the package v
 
 ### Hosting the frontend elsewhere
 
-A Vercel frontend can use the Docker backend without running the Nginx image. Set the Vercel project environment variable:
+A Vercel frontend can use the Docker backend without running the Nginx image. Set these Vercel project environment variables:
 
 ```text
 JETSAM_API_ORIGIN=https://api.example.com
 ```
 
-Replace the example with the HTTPS origin that routes to the backend container. The existing Vercel API proxy in `api/[...path].js` forwards API and WebSocket requests to this origin, so the browser can continue using same-origin `/api` requests. Deploy the frontend normally with the repository's existing Vercel configuration.
+Replace the example with the HTTPS origin that routes to the backend container. Set the backend container's `PUBLIC_URL` to that same API origin. The existing Vercel API proxy in `api/[...path].js` forwards API and WebSocket requests to this origin, so the browser can continue using same-origin `/api` requests. Deploy the frontend normally with the repository's existing Vercel configuration.
 
 For a frontend hosted somewhere other than Vercel, configure its API base/proxy to the backend origin and allow that frontend origin in the backend's `CORS_ORIGINS` setting when making browser-direct cross-origin requests. Keep the backend behind HTTPS and do not expose its raw port without a trusted proxy.
