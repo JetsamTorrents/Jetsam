@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-server-\${{ github.ref }}
+  group: publish-server-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -38,8 +38,8 @@ jobs:
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
-          username: \${{ github.actor }}
-          password: \${{ secrets.GITHUB_TOKEN }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Generate image tags and labels
         id: meta
@@ -59,8 +59,8 @@ jobs:
           file: ./Dockerfile
           target: server
           platforms: linux/amd64
-          push: \${{ github.event_name != 'pull_request' }}
-          tags: \${{ steps.meta.outputs.tags }}
-          labels: \${{ steps.meta.outputs.labels }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=jetsam-server
           cache-to: type=gha,mode=max,scope=jetsam-server
